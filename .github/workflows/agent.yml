@@ -1,0 +1,137 @@
+# Build the Go agent and publish it to the Tebeşir console (Settings → Releases).
+#
+#   push to main touching the agent → CI build  <agent/VERSION>-ci.<run>.g<sha7>
+#   tag agent-vX.Y.Z (must equal agent/VERSION) → stable release X.Y.Z
+#   pull request                               → test + build only, nothing published
+#
+# The console signs the files with its own key; CI only needs:
+#   secret   AGENT_RELEASE_TOKEN  (same value as the server's AGENT_RELEASE_TOKEN)
+#   variable TEBESIR_URL          (e.g. https://tebesir.isrky.dev; publish is skipped if unset)
+name: agent
+
+on:
+  push:
+    branches: [main]
+    tags: ['agent-v*']
+    paths:
+      - 'agent/**'
+      - 'protocol/fixtures/**'
+      - '.github/workflows/agent.yml'
+  pull_request:
+    paths:
+      - 'agent/**'
+      - 'protocol/fixtures/**'
+      - '.github/workflows/agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Compute version
+        id: version
+        run: |
+          base="$(tr -d '[:space:]' < agent/VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/agent-v* ]]; then
+            version="${GITHUB_REF_NAME#agent-v}"
+            if [[ "$version" != "$base" ]]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match agent/VERSION ($base)"
+              exit 1
+            fi
+            channel=stable
+          else
+            # g-prefix keeps an all-digit sha from becoming an invalid semver identifier
+            version="${base}-ci.${GITHUB_RUN_NUMBER}.g${GITHUB_SHA::7}"
+            channel=ci
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "### Agent $version ($channel)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install nfpm
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.47.0
+      - name: Build binary and .deb
+        working-directory: agent
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # reproducible .deb timestamps, so a re-run yields the same bytes
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          make build deb VERSION="$VERSION"
+          ls -l dist
+          (cd dist && sha256sum etap-agent *.deb | tee -a "$GITHUB_STEP_SUMMARY")
+      - uses: actions/upload-artifact@v5
+        with:
+          name: etap-agent-${{ steps.version.outputs.version }}
+          path: |
+            agent/dist/etap-agent
+            agent/dist/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' && vars.TEBESIR_URL != '' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/agent-v'))
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency: agent-publish
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: etap-agent-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish to Tebeşir
+        env:
+          URL: ${{ vars.TEBESIR_URL }}
+          TOKEN: ${{ secrets.AGENT_RELEASE_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+          CHANNEL: ${{ needs.build.outputs.channel }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          if [[ -z "$TOKEN" ]]; then
+            echo "::error::secret AGENT_RELEASE_TOKEN is not set"
+            exit 1
+          fi
+          URL="${URL%/}"
+          deb="$(ls dist/*.deb)"
+          # --form-string: commit messages starting with @ or < must not be read as files.
+          # Origin: SvelteKit rejects cross-origin form posts without it.
+          curl --fail-with-body -sS -X POST "$URL/api/agent/releases" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Origin: $URL" \
+            --form-string "version=$VERSION" \
+            --form-string "channel=$CHANNEL" \
+            --form-string "notes=${NOTES:0:2000}" \
+            --form-string "commit=$GITHUB_SHA" \
+            --form-string "repo=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --form-string "run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -F "deb=@$deb;type=application/vnd.debian.binary-package" \
+            -F "binary=@dist/etap-agent;type=application/octet-stream"
+          echo
+          echo "Published $VERSION ($CHANNEL) to $URL" >> "$GITHUB_STEP_SUMMARY"

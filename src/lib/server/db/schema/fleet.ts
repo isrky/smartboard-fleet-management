@@ -360,12 +360,31 @@ export const packagePolicy = pgTable('package_policy', {
 
 export const agentRelease = pgTable('agent_release', {
 	version: text('version').primaryKey(),
-	fileName: text('file_name').notNull(),
-	sha256: text('sha256').notNull(),
-	signature: text('signature').notNull(),
+	/** `stable` = uploaded or tagged; `ci` = automatic build from main (never `latest`). */
+	channel: text('channel').$type<'stable' | 'ci'>().notNull().default('stable'),
+	source: text('source').$type<'upload' | 'ci'>().notNull().default('upload'),
+	commitSha: text('commit_sha'),
+	repoUrl: text('repo_url'),
+	runUrl: text('run_url'),
 	notes: text('notes'),
 	uploadedAt: createdAt()
 });
+
+/** One file per kind: the .deb installs a board, the raw binary is what agent_update fetches. */
+export const agentReleaseFile = pgTable(
+	'agent_release_file',
+	{
+		version: text('version')
+			.notNull()
+			.references(() => agentRelease.version, { onDelete: 'cascade' }),
+		kind: text('kind').$type<'deb' | 'binary'>().notNull(),
+		fileName: text('file_name').notNull(),
+		sha256: text('sha256').notNull(),
+		signature: text('signature').notNull(),
+		size: integer('size').notNull()
+	},
+	(t) => [primaryKey({ columns: [t.version, t.kind] })]
+);
 
 // ---------------------------------------------------------------------------
 // Alerts & schedules

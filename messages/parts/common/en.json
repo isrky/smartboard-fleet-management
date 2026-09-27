@@ -117,5 +117,6 @@
 	"login_error_generic": "Could not sign in. Please try again.",
 	"login_no_account": "No account? Ask your provincial/district IT administrator.",
 	"login_forgot": "Forgot your password? Your administrator can reset it.",
-	"login_security_note": "Sessions stay signed in for 7 days. Sign out when you finish on a shared computer."
+	"login_security_note": "Sessions stay signed in for 7 days. Sign out when you finish on a shared computer.",
+	"cmd_release_ci": "CI"
 }

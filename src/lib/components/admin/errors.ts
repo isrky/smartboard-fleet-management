@@ -21,6 +21,7 @@ const settingsErrors: Record<string, () => string> = {
 	file_missing: m.settings_error_file_missing,
 	file_too_large: m.settings_error_file_too_large,
 	file_type: m.settings_error_file_type,
+	duplicate_kind: m.settings_error_duplicate_kind,
 	notes_too_long: m.settings_error_notes
 };
 

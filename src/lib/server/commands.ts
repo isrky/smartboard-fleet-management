@@ -1,11 +1,11 @@
 // Creating commands and bulk jobs from the UI. Everything goes through the closed catalog.
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { commandArgs, type CommandKind } from '$lib/protocol';
 import { sha256Hex } from './core/crypto';
 import { resolveTargets } from './core/targets';
 import { db } from './db';
-import { agentRelease, command, job, script, type JobTarget } from './db/schema';
+import { agentRelease, agentReleaseFile, command, job, script, type JobTarget } from './db/schema';
 import { control } from './realtime';
 import type { Scope } from './rbac';
 import { secrets } from './secrets';
@@ -58,15 +58,22 @@ async function buildArgs(kind: CommandKind, input: Record<string, unknown>) {
 		};
 	}
 	if (kind === 'agent_update') {
+		const version = String(input.version);
+		const [exists] = await db
+			.select({ v: agentRelease.version })
+			.from(agentRelease)
+			.where(eq(agentRelease.version, version));
+		if (!exists) error(404, 'Release not found');
+		// Self-update replaces the executable, so it needs the raw binary, not the .deb.
 		const [r] = await db
 			.select()
-			.from(agentRelease)
-			.where(eq(agentRelease.version, String(input.version)));
-		if (!r) error(404, 'Release not found');
+			.from(agentReleaseFile)
+			.where(and(eq(agentReleaseFile.version, version), eq(agentReleaseFile.kind, 'binary')));
+		if (!r) error(409, 'Release has no binary');
 		const origin = String(input.origin);
 		return {
 			version: r.version,
-			url: `${origin}/api/agent/releases/${encodeURIComponent(r.version)}`,
+			url: `${origin}/api/agent/releases/${encodeURIComponent(r.version)}?kind=binary`,
 			sha256: r.sha256,
 			signature: r.signature
 		};

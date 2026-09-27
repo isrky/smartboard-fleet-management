@@ -117,5 +117,6 @@
 	"login_error_generic": "Oturum açılamadı. Lütfen tekrar deneyin.",
 	"login_no_account": "Hesabınız yok mu? İl/ilçe BT yöneticinizden hesap isteyin.",
 	"login_forgot": "Parolanızı unuttuysanız yöneticiniz sıfırlayabilir.",
-	"login_security_note": "Oturum 7 gün boyunca açık kalır. Ortak kullanılan bilgisayarlarda işiniz bitince çıkış yapın."
+	"login_security_note": "Oturum 7 gün boyunca açık kalır. Ortak kullanılan bilgisayarlarda işiniz bitince çıkış yapın.",
+	"cmd_release_ci": "CI"
 }

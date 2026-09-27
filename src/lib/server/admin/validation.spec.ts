@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	bearerMatches,
 	checkReleaseFile,
+	ciReleasesToPrune,
 	detectReleaseKind,
 	formatFingerprint,
 	guardAccountChange,
@@ -8,6 +10,7 @@ import {
 	MAX_RELEASE_BYTES,
 	parseAccessForm,
 	parseAgentSettingsForm,
+	parseCiReleaseMeta,
 	parseLocale,
 	parseNewUserForm,
 	parseSchools,
@@ -232,7 +235,7 @@ describe('parseAgentSettingsForm', () => {
 
 describe('releases', () => {
 	it('validates versions', () => {
-		for (const v of ['1.0.0', '2.13.4-rc.1', '1.2.3+etap23'])
+		for (const v of ['1.0.0', '2.13.4-rc.1', '1.2.3+etap23', '0.2.0-ci.42.ab12cd3'])
 			expect(validateVersion(v).ok).toBe(true);
 		for (const v of ['latest', '1.0', 'v1.0.0', '1.0.0/../x', ''])
 			expect(validateVersion(v).ok).toBe(false);
@@ -259,5 +262,64 @@ describe('releases', () => {
 		expect(formatFingerprint('0123456789abcdef'.repeat(4))).toBe(
 			'0123:4567:89ab:cdef:0123:4567:89ab:cdef'
 		);
+	});
+
+	it('checks the CI bearer token', () => {
+		expect(bearerMatches('Bearer s3cret', 's3cret')).toBe(true);
+		expect(bearerMatches('Bearer s3cre', 's3cret')).toBe(false);
+		expect(bearerMatches('Bearer s3cretX', 's3cret')).toBe(false);
+		expect(bearerMatches('s3cret', 's3cret')).toBe(false);
+		expect(bearerMatches(null, 's3cret')).toBe(false);
+		expect(bearerMatches('Bearer ', '')).toBe(false);
+	});
+	it('parses CI metadata and keeps links on github.com', () => {
+		const sha = 'ab12cd3'.padEnd(40, '0');
+		expect(
+			parseCiReleaseMeta(
+				fd([
+					['channel', 'ci'],
+					['commit', sha.toUpperCase()],
+					['repo', 'https://github.com/isrky/smartboard-fleet-management/'],
+					['run_url', 'https://github.com/isrky/smartboard-fleet-management/actions/runs/1']
+				])
+			)
+		).toEqual({
+			ok: true,
+			value: {
+				channel: 'ci',
+				commitSha: sha,
+				repoUrl: 'https://github.com/isrky/smartboard-fleet-management',
+				runUrl: 'https://github.com/isrky/smartboard-fleet-management/actions/runs/1'
+			}
+		});
+		expect(parseCiReleaseMeta(fd([])).ok).toBe(true);
+		expect(parseCiReleaseMeta(fd([['channel', 'beta']]))).toEqual({
+			ok: false,
+			error: 'invalid_channel'
+		});
+		expect(parseCiReleaseMeta(fd([['commit', 'xyz']]))).toEqual({
+			ok: false,
+			error: 'invalid_commit'
+		});
+		expect(parseCiReleaseMeta(fd([['repo', 'https://evil.example/x/y']]))).toEqual({
+			ok: false,
+			error: 'invalid_repo'
+		});
+		expect(parseCiReleaseMeta(fd([['run_url', 'javascript:alert(1)']]))).toEqual({
+			ok: false,
+			error: 'invalid_run_url'
+		});
+	});
+	it('prunes old CI builds but never stable or running ones', () => {
+		const rows = [
+			{ version: '0.3.0-ci.5.a', channel: 'ci' },
+			{ version: '0.2.0', channel: 'stable' },
+			{ version: '0.3.0-ci.4.a', channel: 'ci' },
+			{ version: '0.3.0-ci.3.a', channel: 'ci' },
+			{ version: '0.1.0', channel: 'stable' },
+			{ version: '0.3.0-ci.2.a', channel: 'ci' }
+		];
+		expect(ciReleasesToPrune(rows, new Set(['0.3.0-ci.3.a']), 2)).toEqual(['0.3.0-ci.2.a']);
+		expect(ciReleasesToPrune(rows, new Set(), 10)).toEqual([]);
 	});
 });

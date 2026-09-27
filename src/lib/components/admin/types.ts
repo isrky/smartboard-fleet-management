@@ -53,14 +53,24 @@ export type AgentData = {
 	fingerprint: string;
 };
 
-export type ReleaseRow = {
-	version: string;
+export type ReleaseFile = {
+	kind: 'deb' | 'binary';
 	fileName: string;
 	sha256: string;
-	notes: string | null;
-	uploadedAt: Date;
 	size: number | null;
 	missing: boolean;
+};
+
+export type ReleaseRow = {
+	version: string;
+	channel: 'stable' | 'ci';
+	source: 'upload' | 'ci';
+	commitSha: string | null;
+	repoUrl: string | null;
+	runUrl: string | null;
+	notes: string | null;
+	uploadedAt: Date;
+	files: ReleaseFile[];
 };
 
 export type ReleasesData = {
@@ -68,6 +78,8 @@ export type ReleasesData = {
 	versions: Record<string, number>;
 	schools: { id: string; name: string; boards: number }[];
 	maxBytes: number;
+	/** CI publishing endpoint is enabled (AGENT_RELEASE_TOKEN set). */
+	ciEnabled: boolean;
 };
 
 export const roleOrder: Role[] = ['superadmin', 'school_admin', 'technician', 'viewer'];

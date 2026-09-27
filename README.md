@@ -79,6 +79,19 @@ sudo etap-agent enroll --server https://<console> --token <TOKEN>
 
 Details and build instructions: [`agent/README.md`](agent/README.md).
 
+### Agent releases from CI
+
+`.github/workflows/agent.yml` tests and builds the agent (binary and `.deb`) whenever `agent/**` changes, then publishes both files to the console. The server signs them. They appear under **Settings → Agent releases**, and rollout stays manual.
+
+- A push to `main` publishes a **CI build** named `<agent/VERSION>-ci.<run>.g<sha7>`. The console keeps the newest 20 CI builds plus any build a board still runs.
+- Pushing the tag `agent-vX.Y.Z` publishes a **stable** release. X.Y.Z must match `agent/VERSION`. `…/releases/latest`, which the installer uses, always resolves to the newest stable release.
+- Pull requests only test and build. Nothing is published.
+- Setup:
+  1. Generate a token with `openssl rand -hex 32`.
+  2. Set it as `AGENT_RELEASE_TOKEN` in the server `.env`.
+  3. Add the same value as the repository secret `AGENT_RELEASE_TOKEN`.
+  4. Add the repository variable `TEBESIR_URL=https://<console>`.
+
 ## Production
 
 The server only needs Docker; bun is not required on it.

@@ -32,7 +32,7 @@
 	type Options = {
 		kinds: CommandKind[];
 		scripts: { id: string; name: string; version: number }[];
-		releases: { version: string }[];
+		releases: { version: string; channel: 'stable' | 'ci' }[];
 	};
 
 	const uid = $props.id();
@@ -257,7 +257,9 @@
 				<label class="label" for="{uid}-ver">{m.cmd_field_version()}</label>
 				<select id="{uid}-ver" class="select w-full select-sm" required bind:value={version}>
 					{#each options?.releases ?? [] as r (r.version)}
-						<option value={r.version}>{r.version}</option>
+						<option value={r.version}
+							>{r.version}{r.channel === 'ci' ? ` (${m.cmd_release_ci()})` : ''}</option
+						>
 					{/each}
 				</select>
 			{/if}
