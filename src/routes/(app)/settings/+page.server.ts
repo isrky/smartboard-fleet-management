@@ -1,7 +1,13 @@
 import { fail } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import { APIError } from 'better-auth/api';
 import { and, asc, count, eq, isNull } from 'drizzle-orm';
-import { listReleases, releaseExists, saveRelease } from '$lib/server/admin/releases';
+import {
+	listReleases,
+	releaseExists,
+	saveRelease,
+	type ReleaseUpload
+} from '$lib/server/admin/releases';
 import {
 	createUser,
 	deleteUser,
@@ -140,7 +146,8 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 				number
 			>,
 			schools: perSchool,
-			maxBytes: MAX_RELEASE_BYTES
+			maxBytes: MAX_RELEASE_BYTES,
+			ciEnabled: !!env.AGENT_RELEASE_TOKEN
 		}
 	};
 };
@@ -334,28 +341,31 @@ export const actions: Actions = {
 		if (!version.ok) return failWith('uploadRelease', version.error);
 		const notesRaw = String(form.get('notes') ?? '').trim();
 		if (notesRaw.length > 2000) return failWith('uploadRelease', 'notes_too_long');
-		const file = form.get('file');
-		if (!(file instanceof File)) return failWith('uploadRelease', 'file_missing');
-		if (file.size > MAX_RELEASE_BYTES) return failWith('uploadRelease', 'file_too_large', 413);
+		// One .deb and/or one raw binary; the kind comes from the magic bytes, not the name.
+		const picked = form.getAll('file').filter((f): f is File => f instanceof File && f.size > 0);
+		if (picked.length === 0 || picked.length > 2) return failWith('uploadRelease', 'file_missing');
+		if (picked.some((f) => f.size > MAX_RELEASE_BYTES))
+			return failWith('uploadRelease', 'file_too_large', 413);
 		if (await releaseExists(version.value)) return failWith('uploadRelease', 'version_exists', 409);
-		const bytes = new Uint8Array(await file.arrayBuffer());
-		const kind = checkReleaseFile(bytes.byteLength, bytes.subarray(0, 32));
-		if (!kind.ok) return failWith('uploadRelease', kind.error);
+		const files: ReleaseUpload[] = [];
+		for (const f of picked) {
+			const bytes = new Uint8Array(await f.arrayBuffer());
+			const kind = checkReleaseFile(bytes.byteLength, bytes.subarray(0, 32));
+			if (!kind.ok) return failWith('uploadRelease', kind.error);
+			if (files.some((x) => x.kind === kind.value))
+				return failWith('uploadRelease', 'duplicate_kind');
+			files.push({ kind: kind.value, bytes });
+		}
 		const saved = await saveRelease({
 			version: version.value,
-			kind: kind.value,
-			bytes,
+			files,
 			notes: notesRaw || null
 		});
 		await audit(
 			event,
 			'agent_release.upload',
 			{ type: 'agent_release', id: version.value },
-			{
-				fileName: saved.fileName,
-				sha256: saved.sha256,
-				size: bytes.byteLength
-			}
+			{ files: saved }
 		);
 		return { action: 'uploadRelease', ok: true, version: version.value };
 	}

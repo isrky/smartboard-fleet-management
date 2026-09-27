@@ -1,8 +1,10 @@
 # Go and nfpm are not installed globally; wrap with nix if needed:
 #   nix shell nixpkgs#go nixpkgs#nfpm -c make deb
+# VERSION: agent-v* tag, else the base in ./VERSION. CI passes it explicitly
+# (.github/workflows/agent.yml).
 VERSION ?= $(shell git describe --tags --match 'agent-v*' 2>/dev/null | sed 's/^agent-v//' || true)
 ifeq ($(strip $(VERSION)),)
-VERSION := 0.1.0
+VERSION := $(shell cat VERSION)
 endif
 PKG     := github.com/smartboard-fleet/agent
 LDFLAGS := -s -w -X $(PKG)/internal/version.Version=$(VERSION)

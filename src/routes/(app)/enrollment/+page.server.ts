@@ -5,8 +5,9 @@ import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
 import { randomToken, sha256Hex } from '$lib/server/core/crypto';
 import { db } from '$lib/server/db';
-import { agentRelease, device, enrollmentToken, room, school, user } from '$lib/server/db/schema';
+import { device, enrollmentToken, room, school, user } from '$lib/server/db/schema';
 import { authorize, can, schoolFilter } from '$lib/server/rbac';
+import { findReleaseFile } from '$lib/server/releases';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, cookies }) => {
@@ -14,7 +15,7 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const now = new Date();
 	const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-	const [rooms, tokens, recent, [enrolledWeek], [latest]] = await Promise.all([
+	const [rooms, tokens, recent, [enrolledWeek], latest] = await Promise.all([
 		db
 			.select({
 				id: room.id,
@@ -80,11 +81,8 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 					schoolFilter(scope, device.schoolId)
 				)
 			),
-		db
-			.select({ version: agentRelease.version })
-			.from(agentRelease)
-			.orderBy(desc(agentRelease.uploadedAt))
-			.limit(1)
+		// What the install one-liner will actually download.
+		findReleaseFile('latest', 'deb')
 	]);
 
 	return {

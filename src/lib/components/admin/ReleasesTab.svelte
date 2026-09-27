@@ -1,5 +1,12 @@
 <script lang="ts">
-	import { CircleAlert, Download, Rocket, Upload } from '@lucide/svelte';
+	import {
+		CircleAlert,
+		Download,
+		GitCommitHorizontal,
+		Rocket,
+		Upload,
+		Workflow
+	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import CommandDialog from '$lib/components/CommandDialog.svelte';
@@ -31,7 +38,10 @@
 			? (releases.schools.find((s) => s.id === rolloutSchool)?.boards ?? 0)
 			: totalBoards
 	);
-	const latest = $derived(releases.list[0]?.version ?? null);
+	// What new installs get: the newest stable release (CI builds only when nothing is stable).
+	const latest = $derived(
+		(releases.list.find((r) => r.channel === 'stable') ?? releases.list[0])?.version ?? null
+	);
 	const onLatest = $derived(latest ? (releases.versions[latest] ?? 0) : 0);
 
 	function size(bytes: number | null) {
@@ -40,8 +50,12 @@
 	}
 
 	function checkSize(e: Event) {
-		const f = (e.currentTarget as HTMLInputElement).files?.[0];
-		fileTooLarge = !!f && f.size > releases.maxBytes;
+		const files = [...((e.currentTarget as HTMLInputElement).files ?? [])];
+		fileTooLarge = files.some((f) => f.size > releases.maxBytes);
+	}
+
+	function canRollout(r: ReleaseRow) {
+		return r.files.some((f) => f.kind === 'binary' && !f.missing);
 	}
 
 	function openRollout(r: ReleaseRow) {
@@ -52,7 +66,7 @@
 
 	function continueRollout() {
 		rolloutDialog?.close();
-		commandDialog?.open('agent_update');
+		commandDialog?.open('agent_update', { version: rolloutRelease?.version });
 	}
 </script>
 
@@ -71,6 +85,16 @@
 		<div class="stat py-2">
 			<div class="stat-title">{m.settings_releases_stat_count()}</div>
 			<div class="stat-value font-mono text-2xl tabular-nums">{number(releases.list.length)}</div>
+		</div>
+	</div>
+
+	<div role="status" class={['alert alert-soft', releases.ciEnabled ? 'alert-info' : '']}>
+		<Workflow class="size-4 shrink-0" aria-hidden="true" />
+		<div>
+			<h2 class="font-semibold">{m.settings_releases_ci_title()}</h2>
+			<p class="text-xs">
+				{releases.ciEnabled ? m.settings_releases_ci_on() : m.settings_releases_ci_off()}
+			</p>
 		</div>
 	</div>
 
@@ -96,6 +120,7 @@
 					id="{uid}-file"
 					name="file"
 					type="file"
+					multiple
 					accept=".deb,application/vnd.debian.binary-package,application/octet-stream"
 					class={['file-input w-full file-input-sm', fileTooLarge && 'file-input-error']}
 					required
@@ -154,58 +179,103 @@
 							<th>{m.settings_releases_version()}</th>
 							<th>{m.settings_releases_col_file()}</th>
 							<th class="text-right">{m.settings_releases_col_boards()}</th>
-							<th>{m.settings_releases_col_sha()}</th>
 							<th>{m.settings_releases_col_uploaded()}</th>
 							<th class="text-right">{m.common_actions()}</th>
 						</tr>
 					</thead>
 					<tbody>
-						{#each releases.list as r, i (r.version)}
+						{#each releases.list as r (r.version)}
 							<tr class="hover:bg-base-200">
 								<td class="align-top">
 									<span class="font-mono font-medium">{r.version}</span>
-									{#if i === 0}<span class="badge badge-ghost badge-xs"
+									{#if r.version === latest}<span class="badge badge-ghost badge-xs"
 											>{m.settings_releases_latest()}</span
 										>{/if}
+									<span
+										class={[
+											'badge badge-xs',
+											r.channel === 'ci' ? 'badge-soft badge-info' : 'badge-soft badge-success'
+										]}
+									>
+										{r.channel === 'ci'
+											? m.settings_releases_channel_ci()
+											: m.settings_releases_channel_stable()}
+									</span>
+									<!-- eslint-disable svelte/no-navigation-without-resolve -- external GitHub links -->
+									{#if r.commitSha}
+										<div class="mt-0.5 flex items-center gap-2 text-xs text-base-content/70">
+											<GitCommitHorizontal class="size-3" aria-hidden="true" />
+											{#if r.repoUrl}
+												<a
+													class="link font-mono"
+													href="{r.repoUrl}/commit/{r.commitSha}"
+													target="_blank"
+													rel="noopener noreferrer">{r.commitSha.slice(0, 7)}</a
+												>
+											{:else}
+												<span class="font-mono">{r.commitSha.slice(0, 7)}</span>
+											{/if}
+											{#if r.runUrl}
+												<a class="link" href={r.runUrl} target="_blank" rel="noopener noreferrer"
+													>{m.settings_releases_run()}</a
+												>
+											{/if}
+										</div>
+									{/if}
+									<!-- eslint-enable svelte/no-navigation-without-resolve -->
 									{#if r.notes}<p class="max-w-72 text-xs whitespace-pre-line text-base-content/70">
 											{r.notes}
 										</p>{/if}
 								</td>
 								<td class="align-top">
-									<div class="font-mono text-xs">{r.fileName}</div>
-									{#if r.missing}
-										<span class="inline-flex items-center gap-1 text-xs text-error">
-											<CircleAlert
-												class="size-3"
-												aria-hidden="true"
-											/>{m.settings_releases_missing()}
-										</span>
-									{:else}
-										<div class="font-mono text-xs text-base-content/70 tabular-nums">
-											{size(r.size)}
-										</div>
+									<ul class="flex flex-col gap-2">
+										{#each r.files as f (f.kind)}
+											<li class="flex flex-col gap-0.5">
+												<div class="flex items-center gap-2">
+													<span class="font-mono text-xs">{f.fileName}</span>
+													{#if f.missing}
+														<span class="inline-flex items-center gap-1 text-xs text-error">
+															<CircleAlert
+																class="size-3"
+																aria-hidden="true"
+															/>{m.settings_releases_missing()}
+														</span>
+													{:else}
+														<span class="font-mono text-xs text-base-content/70 tabular-nums"
+															>{size(f.size)}</span
+														>
+														<a
+															class="btn btn-ghost btn-xs"
+															href="{resolve('/api/agent/releases/[version]', {
+																version: r.version
+															})}?kind={f.kind}"
+															download
+															aria-label="{m.settings_releases_download()} {f.fileName}"
+														>
+															<Download class="size-3.5" aria-hidden="true" />
+														</a>
+													{/if}
+												</div>
+												<div class="w-56 min-w-56">
+													<CopyField value={f.sha256} label="SHA-256 {f.fileName}" />
+												</div>
+											</li>
+										{/each}
+									</ul>
+									{#if !r.files.some((f) => f.kind === 'binary')}
+										<p class="mt-1 text-xs text-warning">{m.settings_releases_no_binary()}</p>
 									{/if}
 								</td>
 								<td class="text-right align-top font-mono tabular-nums"
 									>{number(releases.versions[r.version] ?? 0)}</td
 								>
-								<td class="w-56 min-w-56 align-top">
-									<CopyField value={r.sha256} label="SHA-256 {r.version}" />
-								</td>
 								<td class="align-top font-mono text-xs whitespace-nowrap tabular-nums"
 									>{dateTime(r.uploadedAt)}</td
 								>
 								<td class="text-right align-top whitespace-nowrap">
-									<a
-										class="btn btn-ghost btn-xs"
-										href={resolve('/api/agent/releases/[version]', { version: r.version })}
-										download
-									>
-										<Download class="size-3.5" aria-hidden="true" />{m.settings_releases_download()}
-									</a>
 									<button
 										class="btn btn-xs"
-										disabled={r.missing || totalBoards === 0}
+										disabled={!canRollout(r) || totalBoards === 0}
 										onclick={() => openRollout(r)}
 									>
 										<Rocket class="size-3.5" aria-hidden="true" />{m.settings_releases_rollout()}

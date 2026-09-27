@@ -259,6 +259,58 @@ export function releaseFileName(version: string, kind: ReleaseKind): string {
 	return kind === 'deb' ? `etap-agent_${safe}.deb` : `etap-agent_${safe}`;
 }
 
+export const releaseKinds = ['deb', 'binary'] as const satisfies readonly ReleaseKind[];
+
+/** Constant-time check of an `Authorization: Bearer …` header against the configured token. */
+export function bearerMatches(header: string | null, token: string): boolean {
+	if (!token || !header?.startsWith('Bearer ')) return false;
+	const a = new TextEncoder().encode(header.slice(7).trim());
+	const b = new TextEncoder().encode(token);
+	let diff = a.length ^ b.length;
+	for (let i = 0; i < b.length; i++) diff |= (a[i] ?? 0) ^ b[i];
+	return diff === 0;
+}
+
+export type CiReleaseMeta = {
+	channel: 'stable' | 'ci';
+	commitSha: string | null;
+	repoUrl: string | null;
+	runUrl: string | null;
+};
+export type CiMetaError = 'invalid_channel' | 'invalid_commit' | 'invalid_repo' | 'invalid_run_url';
+
+const SHA = /^[0-9a-f]{7,40}$/;
+const GITHUB_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\/[\w./-]*)?$/;
+
+/** Metadata the CI publish job sends next to the files. Links must stay on github.com. */
+export function parseCiReleaseMeta(form: FormData): Result<CiReleaseMeta, CiMetaError> {
+	const channel = str(form, 'channel') || 'ci';
+	if (channel !== 'stable' && channel !== 'ci') return err('invalid_channel');
+	const commit = str(form, 'commit').toLowerCase();
+	if (commit && !SHA.test(commit)) return err('invalid_commit');
+	const repo = str(form, 'repo').replace(/\/$/, '');
+	if (repo && !GITHUB_URL.test(repo)) return err('invalid_repo');
+	const run = str(form, 'run_url');
+	if (run && !GITHUB_URL.test(run)) return err('invalid_run_url');
+	return ok({ channel, commitSha: commit || null, repoUrl: repo || null, runUrl: run || null });
+}
+
+/**
+ * CI builds pile up (one per push). Keep the newest `keep`, plus anything a board still runs.
+ * `rows` must be newest first.
+ */
+export function ciReleasesToPrune(
+	rows: { version: string; channel: string }[],
+	inUse: Set<string>,
+	keep = 20
+): string[] {
+	return rows
+		.filter((r) => r.channel === 'ci')
+		.slice(keep)
+		.map((r) => r.version)
+		.filter((v) => !inUse.has(v));
+}
+
 /** Short, human-comparable fingerprint of a base64 Ed25519 public key's sha256 hex digest. */
 export function formatFingerprint(sha256HexDigest: string): string {
 	return (sha256HexDigest.slice(0, 32).match(/.{4}/g) ?? []).join(':');

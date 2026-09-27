@@ -15,6 +15,20 @@
       "when": 1790544807686,
       "tag": "0001_timescale",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1790549401324,
+      "tag": "0002_release_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1790549401953,
+      "tag": "0003_release_drop_file_columns",
+      "breakpoints": true
     }
   ]
 }
