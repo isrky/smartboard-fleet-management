@@ -1,3 +1,4 @@
+import { building } from '$app/environment';
 import { env } from '$env/dynamic/private';
 import { betterAuth } from 'better-auth/minimal';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
@@ -7,7 +8,8 @@ import { db } from '$lib/server/db';
 
 export const auth = betterAuth({
 	baseURL: env.ORIGIN,
-	secret: env.BETTER_AUTH_SECRET,
+	// Build-time route analysis only; at runtime a missing secret still fails loudly.
+	secret: building ? 'build-time-placeholder-not-a-secret' : env.BETTER_AUTH_SECRET,
 	database: drizzleAdapter(db, { provider: 'pg' }),
 	// Accounts are created by admins (settings/users) or `bun run seed`, never self-service.
 	emailAndPassword: { enabled: true, disableSignUp: true },

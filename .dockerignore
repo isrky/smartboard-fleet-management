@@ -1,0 +1,20 @@
+# Never ship secrets or local state into images
+.env
+.env.*
+!.env.example
+data/
+
+# Rebuilt inside the image
+node_modules/
+.svelte-kit/
+build/
+src/lib/paraglide/
+
+# Not needed at runtime
+.git/
+.direnv/
+.claude/
+.opencode/
+agent/
+docs/screenshots/
+test-results/

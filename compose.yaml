@@ -1,11 +1,19 @@
 # Dev:  `bun run db:start` starts only Postgres (TimescaleDB) on localhost:5434.
 # Prod: `docker compose --profile full up -d --build` (needs a .env with the variables from .env.example).
+#       Migrations run automatically (service `migrate`); one-off commands via
+#       `docker compose run --rm tools bun run seed -- --email … --password …`.
+# Overridable: ENV_FILE (default .env), DB_PORT, HTTP_PORT, HTTPS_PORT, SITE_ADDRESS.
+x-app-env: &app-env
+  env_file: ${ENV_FILE:-.env}
+  environment:
+    DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
+
 services:
   db:
     image: timescale/timescaledb:latest-pg17
     restart: always
     ports:
-      - 127.0.0.1:5434:5432
+      - 127.0.0.1:${DB_PORT:-5434}:5432
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-root}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mysecretpassword}
@@ -17,45 +25,68 @@ services:
       interval: 5s
       retries: 10
 
+  # Applies drizzle/ migrations, then exits. web and gateway wait for it.
+  migrate:
+    profiles: [full]
+    build: { context: ., dockerfile: deploy/web.Dockerfile, target: tools }
+    <<: *app-env
+    command: ['bun', 'scripts/migrate.ts']
+    restart: 'no'
+    depends_on:
+      db: { condition: service_healthy }
+
+  # One-off commands: docker compose run --rm tools bun run seed -- --email … --password …
+  tools:
+    profiles: [tools]
+    build: { context: ., dockerfile: deploy/web.Dockerfile, target: tools }
+    <<: *app-env
+    depends_on:
+      db: { condition: service_healthy }
+
   web:
     profiles: [full]
     build: { context: ., dockerfile: deploy/web.Dockerfile }
     restart: always
-    env_file: .env
+    env_file: ${ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
       AGENT_RELEASE_DIR: /app/data/releases
       # agent release uploads (.deb) exceed adapter-node's 512K default
       BODY_SIZE_LIMIT: 110M
+      # behind Caddy: trust its client IP header for audit logs
+      ADDRESS_HEADER: X-Forwarded-For
+      XFF_DEPTH: '1'
     volumes:
       - releases:/app/data/releases
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
 
   gateway:
     profiles: [full]
     build: { context: ., dockerfile: deploy/gateway.Dockerfile }
     restart: always
-    env_file: .env
+    env_file: ${ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
       GATEWAY_TRUST_PROXY: '1'
     depends_on:
-      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
 
   caddy:
     profiles: [full]
     image: caddy:2
     restart: always
     ports:
-      - 80:80
-      - 443:443
+      - ${HTTP_PORT:-80}:80
+      - ${HTTPS_PORT:-443}:443
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
-    depends_on: [web, gateway]
+    depends_on:
+      web: { condition: service_healthy }
+      gateway: { condition: service_healthy }
 
 volumes:
   pgdata:
