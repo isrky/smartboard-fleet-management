@@ -1,0 +1,19 @@
+# TLS termination and routing. Set SITE_ADDRESS (e.g. filo.ilce.meb.gov.tr) in the environment.
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	# Board agents and remote-desktop tunnels (WebSockets) go to the gateway.
+	handle /agent* {
+		reverse_proxy gateway:8787
+	}
+	handle /tunnel* {
+		reverse_proxy gateway:8787
+	}
+
+	# Everything else is the web console (SSE at /api/stream must not be buffered).
+	handle {
+		reverse_proxy web:3000 {
+			flush_interval -1
+		}
+	}
+}

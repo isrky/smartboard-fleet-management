@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "00000000-0000-4000-8000-000000000010",
+  "ts": 1790000000000,
+  "payload": {
+    "agentVersion": "0.1.0",
+    "hostname": "etap-9a-sinifi",
+    "osPrettyName": "Pardus ETAP 23.4",
+    "etapVersion": "23.4",
+    "kernel": "6.1.0-28-amd64",
+    "displayServer": "x11",
+    "capabilities": [
+      "vnc",
+      "screenshot",
+      "brightness"
+    ],
+    "bootTime": 1789990000000
+  }
+}

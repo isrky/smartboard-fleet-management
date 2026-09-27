@@ -1,0 +1,63 @@
+# Dev:  `bun run db:start` starts only Postgres (TimescaleDB) on localhost:5434.
+# Prod: `docker compose --profile full up -d --build` (needs a .env with the variables from .env.example).
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    restart: always
+    ports:
+      - 127.0.0.1:5434:5432
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-root}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mysecretpassword}
+      POSTGRES_DB: ${POSTGRES_DB:-local}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER:-root}']
+      interval: 5s
+      retries: 10
+
+  web:
+    profiles: [full]
+    build: { context: ., dockerfile: deploy/web.Dockerfile }
+    restart: always
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
+      AGENT_RELEASE_DIR: /app/data/releases
+      # agent release uploads (.deb) exceed adapter-node's 512K default
+      BODY_SIZE_LIMIT: 110M
+    volumes:
+      - releases:/app/data/releases
+    depends_on:
+      db: { condition: service_healthy }
+
+  gateway:
+    profiles: [full]
+    build: { context: ., dockerfile: deploy/gateway.Dockerfile }
+    restart: always
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
+      GATEWAY_TRUST_PROXY: '1'
+    depends_on:
+      db: { condition: service_healthy }
+
+  caddy:
+    profiles: [full]
+    image: caddy:2
+    restart: always
+    ports:
+      - 80:80
+      - 443:443
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [web, gateway]
+
+volumes:
+  pgdata:
+  releases:
+  caddy_data:

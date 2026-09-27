@@ -1,0 +1,90 @@
+import { json } from '@sveltejs/kit';
+import { and, eq, gt, isNull, lt, sql as dsql } from 'drizzle-orm';
+import { enrollRequest } from '$lib/protocol';
+import { publicKeyFromRaw, sha256Hex } from '$lib/server/core/crypto';
+import { db } from '$lib/server/db';
+import { auditLog, device, enrollmentToken } from '$lib/server/db/schema';
+import { gatewayUrl, secrets } from '$lib/server/secrets';
+import type { RequestHandler } from './$types';
+
+/**
+ * Board enrollment. The agent posts a one-time/limited token plus its fresh Ed25519
+ * public key. A board re-imaged in the same school (same serial) keeps its device id.
+ */
+export const POST: RequestHandler = async ({ request, getClientAddress }) => {
+	const body = enrollRequest.safeParse(await request.json().catch(() => null));
+	if (!body.success) return json({ error: 'invalid request' }, { status: 400 });
+	const req = body.data;
+
+	try {
+		publicKeyFromRaw(req.publicKey);
+	} catch {
+		return json({ error: 'invalid public key' }, { status: 400 });
+	}
+
+	// Consume one use atomically.
+	const [token] = await db
+		.update(enrollmentToken)
+		.set({ uses: dsql`${enrollmentToken.uses} + 1` })
+		.where(
+			and(
+				eq(enrollmentToken.tokenHash, sha256Hex(req.token)),
+				isNull(enrollmentToken.revokedAt),
+				gt(enrollmentToken.expiresAt, new Date()),
+				lt(enrollmentToken.uses, enrollmentToken.maxUses)
+			)
+		)
+		.returning();
+	if (!token) return json({ error: 'invalid or expired token' }, { status: 403 });
+
+	const serial = req.serial.trim() || `unknown-${req.macs[0] ?? req.hostname}`;
+	const [existing] = await db
+		.select({ id: device.id })
+		.from(device)
+		.where(
+			and(eq(device.schoolId, token.schoolId), eq(device.serial, serial), isNull(device.revokedAt))
+		);
+
+	let deviceId: string;
+	if (existing) {
+		await db
+			.update(device)
+			.set({
+				publicKey: req.publicKey,
+				hostname: req.hostname,
+				macs: req.macs,
+				agentVersion: req.agentVersion
+			})
+			.where(eq(device.id, existing.id));
+		deviceId = existing.id;
+	} else {
+		const [created] = await db
+			.insert(device)
+			.values({
+				schoolId: token.schoolId,
+				roomId: token.roomId,
+				name: req.hostname,
+				hostname: req.hostname,
+				serial,
+				macs: req.macs,
+				publicKey: req.publicKey,
+				agentVersion: req.agentVersion
+			})
+			.returning({ id: device.id });
+		deviceId = created.id;
+	}
+
+	await db.insert(auditLog).values({
+		action: existing ? 'device.reenrolled' : 'device.enrolled',
+		targetType: 'device',
+		targetId: deviceId,
+		details: { hostname: req.hostname, serial, token: token.label },
+		ip: getClientAddress()
+	});
+
+	return json({
+		deviceId,
+		gatewayUrl: gatewayUrl('/agent'),
+		signingPublicKey: secrets.signer.publicKeyBase64
+	});
+};

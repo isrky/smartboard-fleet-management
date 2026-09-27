@@ -1,0 +1,12 @@
+// Env-agnostic DB factory, shared by the SvelteKit app and the gateway.
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import * as schema from './schema';
+
+export function createDb(url: string, options: postgres.Options<Record<string, never>> = {}) {
+	const client = postgres(url, options);
+	return { client, db: drizzle(client, { schema }) };
+}
+
+export type Db = ReturnType<typeof createDb>['db'];
+export { schema };

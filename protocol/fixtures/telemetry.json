@@ -1,0 +1,31 @@
+{
+  "v": 1,
+  "type": "telemetry",
+  "id": "00000000-0000-4000-8000-000000000012",
+  "ts": 1790000000000,
+  "payload": {
+    "cpuPct": 12.5,
+    "load1": 0.42,
+    "memUsedMb": 2048,
+    "memTotalMb": 8192,
+    "diskUsedGb": 40.2,
+    "diskTotalGb": 118,
+    "tempC": 51,
+    "uptimeSec": 3600,
+    "activeUser": "ogretmen",
+    "screenOn": true,
+    "volumePct": 60,
+    "net": [
+      {
+        "iface": "enp1s0",
+        "ip": "10.12.3.45",
+        "mac": "00:1a:2b:3c:4d:5e"
+      },
+      {
+        "iface": "wlp2s0",
+        "ip": null,
+        "mac": "00:1a:2b:3c:4d:5f"
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "cmd.progress",
+  "id": "00000000-0000-4000-8000-000000000015",
+  "ts": 1790000000000,
+  "payload": {
+    "commandId": "cmd_01",
+    "pct": 50,
+    "message": "Unpacking firefox-esr"
+  }
+}

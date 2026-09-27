@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "type": "inventory",
+  "id": "00000000-0000-4000-8000-000000000013",
+  "ts": 1790000000000,
+  "payload": {
+    "hardware": {
+      "vendor": "Vestel",
+      "model": "ETAP 65\" Gen3",
+      "serial": "VST123456",
+      "cpuModel": "Intel(R) Core(TM) i5-8250U",
+      "cpuCores": 8,
+      "memTotalMb": 8192,
+      "diskTotalGb": 118,
+      "resolution": "3840x2160"
+    },
+    "packages": {
+      "full": false,
+      "installed": [
+        {
+          "name": "eta-register",
+          "version": "0.4.2"
+        }
+      ],
+      "removed": [
+        "libreoffice-draw"
+      ]
+    },
+    "upgradable": [
+      {
+        "name": "firefox-esr",
+        "current": "128.3.0esr-1",
+        "candidate": "128.4.0esr-1"
+      }
+    ]
+  }
+}

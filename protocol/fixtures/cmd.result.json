@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "cmd.result",
+  "id": "00000000-0000-4000-8000-000000000016",
+  "ts": 1790000000000,
+  "payload": {
+    "commandId": "cmd_01",
+    "ok": true,
+    "exitCode": 0,
+    "output": "done\n",
+    "error": null,
+    "data": null
+  }
+}

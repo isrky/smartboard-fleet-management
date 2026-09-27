@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "error",
+  "id": "00000000-0000-4000-8000-000000000008",
+  "ts": 1790000000000,
+  "payload": {
+    "code": "auth_failed",
+    "message": "signature mismatch"
+  }
+}

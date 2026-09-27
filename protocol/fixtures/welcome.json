@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "ts": 1790000000000,
+  "payload": {
+    "serverTime": 1790000000000,
+    "config": {
+      "heartbeatSec": 30,
+      "telemetrySec": 60,
+      "inventorySec": 86400,
+      "signingPublicKey": "dMsC3ocBUMrx15XPn8nO5+MoN87GNpVFm2QNbOeQ9vU=",
+      "powerSchedule": {
+        "enabled": true,
+        "timezone": "Europe/Istanbul",
+        "days": [
+          {
+            "weekday": 1,
+            "on": "08:00",
+            "off": "17:30"
+          },
+          {
+            "weekday": 0,
+            "on": null,
+            "off": null
+          }
+        ],
+        "holidays": [
+          "2026-10-29"
+        ]
+      },
+      "remoteConsentRequired": false
+    }
+  }
+}

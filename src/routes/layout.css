@@ -1,0 +1,84 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+
+/* Tebeşir: chalk-white by day, blackboard slate by night. The theme toggle is a
+   theme-controller, so only the light theme is default and no prefers-dark. */
+@plugin 'daisyui' {
+	themes: false;
+}
+
+@plugin 'daisyui/theme' {
+	name: 'tebesir';
+	default: true;
+	prefersdark: false;
+	color-scheme: light;
+	--color-base-100: oklch(99% 0.003 190);
+	--color-base-200: oklch(96.5% 0.006 190);
+	--color-base-300: oklch(91.5% 0.009 190);
+	--color-base-content: oklch(24% 0.02 200);
+	--color-primary: oklch(44% 0.075 172);
+	--color-primary-content: oklch(98% 0.01 172);
+	--color-secondary: oklch(52% 0.05 245);
+	--color-secondary-content: oklch(98% 0.005 245);
+	--color-accent: oklch(86% 0.14 94);
+	--color-accent-content: oklch(27% 0.05 90);
+	--color-neutral: oklch(29% 0.028 178);
+	--color-neutral-content: oklch(96% 0.01 178);
+	--color-info: oklch(58% 0.13 240);
+	--color-info-content: oklch(98% 0.01 240);
+	--color-success: oklch(56% 0.13 152);
+	--color-success-content: oklch(98% 0.01 152);
+	--color-warning: oklch(78% 0.15 75);
+	--color-warning-content: oklch(27% 0.05 70);
+	--color-error: oklch(56% 0.19 26);
+	--color-error-content: oklch(98% 0.01 26);
+	--radius-selector: 0.25rem;
+	--radius-field: 0.25rem;
+	--radius-box: 0.25rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.25rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+@plugin 'daisyui/theme' {
+	name: 'karatahta';
+	default: false;
+	prefersdark: false;
+	color-scheme: dark;
+	--color-base-100: oklch(24.5% 0.022 170);
+	--color-base-200: oklch(20.5% 0.019 170);
+	--color-base-300: oklch(16.5% 0.016 170);
+	--color-base-content: oklch(93% 0.012 100);
+	--color-primary: oklch(78% 0.1 166);
+	--color-primary-content: oklch(21% 0.03 170);
+	--color-secondary: oklch(74% 0.06 245);
+	--color-secondary-content: oklch(20% 0.03 245);
+	--color-accent: oklch(88% 0.13 95);
+	--color-accent-content: oklch(25% 0.05 90);
+	--color-neutral: oklch(33% 0.022 172);
+	--color-neutral-content: oklch(93% 0.012 100);
+	--color-info: oklch(73% 0.12 240);
+	--color-info-content: oklch(20% 0.04 240);
+	--color-success: oklch(76% 0.15 152);
+	--color-success-content: oklch(20% 0.04 152);
+	--color-warning: oklch(84% 0.14 80);
+	--color-warning-content: oklch(24% 0.05 75);
+	--color-error: oklch(71% 0.17 26);
+	--color-error-content: oklch(20% 0.05 26);
+	--radius-selector: 0.25rem;
+	--radius-field: 0.25rem;
+	--radius-box: 0.25rem;
+	--size-selector: 0.25rem;
+	--size-field: 0.25rem;
+	--border: 1px;
+	--depth: 0;
+	--noise: 0;
+}
+
+@theme {
+	--font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}

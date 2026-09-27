@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "type": "cmd",
+  "id": "00000000-0000-4000-8000-000000000003",
+  "ts": 1790000000000,
+  "payload": {
+    "commandId": "cmd_01",
+    "kind": "message",
+    "args": {
+      "title": "Duyuru",
+      "body": "Ders 5 dakika sonra bitiyor",
+      "style": "toast",
+      "durationSec": 10
+    },
+    "deadline": 1790000600000
+  }
+}
