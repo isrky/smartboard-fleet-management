@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "type": "config.update",
+  "id": "00000000-0000-4000-8000-000000000005",
+  "ts": 1790000000000,
+  "payload": {
+    "config": {
+      "heartbeatSec": 30,
+      "telemetrySec": 60,
+      "inventorySec": 86400,
+      "signingPublicKey": "dMsC3ocBUMrx15XPn8nO5+MoN87GNpVFm2QNbOeQ9vU=",
+      "powerSchedule": null,
+      "remoteConsentRequired": false
+    }
+  }
+}

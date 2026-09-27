@@ -1,0 +1,153 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { authMessage } from '../../protocol';
+import { pickSchedule } from './agent-config';
+import { evaluateRule, type DeviceFacts } from './alerts';
+import { deriveSecret, Signer, verifyEd25519 } from './crypto';
+import { resolveSecrets } from './secrets';
+import { signTicket, verifyTicket } from './tickets';
+
+const facts = (over: Partial<DeviceFacts> = {}): DeviceFacts => ({
+	deviceId: 'd1',
+	status: 'online',
+	lastSeenAt: new Date('2026-09-01T08:00:00Z'),
+	diskPct: 50,
+	upgradableCount: 0,
+	avg: { cpuPct: 20, memPct: 40, tempC: 50 },
+	forbiddenInstalled: [],
+	...over
+});
+const now = new Date('2026-09-01T09:00:00Z');
+
+describe('evaluateRule', () => {
+	it('offline fires only after the threshold in minutes', () => {
+		const rule = { kind: 'offline' as const, threshold: 30, durationMin: 5 };
+		expect(evaluateRule(rule, facts({ status: 'offline' }), now).firing).toBe(true); // 60 min
+		const recent = facts({ status: 'offline', lastSeenAt: new Date('2026-09-01T08:45:00Z') });
+		expect(evaluateRule(rule, recent, now).firing).toBe(false);
+		expect(evaluateRule(rule, facts(), now).firing).toBe(false);
+	});
+
+	it('never-seen offline device fires', () => {
+		const rule = { kind: 'offline' as const, threshold: 30, durationMin: 5 };
+		expect(evaluateRule(rule, facts({ status: 'offline', lastSeenAt: null }), now).firing).toBe(
+			true
+		);
+	});
+
+	it('averages drive cpu/mem/temp and require an online device', () => {
+		const cpu = { kind: 'cpu_high' as const, threshold: 90, durationMin: 10 };
+		expect(
+			evaluateRule(cpu, facts({ avg: { cpuPct: 95, memPct: 0, tempC: null } }), now).firing
+		).toBe(true);
+		expect(
+			evaluateRule(
+				cpu,
+				facts({ status: 'offline', avg: { cpuPct: 95, memPct: 0, tempC: null } }),
+				now
+			).firing
+		).toBe(false);
+		expect(evaluateRule(cpu, facts({ avg: null }), now).firing).toBe(false);
+		const temp = { kind: 'temp_high' as const, threshold: 80, durationMin: 10 };
+		expect(
+			evaluateRule(temp, facts({ avg: { cpuPct: 0, memPct: 0, tempC: null } }), now).firing
+		).toBe(false);
+	});
+
+	it('disk, updates and forbidden packages', () => {
+		expect(
+			evaluateRule(
+				{ kind: 'disk_high', threshold: 90, durationMin: 0 },
+				facts({ diskPct: 93 }),
+				now
+			).firing
+		).toBe(true);
+		expect(
+			evaluateRule(
+				{ kind: 'updates_pending', threshold: 5, durationMin: 0 },
+				facts({ upgradableCount: 5 }),
+				now
+			).firing
+		).toBe(false);
+		expect(
+			evaluateRule(
+				{ kind: 'updates_pending', threshold: 5, durationMin: 0 },
+				facts({ upgradableCount: 6 }),
+				now
+			).firing
+		).toBe(true);
+		const v = evaluateRule(
+			{ kind: 'forbidden_package', threshold: 0, durationMin: 0 },
+			facts({ forbiddenInstalled: ['steam'] }),
+			now
+		);
+		expect(v).toEqual({ firing: true, message: 'Forbidden packages: steam' });
+	});
+});
+
+describe('pickSchedule', () => {
+	const s = (name: string) => ({
+		enabled: true,
+		timezone: 'Europe/Istanbul',
+		days: [],
+		holidays: [name]
+	});
+	const rows = [
+		{ schoolId: null, groupId: null, schedule: s('global'), createdAt: new Date(1) },
+		{ schoolId: 'school', groupId: null, schedule: s('school-old'), createdAt: new Date(2) },
+		{ schoolId: 'school', groupId: null, schedule: s('school-new'), createdAt: new Date(3) },
+		{ schoolId: 'school', groupId: 'g1', schedule: s('group'), createdAt: new Date(1) }
+	];
+	it('prefers group, then newest school, then global', () => {
+		expect(pickSchedule(rows, { schoolId: 'school', groupIds: ['g1'] })?.holidays).toEqual([
+			'group'
+		]);
+		expect(pickSchedule(rows, { schoolId: 'school', groupIds: [] })?.holidays).toEqual([
+			'school-new'
+		]);
+		expect(pickSchedule(rows, { schoolId: 'other', groupIds: ['g2'] })?.holidays).toEqual([
+			'global'
+		]);
+		expect(pickSchedule([], { schoolId: 'x', groupIds: [] })).toBeNull();
+	});
+});
+
+describe('crypto', () => {
+	it('verifies agent handshake signatures', () => {
+		const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+		const raw = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64');
+		const msg = authMessage('nonce', 'device');
+		const sig = sign(null, Buffer.from(msg), privateKey).toString('base64');
+		expect(verifyEd25519(raw, msg, sig)).toBe(true);
+		expect(verifyEd25519(raw, authMessage('other', 'device'), sig)).toBe(false);
+		expect(verifyEd25519('not-a-key', msg, sig)).toBe(false);
+	});
+
+	it('Signer output verifies with its own public key', () => {
+		const signer = new Signer(deriveSecret('master', 'seed'));
+		const digest = 'a'.repeat(64);
+		expect(verifyEd25519(signer.publicKeyBase64, digest, signer.signDigest(digest))).toBe(true);
+	});
+
+	it('secrets are deterministic per master secret', () => {
+		const a = resolveSecrets({ BETTER_AUTH_SECRET: 'x'.repeat(32) });
+		const b = resolveSecrets({ BETTER_AUTH_SECRET: 'x'.repeat(32) });
+		expect(a.signer.publicKeyBase64).toBe(b.signer.publicKeyBase64);
+		expect(() => resolveSecrets({})).toThrow();
+	});
+});
+
+describe('tunnel tickets', () => {
+	const secret = Buffer.from('secret');
+	const t = { sessionId: 's', deviceId: 'd', userId: 'u', viewOnly: true, exp: 2_000 };
+	it('round-trips and rejects tampering/expiry', () => {
+		const ticket = signTicket(t, secret);
+		expect(verifyTicket(ticket, secret, 1_000)).toEqual(t);
+		expect(verifyTicket(ticket, secret, 3_000)).toBeNull();
+		expect(verifyTicket(ticket, Buffer.from('other'), 1_000)).toBeNull();
+		const [body, mac] = ticket.split('.');
+		const forged = Buffer.from(JSON.stringify({ ...t, viewOnly: false })).toString('base64url');
+		expect(verifyTicket(`${forged}.${mac}`, secret, 1_000)).toBeNull();
+		expect(body).toBeTruthy();
+	});
+});

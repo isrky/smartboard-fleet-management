@@ -1,0 +1,55 @@
+# Build: VERSION=0.1.0 nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+# (run from agent/ after `make build`, or just `make deb`)
+name: etap-agent
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: none
+section: admin
+priority: optional
+maintainer: Smartboard Fleet <fleet@example.org>
+description: |
+  Fleet management agent for Pardus ETAP smartboards.
+  Connects out to the fleet gateway over WebSocket, reports telemetry and
+  inventory, and executes a closed catalog of signed/validated commands.
+vendor: smartboard-fleet
+homepage: https://github.com/smartboard-fleet
+license: Proprietary
+
+depends:
+  - libnotify-bin
+recommends:
+  - x11vnc
+  - zenity
+  - pulseaudio-utils
+  - x11-xserver-utils
+  - util-linux
+suggests:
+  - gnome-screenshot
+  - imagemagick
+  - scrot
+  - yad
+
+contents:
+  - src: dist/etap-agent
+    dst: /usr/bin/etap-agent
+    file_info:
+      mode: 0755
+  - src: packaging/etap-agent.service
+    dst: /lib/systemd/system/etap-agent.service
+    file_info:
+      mode: 0644
+  - src: packaging/config.yaml
+    dst: /etc/etap-agent/config.yaml
+    type: config|noreplace
+    file_info:
+      mode: 0600
+  - src: README.md
+    dst: /usr/share/doc/etap-agent/README.md
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: packaging/scripts/postinst.sh
+  preremove: packaging/scripts/prerm.sh
+  postremove: packaging/scripts/postrm.sh

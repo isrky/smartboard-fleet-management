@@ -1,0 +1,15 @@
+# etap-agent configuration. Server-controlled settings (intervals, power
+# schedule, signing key) are pushed by the gateway and are NOT set here.
+
+# Web app address used for enrollment (etap-agent enroll --server ...).
+serverUrl: ""
+
+# Optional: set an enrollment token here to let the service enroll itself on
+# first start (useful when imaging many boards). Leave empty otherwise.
+enrollToken: ""
+
+# Optional: override the gateway URL returned by enrollment.
+gatewayUrl: ""
+
+stateDir: /var/lib/etap-agent
+logLevel: info   # debug | info | warn | error

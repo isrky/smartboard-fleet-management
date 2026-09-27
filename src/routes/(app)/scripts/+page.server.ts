@@ -1,0 +1,48 @@
+import { fail } from '@sveltejs/kit';
+import { count } from 'drizzle-orm';
+import { audit } from '$lib/server/audit';
+import { selectedSchoolId } from '$lib/server/context';
+import { db } from '$lib/server/db';
+import { script } from '$lib/server/db/schema';
+import { authorize } from '$lib/server/rbac';
+import { targetOptions } from '$lib/server/software/queries';
+import { starterScripts } from '$lib/server/software/script-form';
+import { createScript, listScripts, signerFingerprint } from '$lib/server/software/scripts';
+import type { Actions, PageServerLoad } from './$types';
+
+export const load: PageServerLoad = async ({ locals, cookies }) => {
+	const scope = authorize(locals, 'command');
+	const [scripts, targets] = await Promise.all([listScripts(), targetOptions(scope)]);
+	return {
+		scripts,
+		targets,
+		defaultSchoolId: selectedSchoolId(cookies, scope),
+		fingerprint: signerFingerprint()
+	};
+};
+
+export const actions: Actions = {
+	/** Adds the starter scripts, only while the library is still empty. */
+	seedExamples: async (event) => {
+		const scope = authorize(event.locals, 'manage_scripts');
+		const [{ n }] = await db.select({ n: count() }).from(script);
+		if (n > 0) return fail(409, { seedError: 'not_empty' as const });
+		const created = [];
+		for (const s of starterScripts) {
+			const row = await createScript(s, scope.userId);
+			created.push(row);
+			await audit(
+				event,
+				'script.create',
+				{ type: 'script', id: row.id },
+				{
+					name: s.name,
+					version: row.version,
+					sha256: row.sha256,
+					source: 'examples'
+				}
+			);
+		}
+		return { seeded: created.length };
+	}
+};

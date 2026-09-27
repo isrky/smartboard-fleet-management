@@ -1,0 +1,130 @@
+// Creating commands and bulk jobs from the UI. Everything goes through the closed catalog.
+import { error } from '@sveltejs/kit';
+import { eq } from 'drizzle-orm';
+import { commandArgs, type CommandKind } from '$lib/protocol';
+import { sha256Hex } from './core/crypto';
+import { resolveTargets } from './core/targets';
+import { db } from './db';
+import { agentRelease, command, job, script, type JobTarget } from './db/schema';
+import { control } from './realtime';
+import type { Scope } from './rbac';
+import { secrets } from './secrets';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+/** How long a command may wait for an offline board before it expires. */
+export const commandTtl: Record<CommandKind, number> = {
+	reboot: 30 * MIN,
+	shutdown: 30 * MIN,
+	lock_screen: 10 * MIN,
+	unlock_screen: 10 * MIN,
+	message: 10 * MIN,
+	screenshot: 2 * MIN,
+	set_volume: 10 * MIN,
+	set_brightness: 10 * MIN,
+	apt_install: 72 * HOUR,
+	apt_remove: 72 * HOUR,
+	apt_upgrade: 72 * HOUR,
+	run_script: 24 * HOUR,
+	collect_logs: 30 * MIN,
+	wake_neighbor: 10 * MIN,
+	agent_update: 7 * 24 * HOUR,
+	set_power_schedule: 7 * 24 * HOUR
+};
+
+/** Kinds a technician may not run (need manage_software). */
+export const privilegedKinds: CommandKind[] = ['apt_remove', 'agent_update'];
+
+/**
+ * Some kinds are built server-side from trusted rows rather than from user input:
+ * `run_script` from the script library and `agent_update` from uploaded releases.
+ */
+async function buildArgs(kind: CommandKind, input: Record<string, unknown>) {
+	if (kind === 'run_script') {
+		const [s] = await db
+			.select()
+			.from(script)
+			.where(eq(script.id, String(input.scriptId)));
+		if (!s) error(404, 'Script not found');
+		return {
+			scriptId: s.id,
+			version: s.version,
+			interpreter: s.interpreter,
+			body: s.body,
+			sha256: s.sha256,
+			signature: s.signature,
+			timeoutSec: s.timeoutSec
+		};
+	}
+	if (kind === 'agent_update') {
+		const [r] = await db
+			.select()
+			.from(agentRelease)
+			.where(eq(agentRelease.version, String(input.version)));
+		if (!r) error(404, 'Release not found');
+		const origin = String(input.origin);
+		return {
+			version: r.version,
+			url: `${origin}/api/agent/releases/${encodeURIComponent(r.version)}`,
+			sha256: r.sha256,
+			signature: r.signature
+		};
+	}
+	return input;
+}
+
+export async function createCommands(
+	scope: Scope,
+	opts: { kind: CommandKind; args: Record<string, unknown>; target: JobTarget; name?: string }
+) {
+	const parsed = commandArgs[opts.kind].safeParse(await buildArgs(opts.kind, opts.args));
+	if (!parsed.success) error(400, `Invalid arguments: ${parsed.error.issues[0]?.message}`);
+
+	const deviceIds = await resolveTargets(db, opts.target, scope.schoolIds);
+	if (deviceIds.length === 0) error(400, 'No matching devices');
+
+	const isBulk = deviceIds.length > 1 || !opts.target.deviceIds || opts.target.deviceIds.length > 1;
+	const deadline = new Date(Date.now() + commandTtl[opts.kind]);
+
+	const rows = await db.transaction(async (tx) => {
+		let jobId: string | null = null;
+		if (isBulk) {
+			const [j] = await tx
+				.insert(job)
+				.values({
+					name: opts.name ?? opts.kind,
+					kind: opts.kind,
+					args: parsed.data as Record<string, unknown>,
+					target: opts.target,
+					createdBy: scope.userId
+				})
+				.returning({ id: job.id });
+			jobId = j.id;
+		}
+		return tx
+			.insert(command)
+			.values(
+				deviceIds.map((deviceId) => ({
+					deviceId,
+					jobId,
+					kind: opts.kind,
+					args: parsed.data as Record<string, unknown>,
+					createdBy: scope.userId,
+					deadline
+				}))
+			)
+			.returning({ id: command.id, deviceId: command.deviceId, jobId: command.jobId });
+	});
+
+	await Promise.all(
+		rows.map((r) => control({ type: 'command', commandId: r.id, deviceId: r.deviceId }))
+	);
+	return { jobId: rows[0]?.jobId ?? null, commandIds: rows.map((r) => r.id), count: rows.length };
+}
+
+/** Hash + sign content (script body, release binary) the way the agent verifies it. */
+export function signContent(content: string | Uint8Array) {
+	const sha256 = sha256Hex(content);
+	return { sha256, signature: secrets.signer.signDigest(sha256) };
+}

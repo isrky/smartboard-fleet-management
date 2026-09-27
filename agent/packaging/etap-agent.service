@@ -1,0 +1,22 @@
+[Unit]
+Description=ETAP smartboard fleet management agent
+Documentation=file:///usr/share/doc/etap-agent/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/etap-agent run
+Restart=always
+RestartSec=5
+# Optional proxy settings (HTTPS_PROXY=http://proxy:3128) go here:
+EnvironmentFile=-/etc/default/etap-agent
+StateDirectory=etap-agent
+StateDirectoryMode=0700
+# Only signal the agent itself on stop/restart so a running apt/dpkg
+# child is never killed mid-transaction by a self-update restart.
+KillMode=process
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

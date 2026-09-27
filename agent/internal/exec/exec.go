@@ -1,0 +1,504 @@
+// Package exec executes the closed command catalog. Each command gets its
+// own timeout; apt commands are serialized. Execute never panics: every
+// failure becomes a cmd.result with ok=false.
+package exec
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/smartboard-fleet/agent/internal/proto"
+	"github.com/smartboard-fleet/agent/internal/session"
+	"github.com/smartboard-fleet/agent/internal/sig"
+	"github.com/smartboard-fleet/agent/internal/sysinfo"
+	"github.com/smartboard-fleet/agent/internal/update"
+)
+
+// Result is a cmd.result payload plus an optional action to run after the
+// result has been delivered (reboot, shutdown, agent restart).
+type Result struct {
+	proto.CmdResult
+	After func()
+}
+
+// Deps are the executor's collaborators (injected for testability).
+type Deps struct {
+	Log *slog.Logger
+	// Session returns the active user session (session.Active by default).
+	Session func(ctx context.Context) (*session.Session, error)
+	// Display returns a session usable for X11 work, including the greeter.
+	Display func(ctx context.Context) (*session.Session, error)
+	// SigningKey returns the current base64 signing public key.
+	SigningKey func() string
+	// Progress reports cmd.progress.
+	Progress func(commandID string, pct float64, msg string)
+	// AfterApt is called (in a goroutine) after any apt command.
+	AfterApt func()
+	// SetPowerSchedule persists and applies a new schedule.
+	SetPowerSchedule func(*proto.PowerSchedule) error
+	// PowerAction performs "reboot" or "poweroff" (after the result was sent).
+	PowerAction func(kind string)
+	Updater     *update.Updater
+	// Restart restarts the agent service after an update.
+	Restart func(ctx context.Context) error
+	// ScriptDir holds temporary run_script files (0700).
+	ScriptDir string
+	// Now is the clock (for deadline checks).
+	Now func() time.Time
+	// Interpreters maps run_script interpreter names to absolute paths.
+	Interpreters map[string]string
+	// ScriptPATH is the PATH given to scripts (default session.PathEnv).
+	ScriptPATH string
+}
+
+// Executor runs commands.
+type Executor struct {
+	Deps
+	aptMu   sync.Mutex
+	mu      sync.Mutex
+	running map[string]context.CancelFunc
+}
+
+// New creates an Executor with defaults filled in.
+func New(d Deps) *Executor {
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	if d.Session == nil {
+		d.Session = session.Active
+	}
+	if d.Display == nil {
+		d.Display = session.ActiveOrGreeter
+	}
+	if d.SigningKey == nil {
+		d.SigningKey = func() string { return "" }
+	}
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Interpreters == nil {
+		d.Interpreters = map[string]string{"bash": "/bin/bash", "python3": "/usr/bin/python3"}
+	}
+	if d.ScriptPATH == "" {
+		d.ScriptPATH = session.PathEnv
+	}
+	if d.ScriptDir == "" {
+		d.ScriptDir = filepath.Join(os.TempDir(), "etap-agent-scripts")
+	}
+	return &Executor{Deps: d, running: map[string]context.CancelFunc{}}
+}
+
+// Timeout returns the per-kind execution timeout.
+func Timeout(kind string, args any) time.Duration {
+	switch kind {
+	case proto.KindAptInstall, proto.KindAptRemove:
+		return time.Hour
+	case proto.KindAptUpgrade:
+		return 2 * time.Hour
+	case proto.KindRunScript:
+		if a, ok := args.(*proto.RunScriptArgs); ok {
+			return time.Duration(a.TimeoutSec)*time.Second + 10*time.Second
+		}
+	case proto.KindAgentUpdate:
+		return 15 * time.Minute
+	case proto.KindCollectLogs:
+		return 2 * time.Minute
+	case proto.KindScreenshot, proto.KindMessage:
+		return 60 * time.Second
+	}
+	return 30 * time.Second
+}
+
+func ok(output string, code *int, data map[string]any) Result {
+	return Result{CmdResult: proto.CmdResult{OK: true, ExitCode: code, Output: Truncate(output, MaxOutput), Data: data}}
+}
+
+func fail(msg, output string, code *int) Result {
+	return Result{CmdResult: proto.CmdResult{OK: false, ExitCode: code, Output: Truncate(output, MaxOutput), Error: proto.Ptr(msg)}}
+}
+
+// Cancel cancels a running command; it reports whether one was found.
+func (e *Executor) Cancel(commandID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if c, ok := e.running[commandID]; ok {
+		c()
+		return true
+	}
+	return false
+}
+
+// Execute runs one command to completion.
+func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.Log.Error("command panicked", "kind", cmd.Kind, "commandId", cmd.CommandID, "panic", r)
+			res = fail(fmt.Sprintf("internal error: %v", r), "", nil)
+		}
+		res.CommandID = cmd.CommandID
+	}()
+
+	if cmd.Deadline > 0 && e.Now().UnixMilli() > cmd.Deadline {
+		return fail("expired", "", nil)
+	}
+	args, err := proto.ParseArgs(cmd.Kind, cmd.Args)
+	if err != nil {
+		return fail(err.Error(), "", nil)
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, Timeout(cmd.Kind, args))
+	defer cancel()
+	e.mu.Lock()
+	e.running[cmd.CommandID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.running, cmd.CommandID)
+		e.mu.Unlock()
+	}()
+
+	switch cmd.Kind {
+	case proto.KindReboot, proto.KindShutdown:
+		return e.power(ctx, cmd.Kind, args.(*proto.PowerArgs))
+	case proto.KindLockScreen, proto.KindUnlockScreen:
+		return e.lock(ctx, cmd.Kind == proto.KindLockScreen)
+	case proto.KindMessage:
+		return e.message(ctx, args.(*proto.MessageArgs))
+	case proto.KindScreenshot:
+		return e.screenshot(ctx)
+	case proto.KindSetVolume:
+		return e.volume(ctx, args.(*proto.PctArgs).Pct)
+	case proto.KindSetBrightness:
+		return e.brightness(ctx, args.(*proto.PctArgs).Pct)
+	case proto.KindAptInstall, proto.KindAptRemove, proto.KindAptUpgrade:
+		return e.apt(ctx, cmd, args)
+	case proto.KindRunScript:
+		return e.runScript(ctx, args.(*proto.RunScriptArgs))
+	case proto.KindCollectLogs:
+		return e.collectLogs(ctx, args.(*proto.CollectLogsArgs).SinceHours)
+	case proto.KindWakeNeighbor:
+		out, err := SendWoL(ctx, args.(*proto.WakeNeighborArgs).MACs)
+		if err != nil {
+			return fail(err.Error(), out, nil)
+		}
+		return ok(out, nil, nil)
+	case proto.KindAgentUpdate:
+		return e.agentUpdate(ctx, args.(*proto.AgentUpdateArgs))
+	case proto.KindSetPowerSchedule:
+		if e.SetPowerSchedule == nil {
+			return fail("power schedule not supported", "", nil)
+		}
+		if err := e.SetPowerSchedule(args.(*proto.SetPowerScheduleArgs).Schedule); err != nil {
+			return fail(err.Error(), "", nil)
+		}
+		return ok("power schedule updated\n", nil, nil)
+	}
+	return fail("unknown command kind "+cmd.Kind, "", nil)
+}
+
+// ---------------------------------------------------------------------------
+
+func (e *Executor) power(ctx context.Context, kind string, a *proto.PowerArgs) Result {
+	action := "reboot"
+	verb := "yeniden başlatılacak"
+	if kind == proto.KindShutdown {
+		action, verb = "poweroff", "kapatılacak"
+	}
+	if a.DelaySec > 0 {
+		_ = session.NotifyActive(ctx, "Yönetici işlemi",
+			fmt.Sprintf("Tahta %d saniye içinde %s.", a.DelaySec, verb), "critical", 0)
+	}
+	delay := time.Duration(a.DelaySec) * time.Second
+	res := ok(fmt.Sprintf("%s scheduled in %ds\n", action, a.DelaySec), nil, nil)
+	res.After = func() {
+		// Give the result frame a moment to leave the socket.
+		time.Sleep(max(delay, 2*time.Second))
+		if e.PowerAction != nil {
+			e.PowerAction(action)
+		}
+	}
+	return res
+}
+
+func (e *Executor) lock(ctx context.Context, lock bool) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(session.ErrNoSession.Error(), "", nil)
+	}
+	verb := "unlock-session"
+	if lock {
+		verb = "lock-session"
+	}
+	out, code, err := Run(ctx, osexec.CommandContext(ctx, "loginctl", verb, s.ID), nil)
+	if err != nil {
+		return fail(err.Error(), out, code)
+	}
+	return ok(out, code, nil)
+}
+
+func (e *Executor) message(ctx context.Context, a *proto.MessageArgs) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(session.ErrNoSession.Error(), "", nil)
+	}
+	if a.Style == "toast" {
+		if err := s.Notify(ctx, a.Title, a.Body, "normal", time.Duration(a.DurationSec)*time.Second); err != nil {
+			return fail(err.Error(), "", nil)
+		}
+		return ok("", nil, nil)
+	}
+	// Fullscreen: yad (true fullscreen) if present, else a large zenity dialog.
+	// The dialog outlives the command: it is started, not awaited.
+	var cmd *osexec.Cmd
+	dctx := context.WithoutCancel(ctx)
+	body := session.EscapeMarkup(a.Body)
+	text := fmt.Sprintf("<span font='28'><b>%s</b></span>\n\n<span font='20'>%s</span>", session.EscapeMarkup(a.Title), body)
+	timeout := strconv.Itoa(a.DurationSec)
+	if _, err := osexec.LookPath("yad"); err == nil {
+		cmd = s.Command(dctx, "yad", "--fullscreen", "--on-top", "--center", "--undecorated", "--skip-taskbar",
+			"--title", a.Title, "--text", text, "--text-align=center", "--timeout", timeout, "--button=Tamam:0")
+	} else {
+		cmd = s.Command(dctx, "zenity", "--info", "--no-wrap", "--title", a.Title, "--text", text,
+			"--width", "1600", "--height", "900", "--timeout", timeout, "--ok-label", "Tamam")
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return fail("cannot show message: "+err.Error(), "", nil)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case err := <-exited:
+		// Exit within a second: display failed (zenity timeout exit 5 is fine only later).
+		if err != nil {
+			return fail("message dialog failed: "+err.Error(), stderr.String(), nil)
+		}
+	case <-time.After(time.Second):
+	}
+	return ok("", nil, nil)
+}
+
+var pngMagic = []byte("\x89PNG\r\n\x1a\n")
+
+func (e *Executor) screenshot(ctx context.Context) Result {
+	s, err := e.Display(ctx)
+	if err != nil {
+		return fail(session.ErrNoSession.Error(), "", nil)
+	}
+	dir, err := os.MkdirTemp("", "etap-shot-")
+	if err != nil {
+		return fail(err.Error(), "", nil)
+	}
+	defer os.RemoveAll(dir)
+	if !s.Greeter && os.Geteuid() == 0 {
+		_ = os.Chown(dir, s.UID, s.GID)
+	}
+	file := filepath.Join(dir, "shot.png")
+	tools := [][]string{
+		{"gnome-screenshot", "-f", file},
+		{"import", "-window", "root", "png:" + file},
+		{"scrot", "-o", file},
+	}
+	var log strings.Builder
+	for _, t := range tools {
+		if _, err := osexec.LookPath(t[0]); err != nil {
+			continue
+		}
+		tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		out, err := s.Command(tctx, t[0], t[1:]...).CombinedOutput()
+		cancel()
+		if err != nil {
+			fmt.Fprintf(&log, "%s: %v %s\n", t[0], err, bytes.TrimSpace(out))
+			continue
+		}
+		b, err := os.ReadFile(file)
+		if err != nil || !bytes.HasPrefix(b, pngMagic) {
+			fmt.Fprintf(&log, "%s: no PNG produced\n", t[0])
+			continue
+		}
+		return ok("", nil, map[string]any{"pngBase64": base64.StdEncoding.EncodeToString(b)})
+	}
+	if log.Len() == 0 {
+		return fail("no screenshot tool installed (gnome-screenshot, imagemagick or scrot)", "", nil)
+	}
+	return fail("screenshot failed", log.String(), nil)
+}
+
+func (e *Executor) volume(ctx context.Context, pct int) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(session.ErrNoSession.Error(), "", nil)
+	}
+	p := strconv.Itoa(pct) + "%"
+	out, err := s.Output(ctx, "pactl", "set-sink-volume", "@DEFAULT_SINK@", p)
+	if err == nil {
+		if pct > 0 {
+			_, _ = s.Output(ctx, "pactl", "set-sink-mute", "@DEFAULT_SINK@", "0")
+		}
+		return ok(string(out), proto.Ptr(0), nil)
+	}
+	log := fmt.Sprintf("pactl: %v %s\n", err, out)
+	out2, err := s.Output(ctx, "amixer", "-q", "sset", "Master", p, "unmute")
+	if err != nil {
+		return fail("could not set volume", log+"amixer: "+err.Error()+" "+string(out2), nil)
+	}
+	return ok(log+string(out2), proto.Ptr(0), nil)
+}
+
+// BacklightDir is overridable in tests.
+var BacklightDir = sysinfo.SysRoot + "/class/backlight"
+
+// ScaleBrightness maps 0..100 % onto 0..max (at least 1 when pct > 0).
+func ScaleBrightness(pct, maxBrightness int) int {
+	v := int(math.Round(float64(maxBrightness) * float64(pct) / 100))
+	if pct > 0 && v == 0 {
+		v = 1
+	}
+	return v
+}
+
+var xrandrConnected = regexp.MustCompile(`(?m)^(\S+) connected`)
+
+func (e *Executor) brightness(ctx context.Context, pct int) Result {
+	devs, _ := filepath.Glob(filepath.Join(BacklightDir, "*"))
+	var log strings.Builder
+	set := 0
+	for _, d := range devs {
+		maxB, err := strconv.Atoi(sysinfo.ReadTrim(filepath.Join(d, "max_brightness")))
+		if err != nil || maxB <= 0 {
+			continue
+		}
+		v := ScaleBrightness(pct, maxB)
+		if err := os.WriteFile(filepath.Join(d, "brightness"), []byte(strconv.Itoa(v)), 0o644); err != nil {
+			fmt.Fprintf(&log, "%s: %v\n", filepath.Base(d), err)
+			continue
+		}
+		fmt.Fprintf(&log, "%s: %d/%d\n", filepath.Base(d), v, maxB)
+		set++
+	}
+	if set > 0 {
+		return ok(log.String(), nil, map[string]any{"method": "backlight"})
+	}
+	// Software brightness through xrandr (never fully black).
+	s, err := e.Display(ctx)
+	if err != nil || s.Type != "x11" {
+		return fail("no backlight device and no X11 session", log.String(), nil)
+	}
+	q, err := s.Output(ctx, "xrandr", "-q")
+	if err != nil {
+		return fail("xrandr failed", log.String()+string(q), nil)
+	}
+	f := strconv.FormatFloat(max(float64(pct)/100, 0.1), 'f', 2, 64)
+	for _, m := range xrandrConnected.FindAllStringSubmatch(string(q), -1) {
+		out, err := s.Output(ctx, "xrandr", "--output", m[1], "--brightness", f)
+		if err != nil {
+			fmt.Fprintf(&log, "%s: %v %s\n", m[1], err, out)
+			continue
+		}
+		fmt.Fprintf(&log, "%s: brightness %s\n", m[1], f)
+		set++
+	}
+	if set == 0 {
+		return fail("could not set brightness", log.String(), nil)
+	}
+	return ok(log.String(), nil, map[string]any{"method": "xrandr"})
+}
+
+func (e *Executor) runScript(ctx context.Context, a *proto.RunScriptArgs) Result {
+	if err := sig.Verify(e.SigningKey(), []byte(a.Body), a.SHA256, a.Signature); err != nil {
+		return fail("script rejected: "+err.Error(), "", nil)
+	}
+	if err := os.MkdirAll(e.ScriptDir, 0o700); err != nil {
+		return fail(err.Error(), "", nil)
+	}
+	f, err := os.CreateTemp(e.ScriptDir, "script-*")
+	if err != nil {
+		return fail(err.Error(), "", nil)
+	}
+	path := f.Name()
+	defer os.Remove(path)
+	_, werr := f.WriteString(a.Body)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(path, 0o700)
+	}
+	if werr != nil {
+		return fail(werr.Error(), "", nil)
+	}
+	interp, found := e.Interpreters[a.Interpreter]
+	if !found {
+		return fail("unsupported interpreter "+a.Interpreter, "", nil)
+	}
+	sctx, cancel := context.WithTimeout(ctx, time.Duration(a.TimeoutSec)*time.Second)
+	defer cancel()
+	cmd := osexec.CommandContext(sctx, interp, path)
+	cmd.Dir = "/"
+	cmd.Env = []string{
+		"PATH=" + e.ScriptPATH, "HOME=/root", "LANG=C.UTF-8",
+		"ETAP_SCRIPT_ID=" + a.ScriptID, "ETAP_SCRIPT_VERSION=" + strconv.Itoa(a.Version),
+	}
+	out, code, err := Run(sctx, cmd, nil)
+	if err != nil {
+		return fail(err.Error(), out, code)
+	}
+	return ok(out, code, nil)
+}
+
+func (e *Executor) collectLogs(ctx context.Context, hours int) Result {
+	var b strings.Builder
+	since := fmt.Sprintf("-%dh", hours)
+	sys, _, err := Run(ctx, osexec.CommandContext(ctx, "journalctl", "--since", since, "-p", "warning", "--no-pager", "-q", "-o", "short-iso"), nil)
+	if err != nil && sys == "" {
+		sys = "journalctl failed: " + err.Error() + "\n"
+	}
+	agent, _, err := Run(ctx, osexec.CommandContext(ctx, "journalctl", "-u", "etap-agent.service", "-n", "300", "--no-pager", "-q", "-o", "short-iso"), nil)
+	if err != nil && agent == "" {
+		agent = "journalctl failed: " + err.Error() + "\n"
+	}
+	const agentShare = 16 << 10
+	agent = Truncate(agent, agentShare)
+	fmt.Fprintf(&b, "==== system journal, priority warning+, last %dh ====\n", hours)
+	header2 := "\n==== etap-agent (last 300 lines) ====\n"
+	b.WriteString(Truncate(sys, MaxOutput-agentShare-len(header2)-128))
+	b.WriteString(header2)
+	b.WriteString(agent)
+	return ok(b.String(), proto.Ptr(0), nil)
+}
+
+func (e *Executor) agentUpdate(ctx context.Context, a *proto.AgentUpdateArgs) Result {
+	if e.Updater == nil {
+		return fail("self-update not supported", "", nil)
+	}
+	if err := e.Updater.Install(ctx, a, e.SigningKey()); err != nil {
+		if errors.Is(err, sig.ErrDigest) || errors.Is(err, sig.ErrSignature) || errors.Is(err, sig.ErrNoKey) {
+			return fail("update rejected: "+err.Error(), "", nil)
+		}
+		return fail("update failed: "+err.Error(), "", nil)
+	}
+	res := ok(fmt.Sprintf("installed %s, restarting\n", a.Version), nil, map[string]any{"version": a.Version})
+	res.After = func() {
+		time.Sleep(time.Second)
+		if e.Restart != nil {
+			if err := e.Restart(context.Background()); err != nil {
+				e.Log.Error("restart after update failed", "err", err)
+			}
+		}
+	}
+	return res
+}

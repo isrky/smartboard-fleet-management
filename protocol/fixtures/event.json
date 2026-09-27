@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "event",
+  "id": "00000000-0000-4000-8000-000000000017",
+  "ts": 1790000000000,
+  "payload": {
+    "kind": "usb_insert",
+    "message": "SanDisk Ultra inserted",
+    "data": {
+      "vendor": "SanDisk"
+    }
+  }
+}

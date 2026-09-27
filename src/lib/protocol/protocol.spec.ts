@@ -1,0 +1,69 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+	commandArgs,
+	decode,
+	decodeTunnelFrame,
+	encode,
+	encodeTunnelFrame,
+	payloads,
+	ProtocolError
+} from './index';
+
+const dir = join(import.meta.dirname, '../../../protocol/fixtures');
+const fixtures = readdirSync(dir).filter((f) => f.endsWith('.json'));
+
+describe('protocol fixtures', () => {
+	it('covers every message type', () => {
+		const types = fixtures.map((f) => f.replace(/\.json$/, '')).sort();
+		expect(types).toEqual(Object.keys(payloads).sort());
+	});
+
+	it.each(fixtures)('%s decodes', (file) => {
+		const raw = readFileSync(join(dir, file), 'utf8');
+		const msg = decode(raw);
+		expect(msg.type).toBe(file.replace(/\.json$/, ''));
+	});
+
+	it('cmd fixture carries valid args for its kind', () => {
+		const msg = decode(readFileSync(join(dir, 'cmd.json'), 'utf8'));
+		if (msg.type !== 'cmd') throw new Error('unreachable');
+		const p = msg.payload as { kind: keyof typeof commandArgs; args: unknown };
+		expect(() => commandArgs[p.kind].parse(p.args)).not.toThrow();
+	});
+});
+
+describe('decode', () => {
+	it('rejects unknown types and bad payloads', () => {
+		expect(() => decode('{')).toThrow(ProtocolError);
+		expect(() =>
+			decode(JSON.stringify({ v: 1, type: 'nope', id: 'x', ts: 1, payload: {} }))
+		).toThrow(/unknown message type/);
+		expect(() =>
+			decode(JSON.stringify({ v: 1, type: 'heartbeat', id: 'x', ts: 1, payload: {} }))
+		).toThrow(/invalid heartbeat/);
+	});
+
+	it('round-trips encode', () => {
+		const msg = decode(encode('heartbeat', { uptimeSec: 5 }));
+		expect(msg.payload).toEqual({ uptimeSec: 5 });
+	});
+});
+
+describe('command args', () => {
+	it('rejects shell-ish package names', () => {
+		expect(() => commandArgs.apt_install.parse({ packages: ['vim; rm -rf /'] })).toThrow();
+		expect(() => commandArgs.apt_install.parse({ packages: ['firefox-esr'] })).not.toThrow();
+	});
+});
+
+describe('tunnel frames', () => {
+	it('round-trips', () => {
+		const id = '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7';
+		const frame = encodeTunnelFrame(id, new Uint8Array([1, 2, 3]));
+		const out = decodeTunnelFrame(frame);
+		expect(out.sessionId).toBe(id);
+		expect([...out.data]).toEqual([1, 2, 3]);
+	});
+});
