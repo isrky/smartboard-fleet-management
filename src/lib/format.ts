@@ -41,7 +41,8 @@ export function duration(sec: number | null | undefined): string {
 	const d = Math.floor(sec / 86400);
 	const h = Math.floor((sec % 86400) / 3600);
 	const min = Math.floor((sec % 3600) / 60);
-	if (d) return `${d}g ${h}s`;
-	if (h) return `${h}s ${min}dk`;
-	return `${min}dk`;
+	const [ud, uh, um] = getLocale() === 'tr' ? ['g', 'sa', 'dk'] : ['d', 'h', 'm'];
+	if (d) return `${d}${ud} ${h}${uh}`;
+	if (h) return `${h}${uh} ${min}${um}`;
+	return `${min}${um}`;
 }

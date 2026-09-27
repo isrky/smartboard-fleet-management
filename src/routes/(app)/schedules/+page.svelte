@@ -130,7 +130,7 @@
 	</div>
 </div>
 
-<div class="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+<div class="mt-4 grid gap-4 2xl:grid-cols-[minmax(0,1fr)_22rem]">
 	<section class="min-w-0" aria-labelledby="schedules-list">
 		<h2 id="schedules-list" class="sr-only">{m.schedules_title()}</h2>
 		{#if sorted.length === 0}

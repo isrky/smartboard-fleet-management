@@ -12,7 +12,9 @@
 </script>
 
 <div class="grid gap-3 lg:grid-cols-2" role="group" aria-label={m.dashboard_strip_label()}>
-	<div class="stats w-full rounded-box border border-base-300 bg-base-100">
+	<div
+		class="stats w-full stats-vertical rounded-box border border-base-300 bg-base-100 sm:stats-horizontal"
+	>
 		<div class="stat px-4 py-2">
 			<div class="stat-figure text-base-content/60">
 				<Presentation class="size-5" aria-hidden="true" />
@@ -44,7 +46,9 @@
 		</div>
 	</div>
 
-	<div class="stats w-full rounded-box border border-base-300 bg-base-100">
+	<div
+		class="stats w-full stats-vertical rounded-box border border-base-300 bg-base-100 sm:stats-horizontal"
+	>
 		<div class="stat px-4 py-2">
 			<div
 				class={['stat-figure', counts.pendingUpdates > 0 ? 'text-info' : 'text-base-content/60']}

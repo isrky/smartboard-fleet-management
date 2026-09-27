@@ -26,7 +26,9 @@
 		"seed": "bun scripts/seed.ts",
 		"agent:build": "cd agent && make build",
 		"agent:deb": "cd agent && make deb",
-		"i18n": "bun scripts/i18n-merge.ts && paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy cookie preferredLanguage baseLocale --emit-ts-declarations --silent"
+		"i18n": "bun scripts/i18n-merge.ts && paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy cookie preferredLanguage baseLocale --emit-ts-declarations --silent",
+		"demo:layout": "bun scripts/demo-layout.ts",
+		"screenshots": "bun scripts/screenshots.ts"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
