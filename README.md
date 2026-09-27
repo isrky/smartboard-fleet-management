@@ -88,21 +88,22 @@ cp .env.example .env
 # set: ORIGIN=https://<console>  GATEWAY_PUBLIC_URL=wss://<console>
 #      BETTER_AUTH_SECRET (openssl rand -base64 32), SIGNING_KEY_SEED (head -c32 /dev/urandom | base64)
 #      POSTGRES_PASSWORD (also used for the internal DATABASE_URL)
-SITE_ADDRESS=<console> docker compose --profile full up -d --build
+SITE_ADDRESS=<console> docker compose --profile full --profile caddy up -d --build
 docker compose run --rm tools bun run seed -- --email <first-admin-email> --password '<strong password>'
 ```
 
 - The `migrate` service applies the SQL migrations in `drizzle/` on every `up`. `web` and `gateway` start only after it succeeds, and the migration also sets up TimescaleDB.
 - One-off commands run in the `tools` image, for example `docker compose run --rm tools bun run demo:layout`.
 - Back up `.env`. If `SIGNING_KEY_SEED` changes, enrolled boards will reject signed scripts and agent updates.
-- Overridable: `ENV_FILE`, `DB_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `SITE_ADDRESS`. Setting `SITE_ADDRESS=:80` serves plain HTTP, for local tests only.
+- **Host already runs a reverse proxy** (e.g. Caddy for other sites): leave out `--profile caddy`. Then proxy `/agent*` and `/tunnel*` to `127.0.0.1:8787`, and everything else to `127.0.0.1:3100`, with response buffering off for `/api/stream`. `deploy/Caddyfile` shows the routing.
+- Overridable: `ENV_FILE`, `DB_PORT`, `WEB_PORT`, `GATEWAY_HOST_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `SITE_ADDRESS`. Setting `SITE_ADDRESS=:80` serves plain HTTP, for local tests only.
 
 **Schema changes:** edit `src/lib/server/db/schema/`, then run `bun run db:generate` and commit the new `drizzle/` file. Dev databases can keep using `db:push`.
 
 **Dry-run the production stack locally** under a separate project name, with its own env file (never your `.env`):
 
 ```sh
-docker compose -p tebesir-prodtest --env-file prodtest.env --profile full up -d --build
+docker compose -p tebesir-prodtest --env-file prodtest.env --profile full --profile caddy up -d --build
 ```
 
 Caddy terminates TLS and routes `/agent` and `/tunnel` to the gateway, everything else to the web console. Run one gateway instance (it owns presence).
