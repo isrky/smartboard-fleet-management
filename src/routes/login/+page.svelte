@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { CircleX, KeyRound, Mail, ShieldCheck } from '@lucide/svelte';
 	import { enhance } from '$app/forms';
+	import Logo from '$lib/components/Logo.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import type { PageProps } from './$types';
 
@@ -17,7 +18,9 @@
 		class="relative hidden flex-col justify-between overflow-hidden bg-neutral p-10 text-neutral-content lg:flex"
 		aria-hidden="true"
 	>
-		<div class="text-2xl font-semibold tracking-tight">{m.app_name()}</div>
+		<div class="flex items-center gap-3 text-2xl font-semibold tracking-tight">
+			<Logo class="h-12 w-14 shrink-0" />{m.app_name()}
+		</div>
 		<div class="grid max-w-md grid-cols-4 gap-3 opacity-90">
 			{#each ['9-A', '9-B', '10-A', '10-B', '11-A', '11-B', 'Fizik Lab', 'Kütüphane'] as room, i (room)}
 				<div class="flex flex-col gap-1">
@@ -44,7 +47,9 @@
 	<section class="flex items-center justify-center p-4 sm:p-8">
 		<div class="w-full max-w-sm">
 			<div class="mb-6 lg:hidden">
-				<div class="text-2xl font-semibold tracking-tight">{m.app_name()}</div>
+				<div class="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+					<Logo class="h-9 w-10 shrink-0" />{m.app_name()}
+				</div>
 				<p class="text-sm text-base-content/70">{m.app_tagline()}</p>
 			</div>
 

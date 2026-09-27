@@ -22,6 +22,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { roleLabel, label } from '$lib/labels';
+	import Logo from '$lib/components/Logo.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { getLocale, setLocale } from '$lib/paraglide/runtime';
 	import { live } from '$lib/realtime.svelte';
@@ -200,11 +201,7 @@
 		<label for="app-drawer" aria-label={m.shell_close_menu()} class="drawer-overlay"></label>
 		<aside class="flex min-h-full w-60 flex-col border-r border-base-300 bg-base-200">
 			<a href={resolve('/')} class="flex items-center gap-2 px-4 pt-4 pb-2">
-				<!-- miniature board mark -->
-				<span class="flex flex-col items-center" aria-hidden="true">
-					<span class="h-3.5 w-6 rounded-[2px] border-2 border-base-content/70 bg-primary"></span>
-					<span class="mt-px h-0.5 w-4 rounded-b bg-base-content/40"></span>
-				</span>
+				<Logo class="h-7 w-8 shrink-0" />
 				<span class="text-lg font-semibold tracking-tight">{m.app_name()}</span>
 			</a>
 
