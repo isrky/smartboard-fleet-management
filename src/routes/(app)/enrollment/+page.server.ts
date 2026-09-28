@@ -1,9 +1,10 @@
 import { error, fail } from '@sveltejs/kit';
 import { and, asc, count, desc, eq, gt, gte, isNull, lt, sql as dsql } from 'drizzle-orm';
+import { renderInstallScript } from '$lib/server/admin/install-script';
 import { installCommand, parseTokenForm } from '$lib/server/admin/validation';
 import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
-import { randomToken, sha256Hex } from '$lib/server/core/crypto';
+import { enrollCode, normalizeEnrollToken, sha256Hex } from '$lib/server/core/crypto';
 import { db } from '$lib/server/db';
 import { device, enrollmentToken, room, school, user } from '$lib/server/db/schema';
 import { authorize, can, schoolFilter } from '$lib/server/rbac';
@@ -15,7 +16,7 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const now = new Date();
 	const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-	const [rooms, tokens, recent, [enrolledWeek], latest] = await Promise.all([
+	const [rooms, tokens, recent, [enrolledWeek], latest, boards] = await Promise.all([
 		db
 			.select({
 				id: room.id,
@@ -82,13 +83,38 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 				)
 			),
 		// What the install one-liner will actually download.
-		findReleaseFile('latest', 'deb')
+		findReleaseFile('latest', 'deb'),
+		// Boards per recent token: the live rollout list and the per-token breakdown.
+		db
+			.select({
+				id: device.id,
+				tokenId: device.enrollmentTokenId,
+				name: device.name,
+				hostname: device.hostname,
+				status: device.status,
+				roomName: room.name,
+				enrolledAt: device.enrolledAt
+			})
+			.from(device)
+			.innerJoin(enrollmentToken, eq(enrollmentToken.id, device.enrollmentTokenId))
+			.leftJoin(room, eq(room.id, device.roomId))
+			.where(
+				and(
+					isNull(device.revokedAt),
+					isNull(enrollmentToken.revokedAt),
+					gt(enrollmentToken.expiresAt, now),
+					schoolFilter(scope, device.schoolId)
+				)
+			)
+			.orderBy(desc(device.enrolledAt))
+			.limit(2000)
 	]);
 
 	return {
 		rooms,
 		tokens,
 		recent,
+		boards,
 		enrolledWeek: enrolledWeek?.n ?? 0,
 		latestRelease: latest?.version ?? null,
 		canManageReleases: can(scope, 'manage_users'),
@@ -119,11 +145,11 @@ export const actions: Actions = {
 			if (!r) return fail(400, { action: 'create' as const, error: 'invalid_room' as const });
 		}
 
-		const token = randomToken();
+		const token = enrollCode();
 		const [row] = await db
 			.insert(enrollmentToken)
 			.values({
-				tokenHash: sha256Hex(token),
+				tokenHash: sha256Hex(normalizeEnrollToken(token)),
 				label: input.label,
 				schoolId: input.schoolId,
 				roomId: input.roomId,
@@ -153,6 +179,8 @@ export const actions: Actions = {
 				label: input.label,
 				token,
 				command: installCommand(url.origin, token),
+				// Saved as kur.sh next to the .deb on a USB stick.
+				script: renderInstallScript({ origin: url.origin, token }),
 				maxUses: input.maxUses,
 				expiresAt: input.expiresAt
 			}

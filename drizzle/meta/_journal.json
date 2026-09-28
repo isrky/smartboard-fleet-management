@@ -36,6 +36,13 @@
       "when": 1790570774724,
       "tag": "0004_remote_session_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1790597355696,
+      "tag": "0005_device_enrollment_token",
+      "breakpoints": true
     }
   ]
 }

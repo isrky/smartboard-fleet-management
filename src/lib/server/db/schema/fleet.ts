@@ -164,13 +164,18 @@ export const device = pgTable(
 		telemetry: jsonb('telemetry').$type<TelemetrySnapshot>(),
 		upgradableCount: integer('upgradable_count').notNull().default(0),
 		notes: text('notes'),
+		/** Token the board last enrolled with; drives the live rollout view on /enrollment. */
+		enrollmentTokenId: uuid('enrollment_token_id').references(() => enrollmentToken.id, {
+			onDelete: 'set null'
+		}),
 		enrolledAt: createdAt(),
 		revokedAt: ts('revoked_at')
 	},
 	(t) => [
 		index('device_school_idx').on(t.schoolId),
 		index('device_room_idx').on(t.roomId),
-		index('device_status_idx').on(t.status)
+		index('device_status_idx').on(t.status),
+		index('device_enrollment_token_idx').on(t.enrollmentTokenId)
 	]
 );
 

@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { and, arrayOverlaps, eq, gt, isNull, lt, sql as dsql } from 'drizzle-orm';
 import { enrollRequest } from '$lib/protocol';
-import { publicKeyFromRaw, sha256Hex } from '$lib/server/core/crypto';
+import { normalizeEnrollToken, publicKeyFromRaw, sha256Hex } from '$lib/server/core/crypto';
 import { hardwareMacs, sameBoard } from '$lib/server/core/device-identity';
 import { db } from '$lib/server/db';
 import { auditLog, device, enrollmentToken } from '$lib/server/db/schema';
@@ -30,7 +30,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		.set({ uses: dsql`${enrollmentToken.uses} + 1` })
 		.where(
 			and(
-				eq(enrollmentToken.tokenHash, sha256Hex(req.token)),
+				eq(enrollmentToken.tokenHash, sha256Hex(normalizeEnrollToken(req.token))),
 				isNull(enrollmentToken.revokedAt),
 				gt(enrollmentToken.expiresAt, new Date()),
 				lt(enrollmentToken.uses, enrollmentToken.maxUses)
@@ -64,7 +64,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				hostname: req.hostname,
 				macs: req.macs,
 				serial,
-				agentVersion: req.agentVersion
+				agentVersion: req.agentVersion,
+				enrollmentTokenId: token.id
 			})
 			.where(eq(device.id, existing.id));
 		deviceId = existing.id;
@@ -79,7 +80,8 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				serial,
 				macs: req.macs,
 				publicKey: req.publicKey,
-				agentVersion: req.agentVersion
+				agentVersion: req.agentVersion,
+				enrollmentTokenId: token.id
 			})
 			.returning({ id: device.id });
 		deviceId = created.id;

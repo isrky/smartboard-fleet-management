@@ -1,0 +1,3 @@
+ALTER TABLE "device" ADD COLUMN "enrollment_token_id" uuid;--> statement-breakpoint
+ALTER TABLE "device" ADD CONSTRAINT "device_enrollment_token_id_enrollment_token_id_fk" FOREIGN KEY ("enrollment_token_id") REFERENCES "public"."enrollment_token"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "device_enrollment_token_idx" ON "device" USING btree ("enrollment_token_id");

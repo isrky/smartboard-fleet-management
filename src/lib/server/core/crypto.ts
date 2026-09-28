@@ -22,6 +22,30 @@ export function randomToken(bytes = 24): string {
 	return randomBytes(bytes).toString('base64url');
 }
 
+// Crockford base32: no I/L/O/U, so codes survive being read aloud and typed on a board.
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** Enrollment code a technician types by hand: 12 chars (60 bits) as ABCD-EFGH-JKMN. */
+export function enrollCode(): string {
+	const bytes = randomBytes(12);
+	let s = '';
+	for (const b of bytes) s += CROCKFORD[b & 31];
+	return s.match(/.{4}/g)!.join('-');
+}
+
+/**
+ * Canonical form of an enrollment token before hashing. Codes are case-insensitive,
+ * ignore dashes/spaces and fold look-alikes (I/L→1, O→0). Legacy base64url tokens
+ * (which contain lowercase letters or `_`) are left untouched.
+ */
+export function normalizeEnrollToken(token: string): string {
+	const t = token.trim();
+	const compact = t.replace(/[\s-]/g, '').toUpperCase();
+	if (compact.length !== 12 || !/^[0-9A-Z]+$/.test(compact)) return t;
+	const folded = compact.replace(/[IL]/g, '1').replace(/O/g, '0');
+	return /^[0-9A-HJKMNP-TV-Z]{12}$/.test(folded) ? folded : t;
+}
+
 /** Derive a purpose-specific secret from a master secret (used when a dedicated env var is unset). */
 export function deriveSecret(master: string, purpose: string): Buffer {
 	return createHmac('sha256', master).update(`smartboard-fleet:${purpose}`).digest();

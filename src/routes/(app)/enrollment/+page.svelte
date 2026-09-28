@@ -1,15 +1,19 @@
 <script lang="ts">
 	import {
 		Ban,
+		ChevronDown,
 		CircleAlert,
+		Download,
 		Fingerprint,
 		KeyRound,
 		PackageOpen,
 		RotateCcw,
 		ShieldCheck,
-		TriangleAlert
+		TriangleAlert,
+		Usb
 	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import CopyField from '$lib/components/admin/CopyField.svelte';
 	import { submitWithToast } from '$lib/components/admin/submit';
@@ -42,12 +46,22 @@
 	let creating = $state(false);
 	let revokeTarget = $state<{ id: string; label: string } | null>(null);
 	let revokeDialog = $state<HTMLDialogElement>();
+	let expanded = $state<string | null>(null);
 
 	const schoolRooms = $derived(data.rooms.filter((r) => r.schoolId === schoolId));
 	const blocks = $derived([...new Set(schoolRooms.map((r) => r.block ?? ''))]);
 	const created = $derived(form?.action === 'create' && 'created' in form ? form.created : null);
 	const remainingUses = $derived(data.tokens.reduce((n, t) => n + (t.maxUses - t.uses), 0));
 	const step = $derived(created ? 3 : schoolId ? 2 : 1);
+	const boardsByToken = $derived(Map.groupBy(data.boards, (b) => b.tokenId));
+	const liveBoards = $derived(created ? (boardsByToken.get(created.id) ?? []) : []);
+
+	$effect(() => {
+		// While the new code is on screen, poll so boards pop in as the technician installs them.
+		if (!created) return;
+		const timer = setInterval(() => invalidateAll(), 5000);
+		return () => clearInterval(timer);
+	});
 
 	$effect(() => {
 		// Keep the room selection valid for the chosen school.
@@ -56,6 +70,14 @@
 
 	function expiresSoon(d: Date) {
 		return new Date(d).getTime() - Date.now() < 24 * 3600_000;
+	}
+
+	function downloadScript(script: string) {
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([script], { type: 'text/x-shellscript' }));
+		a.download = 'kur.sh';
+		a.click();
+		URL.revokeObjectURL(a.href);
 	}
 
 	function askRevoke(t: { id: string; label: string }) {
@@ -130,6 +152,51 @@
 								expires: dateTime(created.expiresAt)
 							})}
 						</p>
+					</div>
+					<div class="rounded-box border border-base-300">
+						<div class="flex items-center justify-between gap-2 border-b border-base-300 px-3 py-2">
+							<h3 class="flex items-center gap-2 text-sm font-semibold">
+								<span class="status animate-pulse status-success" aria-hidden="true"></span>
+								{m.enrollment_live_title()}
+							</h3>
+							<span class="font-mono text-sm tabular-nums">
+								{m.enrollment_live_count({ count: liveBoards.length, max: created.maxUses })}
+							</span>
+						</div>
+						{#if liveBoards.length === 0}
+							<p class="px-3 py-3 text-sm text-base-content/70">{m.enrollment_live_empty()}</p>
+						{:else}
+							{@render boardList(liveBoards)}
+						{/if}
+						<p class="border-t border-base-300 px-3 py-2 text-xs text-base-content/70">
+							{m.enrollment_live_hint()}
+						</p>
+					</div>
+					<div class="rounded-box border border-base-300 p-3">
+						<h3 class="flex items-center gap-2 text-sm font-semibold">
+							<Usb class="size-4" aria-hidden="true" />
+							{m.enrollment_usb_title()}
+						</h3>
+						<p class="mt-1 text-sm">{m.enrollment_usb_body()}</p>
+						<code class="mt-1 block font-mono text-sm">sudo sh /media/*/*/kur.sh</code>
+						<div class="mt-2 flex flex-wrap gap-2">
+							<button
+								type="button"
+								class="btn btn-sm"
+								onclick={() => downloadScript(created.script)}
+							>
+								<Download class="size-4" aria-hidden="true" />
+								{m.enrollment_usb_script()}
+							</button>
+							<a
+								class="btn btn-sm"
+								href={resolve('/api/agent/releases/[version]', { version: 'latest' })}
+								download
+							>
+								<Download class="size-4" aria-hidden="true" />
+								{m.enrollment_usb_deb()}
+							</a>
+						</div>
 					</div>
 					{#if !data.latestRelease}
 						<div role="alert" class="alert alert-soft alert-error">
@@ -343,6 +410,19 @@
 										max={t.maxUses}
 										aria-hidden="true"
 									></progress>
+									<div>
+										<button
+											class="btn btn-ghost btn-xs"
+											aria-expanded={expanded === t.id}
+											onclick={() => (expanded = expanded === t.id ? null : t.id)}
+										>
+											{m.enrollment_boards_show({ count: boardsByToken.get(t.id)?.length ?? 0 })}
+											<ChevronDown
+												class={['size-3 transition-transform', expanded === t.id && 'rotate-180']}
+												aria-hidden="true"
+											/>
+										</button>
+									</div>
 								</td>
 								<td class="whitespace-nowrap">
 									<span class="font-mono text-xs tabular-nums">{dateTime(t.expiresAt)}</span>
@@ -364,6 +444,20 @@
 									</button>
 								</td>
 							</tr>
+							{#if expanded === t.id}
+								{@const list = boardsByToken.get(t.id) ?? []}
+								<tr>
+									<td colspan="6" class="bg-base-200/50 p-0">
+										{#if list.length === 0}
+											<p class="px-4 py-3 text-sm text-base-content/70">
+												{m.enrollment_boards_empty()}
+											</p>
+										{:else}
+											{@render boardList(list)}
+										{/if}
+									</td>
+								</tr>
+							{/if}
 						{/each}
 					</tbody>
 				</table>
@@ -420,6 +514,27 @@
 		{/if}
 	</section>
 </div>
+
+{#snippet boardList(boards: typeof data.boards)}
+	<ul class="max-h-72 divide-y divide-base-300 overflow-y-auto">
+		{#each boards as b (b.id)}
+			<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-sm">
+				<a
+					class="min-w-0 link font-medium link-hover"
+					href={resolve('/(app)/devices/[id]', { id: b.id })}>{b.name}</a
+				>
+				<span class="font-mono text-xs text-base-content/70">{b.hostname}</span>
+				<span class="text-xs text-base-content/70">{b.roomName ?? m.enrollment_unassigned()}</span>
+				<span class="ml-auto flex items-center gap-3">
+					<DeviceStatus deviceId={b.id} status={b.status} />
+					<span class="text-xs whitespace-nowrap text-base-content/70"
+						>{relativeTime(b.enrolledAt)}</span
+					>
+				</span>
+			</li>
+		{/each}
+	</ul>
+{/snippet}
 
 <dialog
 	bind:this={revokeDialog}

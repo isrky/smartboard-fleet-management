@@ -26,7 +26,17 @@ The service starts automatically at boot (`systemctl status etap-agent`).
 
 ### Many boards at once
 
-Put the token in `/etc/etap-agent/config.yaml` before (or after) installing and the
+The quickest way is the short command shown on the enrollment page, typed on each board:
+
+```sh
+wget -qO- https://FILO-SUNUCUSU/i/ABCD-EFGH-JKMN | sudo sh
+```
+
+For a USB stick, put `kur.sh` (downloaded from the same page) next to the `.deb` and run
+`sudo sh /media/*/*/kur.sh` on each board. Both are safe to re-run; an already enrolled board
+is left alone unless you pass `FORCE=1` (`sudo FORCE=1 sh kur.sh`).
+
+When imaging boards, put the token in `/etc/etap-agent/config.yaml` before (or after) installing and the
 service enrolls itself on first start:
 
 ```yaml

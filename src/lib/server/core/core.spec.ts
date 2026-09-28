@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { authMessage } from '../../protocol';
 import { pickSchedule } from './agent-config';
 import { evaluateRule, type DeviceFacts } from './alerts';
-import { deriveSecret, Signer, verifyEd25519 } from './crypto';
+import { deriveSecret, enrollCode, normalizeEnrollToken, Signer, verifyEd25519 } from './crypto';
 import { hardwareMacs, sameBoard } from './device-identity';
 import { resolveSecrets } from './secrets';
 import { signTicket, verifyTicket } from './tickets';
@@ -135,6 +135,26 @@ describe('crypto', () => {
 		const b = resolveSecrets({ BETTER_AUTH_SECRET: 'x'.repeat(32) });
 		expect(a.signer.publicKeyBase64).toBe(b.signer.publicKeyBase64);
 		expect(() => resolveSecrets({})).toThrow();
+	});
+});
+
+describe('enrollment codes', () => {
+	it('are 12 Crockford base32 chars in groups of four', () => {
+		for (let i = 0; i < 50; i++)
+			expect(enrollCode()).toMatch(
+				/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/
+			);
+	});
+	it('normalize case, dashes, spaces and look-alike letters', () => {
+		const canonical = normalizeEnrollToken('AB1D-EF0H-JKMN');
+		expect(canonical).toBe('AB1DEF0HJKMN');
+		for (const typed of ['ab1d-ef0h-jkmn', 'ABID EFOH JKMN', ' abld-efoh-jkmn ', 'AB1DEF0HJKMN'])
+			expect(normalizeEnrollToken(typed)).toBe(canonical);
+	});
+	it('leave legacy base64url tokens untouched', () => {
+		const legacy = 'q3Vx-_9ZkP0aLmN2bC4dE6fG8hJ1kL3m';
+		expect(normalizeEnrollToken(legacy)).toBe(legacy);
+		expect(normalizeEnrollToken('TOK')).toBe('TOK');
 	});
 });
 

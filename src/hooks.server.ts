@@ -19,8 +19,15 @@ const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	return svelteKitHandler({ event, resolve, auth, building });
 };
 
-/** Everything except login, auth API and the agent enrollment/download API needs a session. */
-const PUBLIC = [/^\/login$/, /^\/api\/auth\//, /^\/api\/enroll$/, /^\/api\/agent\//, /^\/health$/];
+/** Everything except login, auth API, the board installer (/i/<code>) and the agent enrollment/download API needs a session. */
+const PUBLIC = [
+	/^\/login$/,
+	/^\/i\/[^/]+$/,
+	/^\/api\/auth\//,
+	/^\/api\/enroll$/,
+	/^\/api\/agent\//,
+	/^\/health$/
+];
 
 const handleGuard: Handle = ({ event, resolve }) => {
 	const path = event.url.pathname;

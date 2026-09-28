@@ -192,8 +192,8 @@ describe('parseTokenForm', () => {
 		});
 	});
 	it('builds the board one-liner', () => {
-		expect(installCommand('https://tahta.example.org/', 'TOK')).toBe(
-			'wget -qO /tmp/etap-agent.deb https://tahta.example.org/api/agent/releases/latest && sudo apt install -y /tmp/etap-agent.deb && sudo etap-agent enroll --server https://tahta.example.org --token TOK'
+		expect(installCommand('https://tahta.example.org/', 'ABCD-EFGH-JKMN')).toBe(
+			'wget -qO- https://tahta.example.org/i/ABCD-EFGH-JKMN | sudo sh'
 		);
 	});
 });

@@ -55,14 +55,9 @@ export function parseTokenForm(form: FormData, now = Date.now()): Result<TokenIn
 	});
 }
 
-/** One-liner an IT person pastes into the board's terminal. */
+/** Short one-liner a technician types on each board; /i/<code> serves the installer. */
 export function installCommand(origin: string, token: string): string {
-	const base = origin.replace(/\/$/, '');
-	return (
-		`wget -qO /tmp/etap-agent.deb ${base}/api/agent/releases/latest` +
-		` && sudo apt install -y /tmp/etap-agent.deb` +
-		` && sudo etap-agent enroll --server ${base} --token ${token}`
-	);
+	return `wget -qO- ${origin.replace(/\/$/, '')}/i/${token} | sudo sh`;
 }
 
 // ---------------------------------------------------------------------------

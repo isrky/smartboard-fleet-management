@@ -69,13 +69,15 @@ UI conventions (auth helpers, i18n message parts, shared components, design dire
 
 ## Installing the agent on a board
 
-Create an enrollment token under **Tahta ekle / Add boards**, then on the board:
+Create an enrollment code under **Tahta ekle / Add boards** (one code can cover a whole school, e.g. 100 uses), then on each board type:
 
 ```sh
-wget -qO /tmp/etap-agent.deb https://<console>/api/agent/releases/latest
-sudo apt install -y /tmp/etap-agent.deb
-sudo etap-agent enroll --server https://<console> --token <TOKEN>
+wget -qO- https://<console>/i/ABCD-EFGH-JKMN | sudo sh
 ```
+
+`/i/<code>` serves an installer with the code built in. The installer downloads the agent, installs it, enrolls the board and waits until it connects. Codes ignore case and dashes. An invalid or used-up code prints an error instead. While the code is on screen, the enrollment page lists boards as they arrive.
+
+**USB kit** for slow networks: on the same page, download `kur.sh` and the `.deb` onto a stick, then run `sudo sh /media/*/*/kur.sh` on each board. The installer uses the `.deb` next to it instead of downloading.
 
 Details and build instructions: [`agent/README.md`](agent/README.md).
 
