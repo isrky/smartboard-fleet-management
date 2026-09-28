@@ -1,11 +1,12 @@
 # Dev:  `bun run db:start` starts only Postgres (TimescaleDB) on localhost:5434.
-# Prod: `docker compose --profile full --profile caddy up -d --build` (bundled Caddy terminates TLS).
-#       Behind an existing reverse proxy on the host, omit `--profile caddy` and proxy to
+# Prod: `docker compose --profile full --profile tunnel up -d --build` (Cloudflare Tunnel, needs
+#       TUNNEL_TOKEN; routes are set in the Zero Trust dashboard, see README).
+#       Behind an existing reverse proxy on the host, omit `--profile tunnel` and proxy to
 #       127.0.0.1:${WEB_PORT:-3100} (web) and 127.0.0.1:${GATEWAY_HOST_PORT:-8787} (/agent, /tunnel).
 #       Needs a .env with the variables from .env.example.
 #       Migrations run automatically (service `migrate`); one-off commands via
 #       `docker compose run --rm tools bun run seed -- --email … --password …`.
-# Overridable: ENV_FILE (default .env), DB_PORT, WEB_PORT, GATEWAY_HOST_PORT, HTTP_PORT, HTTPS_PORT, SITE_ADDRESS.
+# Overridable: ENV_FILE (default .env), DB_PORT, WEB_PORT, GATEWAY_HOST_PORT.
 x-app-env: &app-env
   env_file: ${ENV_FILE:-.env}
   environment:
@@ -56,9 +57,8 @@ services:
       AGENT_RELEASE_DIR: /app/data/releases
       # agent release uploads (.deb) exceed adapter-node's 512K default
       BODY_SIZE_LIMIT: 110M
-      # behind Caddy: trust its client IP header for audit logs
-      ADDRESS_HEADER: X-Forwarded-For
-      XFF_DEPTH: '1'
+      # behind Cloudflare: its edge sets the real client IP for audit logs
+      ADDRESS_HEADER: CF-Connecting-IP
     ports:
       - 127.0.0.1:${WEB_PORT:-3100}:3000
     volumes:
@@ -79,18 +79,14 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
-  caddy:
-    profiles: [caddy]
-    image: caddy:2
+  # Cloudflare Tunnel: outbound-only connection to Cloudflare's edge, no open ports or ACME.
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
     restart: always
-    ports:
-      - ${HTTP_PORT:-80}:80
-      - ${HTTPS_PORT:-443}:443
+    command: ['tunnel', '--no-autoupdate', 'run']
     environment:
-      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     depends_on:
       web: { condition: service_healthy }
       gateway: { condition: service_healthy }
@@ -98,4 +94,3 @@ services:
 volumes:
   pgdata:
   releases:
-  caddy_data:

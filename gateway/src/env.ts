@@ -9,7 +9,7 @@ export const env = {
 	DATABASE_URL: process.env.DATABASE_URL,
 	PORT: num('GATEWAY_PORT', 8787),
 	HOST: process.env.GATEWAY_HOST ?? '0.0.0.0',
-	/** Behind a reverse proxy, trust X-Forwarded-For for the agent's IP. */
+	/** Behind Cloudflare or a reverse proxy, trust CF-Connecting-IP / X-Forwarded-For for the agent's IP. */
 	TRUST_PROXY: process.env.GATEWAY_TRUST_PROXY === '1',
 	SMTP_URL: process.env.SMTP_URL,
 	SMTP_FROM: process.env.SMTP_FROM ?? 'fleet@localhost',

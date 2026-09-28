@@ -101,22 +101,33 @@ cp .env.example .env
 # set: ORIGIN=https://<console>  GATEWAY_PUBLIC_URL=wss://<console>
 #      BETTER_AUTH_SECRET (openssl rand -base64 32), SIGNING_KEY_SEED (head -c32 /dev/urandom | base64)
 #      POSTGRES_PASSWORD (also used for the internal DATABASE_URL)
-SITE_ADDRESS=<console> docker compose --profile full --profile caddy up -d --build
+#      TUNNEL_TOKEN (see "Cloudflare Tunnel" below)
+docker compose --profile full --profile tunnel up -d --build
 docker compose run --rm tools bun run seed -- --email <first-admin-email> --password '<strong password>'
 ```
 
 - The `migrate` service applies the SQL migrations in `drizzle/` on every `up`. `web` and `gateway` start only after it succeeds, and the migration also sets up TimescaleDB.
 - One-off commands run in the `tools` image, for example `docker compose run --rm tools bun run demo:layout`.
 - Back up `.env`. If `SIGNING_KEY_SEED` changes, enrolled boards will reject signed scripts and agent updates.
-- **Host already runs a reverse proxy** (e.g. Caddy for other sites): leave out `--profile caddy`. Then proxy `/agent*` and `/tunnel*` to `127.0.0.1:8787`, and everything else to `127.0.0.1:3100`, with response buffering off for `/api/stream`. `deploy/Caddyfile` shows the routing.
-- Overridable: `ENV_FILE`, `DB_PORT`, `WEB_PORT`, `GATEWAY_HOST_PORT`, `HTTP_PORT`, `HTTPS_PORT`, `SITE_ADDRESS`. Setting `SITE_ADDRESS=:80` serves plain HTTP, for local tests only.
+- **Own reverse proxy instead of the tunnel:** leave out `--profile tunnel`. Then proxy `/agent*` and `/tunnel*` to `127.0.0.1:8787`, and everything else to `127.0.0.1:3100`, with response buffering off for `/api/stream`. Set `ADDRESS_HEADER`/`XFF_DEPTH` on `web` to match your proxy.
+- Overridable: `ENV_FILE`, `DB_PORT`, `WEB_PORT`, `GATEWAY_HOST_PORT`.
+
+**Cloudflare Tunnel.** School (MEB) networks can block direct connections to the server or to Let's Encrypt, so the console is served through Cloudflare's edge. The server only makes an outbound connection and needs no open ports or certificates. The domain's DNS must be on Cloudflare.
+
+1. In Zero Trust → Networks → Tunnels, create a cloudflared tunnel and put its token in `.env` as `TUNNEL_TOKEN`.
+2. Add the public hostnames in this order (the first match wins):
+   - `<console>`, path `^/(agent|tunnel)` → `http://gateway:8787`
+   - `<console>`, no path → `http://web:3000`
+3. Leave "Disable Chunked Encoding" off so the SSE stream at `/api/stream` works.
+
+Cloudflare limits request bodies to 100 MB on the Free plan. This covers agent release uploads, which are well under that. Idle WebSockets are closed after about 100 s: agents send a heartbeat every 30 s, and the gateway pings remote-desktop tunnels.
 
 **Schema changes:** edit `src/lib/server/db/schema/`, then run `bun run db:generate` and commit the new `drizzle/` file. Dev databases can keep using `db:push`.
 
 **Dry-run the production stack locally** under a separate project name, with its own env file (never your `.env`):
 
 ```sh
-docker compose -p tebesir-prodtest --env-file prodtest.env --profile full --profile caddy up -d --build
+docker compose -p tebesir-prodtest --env-file prodtest.env --profile full up -d --build
 ```
 
-Caddy terminates TLS and routes `/agent` and `/tunnel` to the gateway, everything else to the web console. Run one gateway instance (it owns presence).
+Without `--profile tunnel` the stack is reachable on `127.0.0.1:3100` (web) and `127.0.0.1:8787` (gateway). Run one gateway instance (it owns presence).
