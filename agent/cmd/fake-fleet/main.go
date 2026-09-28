@@ -246,7 +246,7 @@ func (d *device) hello() *proto.Hello {
 	return &proto.Hello{
 		AgentVersion: "fake-" + version.Version, Hostname: d.hostname,
 		OSPrettyName: "Pardus ETAP 23.4", EtapVersion: proto.Ptr("23.4"), Kernel: "6.1.0-28-amd64",
-		DisplayServer: "x11", Capabilities: []string{"vnc", "screenshot", "brightness", "volume", "message", "apt", "run_script", "wol", "power_schedule", "logs"},
+		DisplayServer: "x11", Capabilities: []string{"vnc", "pty", "screenshot", "brightness", "volume", "message", "apt", "run_script", "wol", "power_schedule", "logs"},
 		BootTime: d.bootTime.UnixMilli(),
 	}
 }
@@ -339,8 +339,38 @@ func (d *device) OnConnected(ctx context.Context, w *proto.Welcome) {
 	d.send(d.telemetry())
 }
 
-func (d *device) OnDisconnected(error)             {}
-func (d *device) OnBinary(context.Context, []byte) {}
+func (d *device) OnDisconnected(error) {}
+
+// OnBinary echoes terminal input so the web terminal can be tried without a
+// board. Enter starts a new fake prompt.
+func (d *device) OnBinary(ctx context.Context, frame []byte) {
+	id, data, err := proto.DecodeTunnelFrame(frame)
+	if err != nil || len(data) == 0 {
+		return
+	}
+	var out []byte
+	switch data[0] {
+	case proto.PTYInput:
+		out = bytes.ReplaceAll(data[1:], []byte("\r"), []byte("\r\n$ "))
+	case proto.PTYResize:
+		if cols, rows, err := proto.DecodePTYResize(data); err == nil {
+			out = fmt.Appendf(nil, "\r\n[%dx%d]\r\n$ ", cols, rows)
+		}
+	}
+	d.sendTerm(ctx, id, out)
+}
+
+func (d *device) sendTerm(ctx context.Context, id string, b []byte) {
+	d.mu.Lock()
+	c := d.client
+	d.mu.Unlock()
+	if c == nil || len(b) == 0 {
+		return
+	}
+	if frame, err := proto.EncodeTunnelFrame(id, b); err == nil {
+		_ = c.SendBinary(ctx, frame)
+	}
+}
 
 func (d *device) applyConfig(c proto.AgentConfig) {
 	d.mu.Lock()
@@ -361,7 +391,12 @@ func (d *device) OnMessage(ctx context.Context, m *proto.Message) {
 	case *proto.ConfigUpdate:
 		d.applyConfig(p.Config)
 	case *proto.TunnelOpen:
-		d.send(&proto.TunnelReady{SessionID: p.SessionID, OK: false, Error: proto.Ptr("fake_device")})
+		if p.Kind != proto.TunnelPTY {
+			d.send(&proto.TunnelReady{SessionID: p.SessionID, OK: false, Error: proto.Ptr("fake_device")})
+			return
+		}
+		d.send(&proto.TunnelReady{SessionID: p.SessionID, OK: true})
+		d.sendTerm(ctx, p.SessionID, fmt.Appendf(nil, "fake-fleet terminal (%dx%d): input is echoed\r\n$ ", p.Cols, p.Rows))
 	case *proto.Cmd:
 		d.mu.Lock()
 		dup := d.seen[p.CommandID]

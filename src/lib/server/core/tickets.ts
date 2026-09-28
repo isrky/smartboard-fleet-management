@@ -1,4 +1,4 @@
-// Short-lived HMAC tickets that let a browser open a remote-desktop tunnel on the gateway.
+// Short-lived HMAC tickets that let a browser open a remote-desktop or terminal tunnel on the gateway.
 import { createHmac } from 'node:crypto';
 import { hmacEqual } from './crypto';
 
@@ -7,6 +7,11 @@ export type TunnelTicket = {
 	deviceId: string;
 	userId: string;
 	viewOnly: boolean;
+	/** Tunnel kind; absent means `vnc`. */
+	kind?: 'vnc' | 'pty';
+	/** Initial terminal size, `pty` only. */
+	cols?: number;
+	rows?: number;
 	/** epoch ms */
 	exp: number;
 };

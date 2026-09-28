@@ -9,6 +9,7 @@ export const detailTabs = [
 	'commands',
 	'events',
 	'remote',
+	'terminal',
 	'admin'
 ] as const;
 export type DetailTab = (typeof detailTabs)[number];

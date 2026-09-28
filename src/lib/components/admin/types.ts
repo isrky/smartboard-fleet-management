@@ -4,6 +4,7 @@ export type MatrixAction =
 	| 'view'
 	| 'command'
 	| 'remote'
+	| 'terminal'
 	| 'enroll'
 	| 'manage_school'
 	| 'manage_software'

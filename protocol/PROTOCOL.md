@@ -6,7 +6,7 @@ Source of truth for shapes: `src/lib/protocol/index.ts` (zod). Golden examples: 
 
 - Agent dials `wss://<gateway>/agent` (outbound only; works behind NAT, honours `HTTPS_PROXY`).
 - Text frames: JSON envelope `{ "v": 1, "type": "...", "id": "<uuid>", "ts": <epoch ms>, "payload": {...} }`.
-- Binary frames: remote-desktop tunnel data only: `[0x01][16-byte session uuid][bytes]`.
+- Binary frames: tunnel data only (remote desktop and web terminal): `[0x01][16-byte session uuid][bytes]`.
 - Max frame 16 MiB (screenshots travel as base64 in `cmd.result.data.pngBase64`).
 
 ## Enrollment (HTTP, once)
@@ -35,12 +35,12 @@ A second connection for the same device replaces the first (old socket closed wi
 | `cmd.ack` / `cmd.progress` / `cmd.result` | command lifecycle                                                                              |
 | `tunnel.ready`                            | after `tunnel.open`                                                                            |
 
-| Gateway → agent                | Meaning                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| `cmd`                          | execute a catalog command (`kind` + `args`), reject if `now > deadline` |
-| `cmd.cancel`                   | best-effort cancel of a running command                                 |
-| `config.update`                | replace config (intervals, power schedule, signing key)                 |
-| `tunnel.open` / `tunnel.close` | start/stop a local VNC server and pipe it through binary frames         |
+| Gateway → agent                | Meaning                                                                                       |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| `cmd`                          | execute a catalog command (`kind` + `args`), reject if `now > deadline`                       |
+| `cmd.cancel`                   | best-effort cancel of a running command                                                       |
+| `config.update`                | replace config (intervals, power schedule, signing key)                                       |
+| `tunnel.open` / `tunnel.close` | start/stop a local VNC server (`vnc`) or root shell (`pty`) and pipe it through binary frames |
 
 The gateway marks a device offline after `3 × heartbeatSec` without any frame.
 
@@ -67,3 +67,14 @@ Closed catalog — see `commandArgs` in the TS source. Rules:
 2. Gateway sends `tunnel.open` to the agent; agent starts `x11vnc -localhost` (X11) or uses `gnome-remote-desktop` (Wayland) and shows an on-screen indicator (and a consent prompt when `remoteConsentRequired`).
 3. Agent replies `tunnel.ready`; bytes flow browser ⇄ gateway ⇄ agent as binary frames. noVNC in the browser speaks RFB over that socket.
 4. Either side sends `tunnel.close`.
+
+## Web terminal
+
+Same flow and ticket as remote desktop, with `tunnel.open {kind: "pty", cols, rows}`; `viewOnly` is `false` and `cols`/`rows` (1–1000, optional, default 80×24) set the initial window size.
+
+- The agent runs `/bin/bash -l` as root on a new pseudo-terminal (`TERM=xterm-256color`, cwd `/root`). There is no consent prompt or on-screen indicator; the console allows it for superadmins only and audits every session.
+- Tunnel bytes agent → browser are raw PTY output. Browser → agent bytes are one typed payload per WebSocket message (the gateway relays them without reading them):
+  - `[0x00][bytes]`: keystrokes.
+  - `[0x01][cols u16 BE][rows u16 BE]`: window resize.
+- Unknown payload types close the tunnel with `pty_error`. When the shell exits the agent sends `tunnel.close {reason: "shell_exited"}`; `tunnel.ready.error` is `pty_unavailable` if the shell cannot start.
+- The agent reports the `pty` capability when `/bin/bash` exists.

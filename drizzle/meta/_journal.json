@@ -29,6 +29,13 @@
       "when": 1790549401953,
       "tag": "0003_release_drop_file_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1790570774724,
+      "tag": "0004_remote_session_kind",
+      "breakpoints": true
     }
   ]
 }

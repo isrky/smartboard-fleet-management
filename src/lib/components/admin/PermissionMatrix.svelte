@@ -19,6 +19,7 @@
 		view: m.settings_perm_view,
 		command: m.settings_perm_command,
 		remote: m.settings_perm_remote,
+		terminal: m.settings_perm_terminal,
 		enroll: m.settings_perm_enroll,
 		manage_school: m.settings_perm_manage_school,
 		manage_software: m.settings_perm_manage_software,

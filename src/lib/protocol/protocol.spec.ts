@@ -6,6 +6,8 @@ import {
 	decode,
 	decodeTunnelFrame,
 	encode,
+	encodePtyInput,
+	encodePtyResize,
 	encodeTunnelFrame,
 	payloads,
 	ProtocolError
@@ -65,5 +67,23 @@ describe('tunnel frames', () => {
 		const out = decodeTunnelFrame(frame);
 		expect(out.sessionId).toBe(id);
 		expect([...out.data]).toEqual([1, 2, 3]);
+	});
+});
+
+describe('pty payloads', () => {
+	it('matches the agent byte layout', () => {
+		expect([...encodePtyResize(120, 32)]).toEqual([1, 0, 120, 0, 32]);
+		expect([...encodePtyInput(new Uint8Array([0x6c, 0x73]))]).toEqual([0, 0x6c, 0x73]);
+	});
+
+	it('tunnel.open accepts vnc and pty only', () => {
+		const open = (payload: object) =>
+			decode(JSON.stringify({ v: 1, type: 'tunnel.open', id: 'x', ts: 1, payload }));
+		const sessionId = '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7';
+		expect(() => open({ sessionId, kind: 'vnc', viewOnly: true })).not.toThrow();
+		expect(() => open({ sessionId, kind: 'ssh', viewOnly: false })).toThrow(ProtocolError);
+		expect(() => open({ sessionId, kind: 'pty', viewOnly: false, cols: 5000, rows: 40 })).toThrow(
+			ProtocolError
+		);
 	});
 });

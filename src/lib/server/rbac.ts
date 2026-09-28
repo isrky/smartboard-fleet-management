@@ -7,6 +7,7 @@ export type Action =
 	| 'view'
 	| 'command' // send commands, run jobs
 	| 'remote' // remote desktop
+	| 'terminal' // web terminal (root shell on the board, so superadmin only)
 	| 'enroll' // create enrollment tokens
 	| 'manage_school' // rooms, groups, device metadata
 	| 'manage_software' // package policies, installs/removals
@@ -37,6 +38,7 @@ const matrix: Record<Role, Action[]> = {
 		'manage_software',
 		'manage_alerts',
 		'manage_scripts',
+		'terminal',
 		'manage_users',
 		'audit'
 	]

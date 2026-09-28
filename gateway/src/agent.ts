@@ -24,7 +24,7 @@ import { sendPending } from './dispatch';
 import { queueMetric, touch } from './ingest';
 import { log } from './log';
 import { agents, sendTo, tunnels, type AgentSocket } from './registry';
-import { onTunnelReady } from './tunnel';
+import { onAgentTunnelClose, onTunnelReady } from './tunnel';
 
 const AUTH_TIMEOUT_MS = 10_000;
 
@@ -239,6 +239,9 @@ async function handle(ws: AgentSocket, deviceId: string, msg: Message) {
 
 		case 'tunnel.ready':
 			return onTunnelReady(deviceId, msg.payload as Payload<'tunnel.ready'>);
+
+		case 'tunnel.close':
+			return onAgentTunnelClose(deviceId, msg.payload as Payload<'tunnel.close'>);
 
 		default:
 			log.warn('unexpected message from agent', { deviceId, type: msg.type });

@@ -78,6 +78,7 @@
 	"settings_perm_view": "View boards, schools and alerts",
 	"settings_perm_command": "Send commands (reboot, message, volume…)",
 	"settings_perm_remote": "Remote desktop",
+	"settings_perm_terminal": "Web terminal (root shell on a board)",
 	"settings_perm_enroll": "Add boards (enrollment tokens)",
 	"settings_perm_manage_school": "Edit rooms, groups and board details",
 	"settings_perm_manage_software": "Software policies, package install/remove, agent updates",
