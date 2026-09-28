@@ -12,6 +12,7 @@ export const matrixActions: Action[] = [
 	'view',
 	'command',
 	'remote',
+	'terminal',
 	'enroll',
 	'manage_school',
 	'manage_software',

@@ -55,3 +55,23 @@ func DecodeTunnelFrame(frame []byte) (sessionID string, data []byte, err error) 
 	}
 	return bytesToUUID(frame[1:TunnelHeaderLen]), frame[TunnelHeaderLen:], nil
 }
+
+// Browser -> agent payload types inside a pty tunnel. Agent -> browser is raw
+// PTY output.
+const (
+	PTYInput  = 0x00 // [0x00][keystroke bytes]
+	PTYResize = 0x01 // [0x01][cols u16 BE][rows u16 BE]
+)
+
+// DecodePTYResize parses a PTYResize payload.
+func DecodePTYResize(b []byte) (cols, rows int, err error) {
+	if len(b) != 5 || b[0] != PTYResize {
+		return 0, 0, errors.New("proto: bad pty resize")
+	}
+	cols = int(b[1])<<8 | int(b[2])
+	rows = int(b[3])<<8 | int(b[4])
+	if cols < 1 || rows < 1 || cols > MaxPTYSize || rows > MaxPTYSize {
+		return 0, 0, errors.New("proto: pty size out of range")
+	}
+	return cols, rows, nil
+}

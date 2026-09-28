@@ -17,6 +17,7 @@
 	import { enhance } from '$app/forms';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
+	import { explainTunnelClose as explain } from './tunnel';
 
 	let {
 		deviceId,
@@ -52,27 +53,6 @@
 	let closeInfo: { code: number; reason: string } | null = null;
 
 	const active = $derived(phase.name === 'connecting' || phase.name === 'connected');
-
-	/** Map gateway/agent close codes and reasons to something a technician can act on. */
-	function explain(
-		code: number,
-		reason: string,
-		everConnected: boolean
-	): { text: string; problem: boolean } {
-		if (code === 1000 && !reason) return { text: m.devices_rd_ended(), problem: false };
-		if (reason === 'browser_closed' || reason === 'user')
-			return { text: m.devices_rd_ended(), problem: false };
-		if (code === 4404 || reason === 'device offline')
-			return { text: m.devices_rd_err_offline(), problem: true };
-		if (code === 4409) return { text: m.devices_rd_err_busy(), problem: true };
-		if (reason.includes('wayland_unsupported'))
-			return { text: m.devices_rd_err_wayland(), problem: true };
-		if (code === 4500 || reason.includes('refused') || reason.includes('denied'))
-			return { text: m.devices_rd_err_refused({ reason: reason || '—' }), problem: true };
-		if (code === 4401 || code === 4403) return { text: m.devices_rd_err_ticket(), problem: true };
-		if (!everConnected) return { text: m.devices_rd_err_unreachable(), problem: true };
-		return { text: m.devices_rd_err_lost({ reason: reason || String(code) }), problem: true };
-	}
 
 	async function connect(url: string, sessionId: string, viewOnly: boolean) {
 		phase = { name: 'connecting', sessionId };

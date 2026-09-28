@@ -2,12 +2,18 @@ package tunnel
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"net"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 
 	"github.com/smartboard-fleet/agent/internal/proto"
 	"github.com/smartboard-fleet/agent/internal/session"
@@ -150,5 +156,157 @@ func TestX11VNCArgs(t *testing.T) {
 		"-auth", "/home/o/.Xauthority", "-quiet", "-norc", "-nossl", "-viewonly"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+type fakeTerm struct {
+	out    *io.PipeReader // shell output, read by the manager
+	outW   *io.PipeWriter
+	input  chan []byte
+	sizes  chan [2]int
+	closed chan struct{}
+}
+
+func newFakeTerm() *fakeTerm {
+	r, w := io.Pipe()
+	return &fakeTerm{out: r, outW: w, input: make(chan []byte, 8), sizes: make(chan [2]int, 8), closed: make(chan struct{})}
+}
+
+func (f *fakeTerm) Read(b []byte) (int, error) { return f.out.Read(b) }
+func (f *fakeTerm) Write(b []byte) (int, error) {
+	f.input <- slices.Clone(b)
+	return len(b), nil
+}
+func (f *fakeTerm) Resize(c, r int) error { f.sizes <- [2]int{c, r}; return nil }
+func (f *fakeTerm) Close() error {
+	close(f.closed)
+	return f.outW.Close()
+}
+
+func recv[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout")
+	}
+	panic("unreachable")
+}
+
+func TestTerminalTunnel(t *testing.T) {
+	term := newFakeTerm()
+	fs := &fakeSender{got: make(chan struct{}, 16)}
+	sizes := make(chan [2]int, 1)
+	m := &Manager{
+		Log: slog.New(slog.DiscardHandler), Sender: fs,
+		Display: func(context.Context) (*session.Session, error) {
+			t.Fatal("terminal must not need a display")
+			return nil, nil
+		},
+		ConsentRequired: func() bool { return true },
+		Consent: func(context.Context, *session.Session) bool {
+			t.Fatal("terminal must not ask for consent")
+			return false
+		},
+		PTY: func(_ context.Context, cols, rows int) (Terminal, error) {
+			sizes <- [2]int{cols, rows}
+			return term, nil
+		},
+	}
+	ctx := t.Context()
+	m.Open(ctx, &proto.TunnelOpen{SessionID: sid, Kind: proto.TunnelPTY, Cols: 120, Rows: 32})
+	fs.wait(t)
+	if r := fs.msgs[0].(*proto.TunnelReady); !r.OK {
+		t.Fatalf("ready %+v", r)
+	}
+	if got := recv(t, sizes); got != [2]int{120, 32} {
+		t.Fatalf("initial size %v", got)
+	}
+
+	// shell output -> gateway, unframed
+	go func() { _, _ = term.outW.Write([]byte("root@tahta:~# ")) }()
+	fs.wait(t)
+	if _, data, _ := proto.DecodeTunnelFrame(fs.frames[0]); string(data) != "root@tahta:~# " {
+		t.Fatalf("output %q", data)
+	}
+
+	// keystrokes and resize from the browser
+	in, _ := proto.EncodeTunnelFrame(sid, []byte{proto.PTYInput, 'l', 's', '\r'})
+	m.HandleFrame(ctx, in)
+	if got := recv(t, term.input); string(got) != "ls\r" {
+		t.Fatalf("input %q", got)
+	}
+	rs, _ := proto.EncodeTunnelFrame(sid, []byte{proto.PTYResize, 0, 200, 0, 50})
+	m.HandleFrame(ctx, rs)
+	if got := recv(t, term.sizes); got != [2]int{200, 50} {
+		t.Fatalf("resize %v", got)
+	}
+
+	// shell exits -> tunnel.close shell_exited
+	term.outW.Close()
+	fs.wait(t)
+	if c := fs.msgs[1].(*proto.TunnelClose); c.Reason != "shell_exited" {
+		t.Fatalf("close %+v", c)
+	}
+	recv(t, term.closed)
+	if m.Count() != 0 {
+		t.Fatal("session not removed")
+	}
+}
+
+func TestTerminalRejectsUnknownPayload(t *testing.T) {
+	term := newFakeTerm()
+	fs := &fakeSender{got: make(chan struct{}, 16)}
+	m := &Manager{Log: slog.New(slog.DiscardHandler), Sender: fs,
+		PTY: func(context.Context, int, int) (Terminal, error) { return term, nil }}
+	m.Open(t.Context(), &proto.TunnelOpen{SessionID: sid, Kind: proto.TunnelPTY})
+	fs.wait(t)
+	bad, _ := proto.EncodeTunnelFrame(sid, []byte{0x7f, 1})
+	m.HandleFrame(t.Context(), bad)
+	fs.wait(t)
+	if c := fs.msgs[1].(*proto.TunnelClose); c.Reason != "pty_error" {
+		t.Fatalf("close %+v", c)
+	}
+	recv(t, term.closed)
+}
+
+func TestTerminalBackendFailure(t *testing.T) {
+	fs := &fakeSender{got: make(chan struct{}, 4)}
+	m := &Manager{Log: slog.New(slog.DiscardHandler), Sender: fs,
+		PTY: func(context.Context, int, int) (Terminal, error) { return nil, errors.New("no bash") }}
+	m.Open(t.Context(), &proto.TunnelOpen{SessionID: sid, Kind: proto.TunnelPTY})
+	fs.wait(t)
+	if r := fs.msgs[0].(*proto.TunnelReady); r.OK || *r.Error != ErrPTYUnavailable {
+		t.Fatalf("ready %+v", r)
+	}
+}
+
+// StartShell against a real PTY, using sh so it runs anywhere.
+func TestStartShell(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	old := Shell
+	Shell = []string{"/bin/sh"}
+	defer func() { Shell = old }()
+
+	term, err := StartShell(t.Context(), 100, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	if err := term.Resize(120, 40); err != nil {
+		t.Fatal(err)
+	}
+	if rows, cols, err := pty.Getsize(term.(*shell).File); err != nil || rows != 40 || cols != 120 {
+		t.Fatalf("size %dx%d %v", cols, rows, err)
+	}
+	if _, err := term.Write([]byte("echo \"term=$TERM home=$HOME\"; exit\n")); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := io.ReadAll(term) // EIO once the shell exits
+	if !strings.Contains(string(out), "term=xterm-256color home=/root") {
+		t.Fatalf("output %q", out)
 	}
 }

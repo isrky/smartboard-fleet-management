@@ -29,6 +29,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 		permissions: {
 			command: can(scope, 'command'),
 			remote: can(scope, 'remote'),
+			terminal: can(scope, 'terminal'),
 			enroll: can(scope, 'enroll'),
 			manageSchool: can(scope, 'manage_school'),
 			manageSoftware: can(scope, 'manage_software'),

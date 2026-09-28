@@ -8,7 +8,8 @@
 		Package,
 		Pencil,
 		Presentation,
-		Settings2
+		Settings2,
+		SquareTerminal
 	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
@@ -20,6 +21,7 @@
 	import OverviewTab from '$lib/components/devices/OverviewTab.svelte';
 	import RemoteDesktop from '$lib/components/devices/RemoteDesktop.svelte';
 	import SoftwareTab from '$lib/components/devices/SoftwareTab.svelte';
+	import TerminalTab from '$lib/components/devices/TerminalTab.svelte';
 	import { deviceHref, placeLabel, type DetailTab } from '$lib/components/devices/nav';
 	import { number, relativeTime } from '$lib/format';
 	import { m } from '$lib/paraglide/messages';
@@ -71,6 +73,12 @@
 					label: m.devices_tab_remote(),
 					icon: MonitorPlay,
 					show: data.permissions.remote && data.can.remote && d.capabilities.includes('vnc')
+				},
+				{
+					id: 'terminal',
+					label: m.devices_tab_terminal(),
+					icon: SquareTerminal,
+					show: data.permissions.terminal && data.can.terminal && d.capabilities.includes('pty')
 				},
 				{ id: 'admin', label: m.devices_tab_admin(), icon: Settings2, show: data.can.manage }
 			] as { id: DetailTab; label: string; icon: typeof Package; show: boolean }[]
@@ -265,6 +273,14 @@
 				hasVnc={d.capabilities.includes('vnc') && d.displayServer !== 'none'}
 				displayServer={d.displayServer}
 				canRemote={data.permissions.remote && data.can.remote}
+			/>
+		{:else if data.tab === 'terminal'}
+			<TerminalTab
+				deviceId={d.id}
+				deviceName={d.name}
+				{online}
+				hasPty={d.capabilities.includes('pty')}
+				canTerminal={data.permissions.terminal && data.can.terminal}
 			/>
 		{:else if data.tab === 'admin' && data.rooms && data.groupOptions}
 			<AdminTab

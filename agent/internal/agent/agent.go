@@ -348,6 +348,9 @@ func Capabilities() []string {
 	if has("x11vnc") {
 		caps = append(caps, "vnc")
 	}
+	if _, err := os.Stat(tunnel.Shell[0]); err == nil {
+		caps = append(caps, "pty")
+	}
 	if has("gnome-screenshot", "import", "scrot") {
 		caps = append(caps, "screenshot")
 	}

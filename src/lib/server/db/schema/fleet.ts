@@ -480,6 +480,8 @@ export const remoteSession = pgTable('remote_session', {
 		.notNull()
 		.references(() => device.id, { onDelete: 'cascade' }),
 	userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+	/** `vnc` remote desktop or `pty` web terminal. */
+	kind: text('kind').$type<'vnc' | 'pty'>().notNull().default('vnc'),
 	viewOnly: boolean('view_only').notNull(),
 	startedAt: ts('started_at').notNull().defaultNow(),
 	endedAt: ts('ended_at'),

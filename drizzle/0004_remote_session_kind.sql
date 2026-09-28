@@ -1,0 +1,1 @@
+ALTER TABLE "remote_session" ADD COLUMN "kind" text DEFAULT 'vnc' NOT NULL;

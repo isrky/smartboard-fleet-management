@@ -1,6 +1,7 @@
-// Package tunnel implements remote desktop: on tunnel.open it starts a
-// private-socket x11vnc bound to the active X display, connects to it and
-// pipes RFB bytes <-> binary WebSocket frames [0x01][uuid][data].
+// Package tunnel implements remote desktop and the web terminal. On
+// tunnel.open it starts either a private-socket x11vnc bound to the active X
+// display (kind "vnc") or a root shell on a pseudo-terminal (kind "pty"), and
+// pipes its bytes <-> binary WebSocket frames [0x01][uuid][data].
 package tunnel
 
 import (
@@ -28,6 +29,7 @@ const (
 	ErrNoDisplay          = "no_display"
 	ErrConsentDenied      = "consent_denied"
 	ErrVNCUnavailable     = "vnc_unavailable"
+	ErrPTYUnavailable     = "pty_unavailable"
 )
 
 // Sender delivers frames to the gateway.
@@ -52,6 +54,8 @@ type Manager struct {
 	// Notify shows an indicator to the user; nil uses notify-send.
 	Notify  func(ctx context.Context, s *session.Session, body string)
 	Backend Backend
+	// PTY starts the web terminal shell. Replaceable in tests.
+	PTY PTYBackend
 
 	mu       sync.Mutex
 	sessions map[string]*tsession
@@ -59,9 +63,14 @@ type Manager struct {
 
 type tsession struct {
 	id   string
-	conn net.Conn
+	kind string
+	// out is read and sent to the gateway until it fails.
+	out io.Reader
+	// in handles one inbound frame's data; it must not block for long, as it
+	// runs on the gateway read loop.
+	in   func(data []byte) error
 	stop func()
-	sess *session.Session
+	sess *session.Session // nil for pty
 	once sync.Once
 }
 
@@ -69,7 +78,7 @@ type tsession struct {
 func NewManager(log *slog.Logger, sender Sender, consent func() bool) *Manager {
 	return &Manager{
 		Log: log, Sender: sender, Display: session.ActiveOrGreeter, ConsentRequired: consent,
-		Backend: X11VNC,
+		Backend: X11VNC, PTY: StartShell,
 	}
 }
 
@@ -91,36 +100,21 @@ func (m *Manager) ready(ctx context.Context, id string, errCode string) {
 func (m *Manager) open(ctx context.Context, o *proto.TunnelOpen) {
 	id := strings.ToLower(o.SessionID)
 	m.Close(ctx, id, "", false) // replace a stale session with the same id
-	log := m.Log.With("sessionId", id, "viewOnly", o.ViewOnly)
+	log := m.Log.With("sessionId", id, "kind", o.Kind)
 
-	s, err := m.Display(ctx)
-	if err != nil {
-		log.Info("tunnel refused: no display", "err", err)
-		m.ready(ctx, id, ErrNoDisplay)
+	var ts *tsession
+	var errCode string
+	if o.Kind == proto.TunnelPTY {
+		ts, errCode = m.openPTY(ctx, log, o)
+	} else {
+		ts, errCode = m.openVNC(ctx, log, o)
+	}
+	if ts == nil {
+		m.ready(ctx, id, errCode)
 		return
 	}
-	if s.Type == "wayland" {
-		m.ready(ctx, id, ErrWaylandUnsupported)
-		return
-	}
-	if m.ConsentRequired != nil && m.ConsentRequired() && !s.Greeter {
-		consent := m.Consent
-		if consent == nil {
-			consent = askConsent
-		}
-		if !consent(ctx, s) {
-			log.Info("remote desktop consent denied")
-			m.ready(ctx, id, ErrConsentDenied)
-			return
-		}
-	}
-	conn, stop, err := m.Backend(ctx, s, o.ViewOnly)
-	if err != nil {
-		log.Warn("vnc backend failed", "err", err)
-		m.ready(ctx, id, ErrVNCUnavailable)
-		return
-	}
-	ts := &tsession{id: id, conn: conn, stop: stop, sess: s}
+	ts.id = id
+	ts.kind = o.Kind
 	m.mu.Lock()
 	if m.sessions == nil {
 		m.sessions = map[string]*tsession{}
@@ -129,12 +123,14 @@ func (m *Manager) open(ctx context.Context, o *proto.TunnelOpen) {
 	m.mu.Unlock()
 
 	m.ready(ctx, id, "")
-	log.Info("remote desktop tunnel open")
-	m.notify(ctx, s, "Uzaktan destek bağlandı")
+	log.Info("tunnel open", "viewOnly", o.ViewOnly)
+	if ts.sess != nil {
+		m.notify(ctx, ts.sess, "Uzaktan destek bağlandı")
+	}
 
 	buf := make([]byte, 32<<10)
 	for {
-		n, err := conn.Read(buf)
+		n, err := ts.out.Read(buf)
 		if n > 0 {
 			frame, ferr := proto.EncodeTunnelFrame(id, buf[:n])
 			if ferr == nil {
@@ -147,14 +143,80 @@ func (m *Manager) open(ctx context.Context, o *proto.TunnelOpen) {
 			}
 		}
 		if err != nil {
-			reason := "vnc_closed"
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-				reason = "vnc_error"
-			}
-			m.Close(ctx, id, reason, true)
+			m.Close(ctx, id, closeReason(ts.kind, err), true)
 			return
 		}
 	}
+}
+
+func closeReason(kind string, err error) string {
+	if kind == proto.TunnelPTY {
+		// Reading a PTY master whose shell has exited fails with EIO.
+		if errors.Is(err, io.EOF) || errors.Is(err, syscall.EIO) || errors.Is(err, os.ErrClosed) {
+			return "shell_exited"
+		}
+		return "pty_error"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return "vnc_closed"
+	}
+	return "vnc_error"
+}
+
+func (m *Manager) openVNC(ctx context.Context, log *slog.Logger, o *proto.TunnelOpen) (*tsession, string) {
+	s, err := m.Display(ctx)
+	if err != nil {
+		log.Info("tunnel refused: no display", "err", err)
+		return nil, ErrNoDisplay
+	}
+	if s.Type == "wayland" {
+		return nil, ErrWaylandUnsupported
+	}
+	if m.ConsentRequired != nil && m.ConsentRequired() && !s.Greeter {
+		consent := m.Consent
+		if consent == nil {
+			consent = askConsent
+		}
+		if !consent(ctx, s) {
+			log.Info("remote desktop consent denied")
+			return nil, ErrConsentDenied
+		}
+	}
+	conn, stop, err := m.Backend(ctx, s, o.ViewOnly)
+	if err != nil {
+		log.Warn("vnc backend failed", "err", err)
+		return nil, ErrVNCUnavailable
+	}
+	in := func(data []byte) error {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_, err := conn.Write(data)
+		return err
+	}
+	return &tsession{out: conn, in: in, sess: s, stop: func() {
+		conn.Close()
+		if stop != nil {
+			stop()
+		}
+	}}, ""
+}
+
+// openPTY starts a root shell. By design there is no consent prompt or
+// on-screen indicator: the console restricts it to superadmins and audits it.
+func (m *Manager) openPTY(ctx context.Context, log *slog.Logger, o *proto.TunnelOpen) (*tsession, string) {
+	cols, rows := o.Cols, o.Rows
+	if cols == 0 || rows == 0 {
+		cols, rows = 80, 24
+	}
+	t, err := m.PTY(ctx, cols, rows)
+	if err != nil {
+		log.Warn("pty backend failed", "err", err)
+		return nil, ErrPTYUnavailable
+	}
+	w := newPTYWriter(t)
+	return &tsession{out: t, in: w.handle, stop: func() {
+		w.close()
+		t.Close()
+	}}, ""
 }
 
 // HandleFrame routes an inbound binary frame to its session.
@@ -170,9 +232,13 @@ func (m *Manager) HandleFrame(ctx context.Context, frame []byte) {
 	if ts == nil {
 		return
 	}
-	_ = ts.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if _, err := ts.conn.Write(data); err != nil {
-		m.Close(ctx, id, "vnc_error", true)
+	if err := ts.in(data); err != nil {
+		reason := "vnc_error"
+		if ts.kind == proto.TunnelPTY {
+			reason = "pty_error"
+		}
+		m.Log.Info("tunnel input failed", "sessionId", id, "err", err)
+		m.Close(ctx, id, reason, true)
 	}
 }
 
@@ -187,15 +253,14 @@ func (m *Manager) Close(ctx context.Context, id, reason string, notifyGateway bo
 		return
 	}
 	ts.once.Do(func() {
-		ts.conn.Close()
-		if ts.stop != nil {
-			ts.stop()
-		}
-		m.Log.Info("remote desktop tunnel closed", "sessionId", id, "reason", reason)
+		ts.stop()
+		m.Log.Info("tunnel closed", "sessionId", id, "kind", ts.kind, "reason", reason)
 		if notifyGateway {
 			_ = m.Sender.Send(ctx, &proto.TunnelClose{SessionID: id, Reason: reason})
 		}
-		m.notify(context.WithoutCancel(ctx), ts.sess, "Uzaktan destek sonlandı")
+		if ts.sess != nil {
+			m.notify(context.WithoutCancel(ctx), ts.sess, "Uzaktan destek sonlandı")
+		}
 	})
 }
 

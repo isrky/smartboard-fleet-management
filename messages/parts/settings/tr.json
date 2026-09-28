@@ -78,6 +78,7 @@
 	"settings_perm_view": "Tahtaları, okulları ve uyarıları görme",
 	"settings_perm_command": "Komut gönderme (yeniden başlat, mesaj, ses…)",
 	"settings_perm_remote": "Uzak masaüstü",
+	"settings_perm_terminal": "Web terminali (tahtada root kabuğu)",
 	"settings_perm_enroll": "Tahta ekleme (kayıt anahtarı)",
 	"settings_perm_manage_school": "Sınıf, grup ve tahta bilgilerini düzenleme",
 	"settings_perm_manage_software": "Yazılım politikaları, paket kurma/kaldırma, ajan güncelleme",

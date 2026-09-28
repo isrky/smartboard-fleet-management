@@ -129,8 +129,12 @@ export const payloads = {
 	'config.update': z.object({ config: agentConfig }),
 	'tunnel.open': z.object({
 		sessionId: z.string().uuid(),
-		kind: z.literal('vnc'),
-		viewOnly: z.boolean()
+		/** `vnc`: remote desktop (RFB bytes). `pty`: root shell (see PROTOCOL.md for the in-band framing). */
+		kind: z.enum(['vnc', 'pty']),
+		viewOnly: z.boolean(),
+		/** Initial terminal size, `pty` only. */
+		cols: z.number().int().min(1).max(1000).optional(),
+		rows: z.number().int().min(1).max(1000).optional()
 	}),
 	'tunnel.close': z.object({ sessionId: z.string().uuid(), reason: z.string() }),
 	error: z.object({ code: z.string(), message: z.string() }),
@@ -297,6 +301,30 @@ export function encodeTunnelFrame(sessionId: string, data: Uint8Array): Uint8Arr
 export function decodeTunnelFrame(frame: Uint8Array): { sessionId: string; data: Uint8Array } {
 	if (frame.length < 17 || frame[0] !== TUNNEL_DATA) throw new ProtocolError('bad tunnel frame');
 	return { sessionId: bytesToUuid(frame.subarray(1, 17)), data: frame.subarray(17) };
+}
+
+// ---------------------------------------------------------------------------
+// Terminal (`pty`) tunnel payloads, browser -> agent. Agent -> browser is raw
+// PTY output. The gateway relays these bytes without reading them.
+// ---------------------------------------------------------------------------
+
+export const PTY_INPUT = 0;
+export const PTY_RESIZE = 1;
+
+export function encodePtyInput(data: Uint8Array): Uint8Array<ArrayBuffer> {
+	const out = new Uint8Array(1 + data.length);
+	out[0] = PTY_INPUT;
+	out.set(data, 1);
+	return out;
+}
+
+export function encodePtyResize(cols: number, rows: number): Uint8Array<ArrayBuffer> {
+	const out = new Uint8Array(5);
+	const v = new DataView(out.buffer);
+	v.setUint8(0, PTY_RESIZE);
+	v.setUint16(1, cols);
+	v.setUint16(3, rows);
+	return out;
 }
 
 // ---------------------------------------------------------------------------

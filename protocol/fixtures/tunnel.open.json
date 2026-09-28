@@ -5,7 +5,9 @@
   "ts": 1790000000000,
   "payload": {
     "sessionId": "6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7",
-    "kind": "vnc",
-    "viewOnly": true
+    "kind": "pty",
+    "viewOnly": false,
+    "cols": 120,
+    "rows": 32
   }
 }

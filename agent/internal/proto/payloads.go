@@ -126,18 +126,33 @@ type ConfigUpdate struct {
 func (c *ConfigUpdate) validate() error { return c.Config.validate() }
 func (c *ConfigUpdate) normalize()      { c.Config.normalize() }
 
+// Tunnel kinds.
+const (
+	TunnelVNC = "vnc" // remote desktop, RFB bytes
+	TunnelPTY = "pty" // root shell, see PTYInput/PTYResize
+)
+
+// MaxPTYSize bounds terminal columns and rows.
+const MaxPTYSize = 1000
+
 type TunnelOpen struct {
 	SessionID string `json:"sessionId"`
-	Kind      string `json:"kind"` // always "vnc"
+	Kind      string `json:"kind"`
 	ViewOnly  bool   `json:"viewOnly"`
+	// Initial terminal size, pty only.
+	Cols int `json:"cols,omitempty" proto:"optional"`
+	Rows int `json:"rows,omitempty" proto:"optional"`
 }
 
 func (t *TunnelOpen) validate() error {
 	if !IsUUID(t.SessionID) {
 		return errors.New("sessionId is not a uuid")
 	}
-	if t.Kind != "vnc" {
+	if t.Kind != TunnelVNC && t.Kind != TunnelPTY {
 		return fmt.Errorf("unsupported tunnel kind %q", t.Kind)
+	}
+	if t.Cols < 0 || t.Cols > MaxPTYSize || t.Rows < 0 || t.Rows > MaxPTYSize {
+		return errors.New("terminal size out of range")
 	}
 	return nil
 }

@@ -131,6 +131,7 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 		can: {
 			command: can(scope, 'command', d.schoolId) && !d.revokedAt,
 			remote: can(scope, 'remote', d.schoolId) && !d.revokedAt,
+			terminal: can(scope, 'terminal', d.schoolId) && !d.revokedAt,
 			manage: can(scope, 'manage_school', d.schoolId),
 			ackAlerts: can(scope, 'command', d.schoolId)
 		}
@@ -242,6 +243,10 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 // ---------------------------------------------------------------------------
 
 const uuid = z.string().uuid();
+const termSize = z.object({
+	cols: z.coerce.number().int().min(1).max(1000),
+	rows: z.coerce.number().int().min(1).max(1000)
+});
 
 async function form(event: RequestEvent) {
 	return event.request.formData();
@@ -330,6 +335,47 @@ export const actions: Actions = {
 				viewOnly,
 				url: `${gatewayUrl('/tunnel')}?ticket=${encodeURIComponent(ticket)}`
 			}
+		};
+	},
+
+	terminal: async (event) => {
+		const scope = authorize(event.locals, 'view');
+		const d = await loadScopedDevice(scope, event.params.id);
+		authorize(event.locals, 'terminal', d.schoolId);
+		if (d.revokedAt) return fail(409, { action: 'terminal', message: 'revoked' });
+		if (d.status !== 'online') return fail(409, { action: 'terminal', message: 'offline' });
+		if (!d.capabilities.includes('pty'))
+			return fail(409, { action: 'terminal', message: 'no_pty' });
+		const data = await form(event);
+		const size = termSize.safeParse({ cols: data.get('cols'), rows: data.get('rows') });
+		const { cols, rows } = size.success ? size.data : { cols: 80, rows: 24 };
+
+		const sessionId = crypto.randomUUID();
+		await db.insert(remoteSession).values({
+			id: sessionId,
+			deviceId: d.id,
+			userId: scope.userId,
+			kind: 'pty',
+			viewOnly: false
+		});
+		const ticket = signTicket(
+			{
+				sessionId,
+				deviceId: d.id,
+				userId: scope.userId,
+				viewOnly: false,
+				kind: 'pty',
+				cols,
+				rows,
+				exp: Date.now() + 60_000
+			},
+			secrets.tunnelSecret
+		);
+		await audit(event, 'terminal.start', { type: 'device', id: d.id }, { sessionId });
+		return {
+			action: 'terminal',
+			ok: true,
+			terminal: { sessionId, url: `${gatewayUrl('/tunnel')}?ticket=${encodeURIComponent(ticket)}` }
 		};
 	},
 

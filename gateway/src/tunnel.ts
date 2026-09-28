@@ -1,4 +1,5 @@
-// Remote desktop relay: browser (noVNC) <-> gateway <-> agent (local VNC server).
+// Tunnel relay: browser (noVNC or xterm.js) <-> gateway <-> agent (local VNC server or root shell).
+// Bytes are passed through unread; see protocol/PROTOCOL.md for the terminal's in-band framing.
 import { eq } from 'drizzle-orm';
 import { encodeTunnelFrame, type Payload } from '../../src/lib/protocol';
 import { remoteSession } from '../../src/lib/server/db/schema/fleet';
@@ -9,7 +10,7 @@ import { agents, sendTo, tunnels, type TunnelSocket } from './registry';
 const MAX_PENDING_BYTES = 1 << 20;
 
 export function onTunnelOpen(ws: TunnelSocket) {
-	const { sessionId, deviceId, viewOnly } = ws.data.ticket;
+	const { sessionId, deviceId, viewOnly, kind = 'vnc', cols, rows } = ws.data.ticket;
 	const agent = agents.get(deviceId);
 	if (!agent) {
 		ws.close(4404, 'device offline');
@@ -20,8 +21,8 @@ export function onTunnelOpen(ws: TunnelSocket) {
 		return;
 	}
 	tunnels.set(sessionId, ws);
-	sendTo(agent, 'tunnel.open', { sessionId, kind: 'vnc', viewOnly });
-	log.info('tunnel opening', { sessionId, deviceId });
+	sendTo(agent, 'tunnel.open', { sessionId, kind, viewOnly, cols, rows });
+	log.info('tunnel opening', { sessionId, deviceId, kind });
 }
 
 export function onTunnelMessage(ws: TunnelSocket, data: string | Buffer) {
@@ -47,6 +48,14 @@ export async function onTunnelClose(ws: TunnelSocket, reason: string) {
 		.where(eq(remoteSession.id, sessionId));
 	publish({ type: 'tunnel.closed', sessionId, reason: reason || 'browser_closed' });
 	log.info('tunnel closed', { sessionId, deviceId, reason });
+}
+
+/** The agent ended a session (VNC server stopped, shell exited, …): close the browser side. */
+export function onAgentTunnelClose(deviceId: string, p: Payload<'tunnel.close'>) {
+	const ws = tunnels.get(p.sessionId);
+	if (!ws || ws.data.ticket.deviceId !== deviceId) return;
+	// onTunnelClose records the reason when the socket's close event fires.
+	ws.close(1000, p.reason.slice(0, 100));
 }
 
 export function onTunnelReady(deviceId: string, p: Payload<'tunnel.ready'>) {

@@ -118,6 +118,8 @@ func TestDecodeRejects(t *testing.T) {
 		"bad kind":        `{"v":1,"type":"cmd","id":"x","ts":1,"payload":{"commandId":"c","kind":"rm_rf","args":{},"deadline":1}}`,
 		"bad uuid":        `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"nope","kind":"vnc","viewOnly":false}}`,
 		"missing payload": `{"v":1,"type":"heartbeat","id":"x","ts":1}`,
+		"bad tunnel kind": `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7","kind":"ssh","viewOnly":false}}`,
+		"huge terminal":   `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7","kind":"pty","viewOnly":false,"cols":5000,"rows":40}}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -233,5 +235,23 @@ func TestNewIDIsUUIDv4(t *testing.T) {
 	id := NewID()
 	if !IsUUID(id) || id[14] != '4' {
 		t.Fatalf("bad id %q", id)
+	}
+}
+
+func TestDecodePTYResize(t *testing.T) {
+	// Byte layout produced by encodePtyResize(120, 32) in the TS source.
+	cols, rows, err := DecodePTYResize([]byte{0x01, 0x00, 0x78, 0x00, 0x20})
+	if err != nil || cols != 120 || rows != 32 {
+		t.Fatalf("got %d x %d, %v", cols, rows, err)
+	}
+	for name, b := range map[string][]byte{
+		"short":    {0x01, 0x00, 0x78},
+		"wrong op": {0x00, 0x00, 0x78, 0x00, 0x20},
+		"zero":     {0x01, 0x00, 0x00, 0x00, 0x20},
+		"huge":     {0x01, 0xff, 0xff, 0x00, 0x20},
+	} {
+		if _, _, err := DecodePTYResize(b); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
 	}
 }
