@@ -205,14 +205,14 @@
 				<span class="text-lg font-semibold tracking-tight">{m.app_name()}</span>
 			</a>
 
-			<ul class="menu w-full grow">
+			<ul class="menu w-full grow gap-1">
 				{#each sections as section (section.title)}
 					<li class="menu-title">{section.title()}</li>
 					{#each section.items.filter((i) => i.show !== false) as item (item.href)}
 						<li>
 							<a
 								href={resolve(item.href)}
-								class={{ 'menu-active': isActive(item.href) }}
+								class={{ 'menu-active bg-primary! text-primary-content!': isActive(item.href) }}
 								aria-current={isActive(item.href) ? 'page' : undefined}
 							>
 								<item.icon class="size-4" aria-hidden="true" />
