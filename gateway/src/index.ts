@@ -12,7 +12,7 @@ import { expireCommands, onCancel, onNewCommand } from './dispatch';
 import { env } from './env';
 import { ensureTimescale, flush, pruneMetrics } from './ingest';
 import { log } from './log';
-import { agents, sendTo, type SocketData } from './registry';
+import { agents, sendTo, tunnels, type SocketData } from './registry';
 import { onTunnelClose, onTunnelMessage, onTunnelOpen } from './tunnel';
 
 await ensureTimescale();
@@ -25,7 +25,9 @@ const server = Bun.serve<SocketData>({
 	fetch(req, server) {
 		const url = new URL(req.url);
 		const ip =
-			(env.TRUST_PROXY && req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()) ||
+			(env.TRUST_PROXY &&
+				(req.headers.get('cf-connecting-ip') ||
+					req.headers.get('x-forwarded-for')?.split(',')[0]?.trim())) ||
 			server.requestIP(req)?.address ||
 			'unknown';
 
@@ -137,6 +139,10 @@ const timers = [
 				ws.close(CLOSE.stale, 'no heartbeat');
 			}
 		}
+	}),
+	// Cloudflare drops WebSockets idle for ~100s; a view-only VNC session on a static screen can be.
+	every(30_000, 'tunnel-ping', async () => {
+		for (const ws of tunnels.values()) ws.ping();
 	}),
 	every(30_000, 'expiry', expireCommands),
 	every(30_000, 'alerts', runAlertEngine),
