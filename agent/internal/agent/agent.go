@@ -126,12 +126,15 @@ func (a *Agent) WaitForEnrollment(ctx context.Context) error {
 	}
 }
 
-// LocalDevice describes this board for enrollment.
+// LocalDevice describes this board for enrollment. Only physical NICs are
+// reported: the server identifies re-imaged boards by these MACs.
 func LocalDevice() enroll.Device {
 	d := enroll.Device{Hostname: sysinfo.Hostname(), Serial: inventory.Serial(), AgentVersion: version.Version, MACs: []string{}}
 	if ifs, err := sysinfo.Interfaces(); err == nil {
 		for _, i := range ifs {
-			d.MACs = append(d.MACs, i.MAC)
+			if sysinfo.IsPhysical(i.Name) {
+				d.MACs = append(d.MACs, i.MAC)
+			}
 		}
 	}
 	return d

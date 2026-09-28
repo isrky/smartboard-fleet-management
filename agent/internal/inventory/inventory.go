@@ -65,7 +65,8 @@ func Serial() string {
 func cleanDMI(v string) string {
 	switch strings.ToLower(v) {
 	case "", "to be filled by o.e.m.", "default string", "not specified", "system serial number",
-		"none", "0", "0123456789", "system product name", "system manufacturer":
+		"none", "0", "0123456789", "123456789", "00000000", "default", "oem",
+		"system product name", "system manufacturer":
 		return ""
 	}
 	return v

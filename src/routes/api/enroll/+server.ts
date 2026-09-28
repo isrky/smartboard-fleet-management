@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
-import { and, eq, gt, isNull, lt, sql as dsql } from 'drizzle-orm';
+import { and, arrayOverlaps, eq, gt, isNull, lt, sql as dsql } from 'drizzle-orm';
 import { enrollRequest } from '$lib/protocol';
 import { publicKeyFromRaw, sha256Hex } from '$lib/server/core/crypto';
+import { hardwareMacs, sameBoard } from '$lib/server/core/device-identity';
 import { db } from '$lib/server/db';
 import { auditLog, device, enrollmentToken } from '$lib/server/db/schema';
 import { gatewayUrl, secrets } from '$lib/server/secrets';
@@ -9,7 +10,8 @@ import type { RequestHandler } from './$types';
 
 /**
  * Board enrollment. The agent posts a one-time/limited token plus its fresh Ed25519
- * public key. A board re-imaged in the same school (same serial) keeps its device id.
+ * public key. A board re-imaged in the same school keeps its device id; it is recognised
+ * by a shared hardware MAC (serials alone collide: many OEMs ship one serial for all units).
  */
 export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 	const body = enrollRequest.safeParse(await request.json().catch(() => null));
@@ -37,13 +39,21 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		.returning();
 	if (!token) return json({ error: 'invalid or expired token' }, { status: 403 });
 
-	const serial = req.serial.trim() || `unknown-${req.macs[0] ?? req.hostname}`;
-	const [existing] = await db
-		.select({ id: device.id })
-		.from(device)
-		.where(
-			and(eq(device.schoolId, token.schoolId), eq(device.serial, serial), isNull(device.revokedAt))
-		);
+	const macs = hardwareMacs(req.macs);
+	const serial = req.serial.trim() || `unknown-${macs[0] ?? req.macs[0] ?? req.hostname}`;
+	const candidates = macs.length
+		? await db
+				.select({ id: device.id, serial: device.serial, macs: device.macs })
+				.from(device)
+				.where(
+					and(
+						eq(device.schoolId, token.schoolId),
+						isNull(device.revokedAt),
+						arrayOverlaps(device.macs, macs)
+					)
+				)
+		: [];
+	const existing = candidates.find((d) => sameBoard(d, { serial, macs }));
 
 	let deviceId: string;
 	if (existing) {
@@ -53,6 +63,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 				publicKey: req.publicKey,
 				hostname: req.hostname,
 				macs: req.macs,
+				serial,
 				agentVersion: req.agentVersion
 			})
 			.where(eq(device.id, existing.id));
@@ -78,7 +89,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		action: existing ? 'device.reenrolled' : 'device.enrolled',
 		targetType: 'device',
 		targetId: deviceId,
-		details: { hostname: req.hostname, serial, token: token.label },
+		details: { hostname: req.hostname, serial, macs, token: token.label },
 		ip: getClientAddress()
 	});
 

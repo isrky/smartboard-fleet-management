@@ -4,6 +4,7 @@ import { authMessage } from '../../protocol';
 import { pickSchedule } from './agent-config';
 import { evaluateRule, type DeviceFacts } from './alerts';
 import { deriveSecret, Signer, verifyEd25519 } from './crypto';
+import { hardwareMacs, sameBoard } from './device-identity';
 import { resolveSecrets } from './secrets';
 import { signTicket, verifyTicket } from './tickets';
 
@@ -149,5 +150,28 @@ describe('tunnel tickets', () => {
 		const forged = Buffer.from(JSON.stringify({ ...t, viewOnly: false })).toString('base64url');
 		expect(verifyTicket(`${forged}.${mac}`, secret, 1_000)).toBeNull();
 		expect(body).toBeTruthy();
+	});
+});
+
+describe('device identity', () => {
+	const a = '00:1a:2b:3c:4d:01';
+	const b = '00:1a:2b:3c:4d:02';
+	it('keeps only hardware MACs', () => {
+		expect(
+			hardwareMacs(['00:1A:2B:3C:4D:01', a, '02:42:ac:11:00:02', '00:00:00:00:00:00', 'x'])
+		).toEqual([a]);
+	});
+	it('does not merge distinct boards that share an OEM serial', () => {
+		expect(sameBoard({ serial: 'OEM123', macs: [a] }, { serial: 'OEM123', macs: [b] })).toBe(false);
+	});
+	it('recognises a re-imaged board', () => {
+		expect(sameBoard({ serial: 'SN1', macs: [a, b] }, { serial: 'SN1', macs: [b] })).toBe(true);
+		expect(sameBoard({ serial: `unknown-${a}`, macs: [a] }, { serial: '', macs: [a] })).toBe(true);
+	});
+	it('refuses conflicting serials, missing MACs and virtual-only MACs', () => {
+		expect(sameBoard({ serial: 'SN1', macs: [a] }, { serial: 'SN2', macs: [a] })).toBe(false);
+		expect(sameBoard({ serial: 'SN1', macs: [] }, { serial: 'SN1', macs: [] })).toBe(false);
+		const v = '02:42:ac:11:00:02';
+		expect(sameBoard({ serial: 'SN1', macs: [v] }, { serial: 'SN1', macs: [v] })).toBe(false);
 	});
 });
