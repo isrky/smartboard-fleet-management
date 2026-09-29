@@ -121,8 +121,10 @@ func (c *Collector) Collect(ctx context.Context) *proto.Telemetry {
 		t.ActiveUser = proto.Ptr(sess.User)
 		t.VolumePct = Volume(ctx, sess)
 		t.ScreenOn = ScreenOn(ctx, sess)
+		t.DisplayServer = proto.Ptr(sess.Type)
 	} else {
 		t.ScreenOn = ScreenOn(ctx, nil)
+		t.DisplayServer = proto.Ptr("none")
 	}
 	return t
 }

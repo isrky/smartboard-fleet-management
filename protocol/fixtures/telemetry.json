@@ -15,6 +15,7 @@
     "activeUser": "ogretmen",
     "screenOn": true,
     "volumePct": 60,
+    "displayServer": "x11",
     "net": [
       {
         "iface": "enp1s0",

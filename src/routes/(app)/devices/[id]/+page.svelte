@@ -270,7 +270,7 @@
 				deviceId={d.id}
 				deviceName={d.name}
 				{online}
-				hasVnc={d.capabilities.includes('vnc') && d.displayServer !== 'none'}
+				hasVnc={d.capabilities.includes('vnc')}
 				displayServer={d.displayServer}
 				canRemote={data.permissions.remote && data.can.remote}
 			/>

@@ -178,7 +178,10 @@ async function handle(ws: AgentSocket, deviceId: string, msg: Message) {
 				tempC: p.tempC,
 				load1: p.load1
 			});
-			await db.update(device).set({ telemetry: p }).where(eq(device.id, deviceId));
+			await db
+				.update(device)
+				.set(p.displayServer ? { telemetry: p, displayServer: p.displayServer } : { telemetry: p })
+				.where(eq(device.id, deviceId));
 			publish({
 				type: 'device.telemetry',
 				deviceId,

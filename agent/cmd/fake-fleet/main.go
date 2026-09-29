@@ -305,6 +305,7 @@ func (d *device) telemetry() *proto.Telemetry {
 		DiskUsedGb: 38.5 + float64(d.idx%20), DiskTotalGb: 117.9,
 		TempC: proto.Ptr(float64(40 + d.rng.IntN(25))), UptimeSec: up,
 		ActiveUser: d.user, ScreenOn: proto.Ptr(d.user != nil || d.rng.IntN(4) > 0), VolumePct: proto.Ptr(d.volume),
+		DisplayServer: proto.Ptr("x11"),
 		Net: []proto.NetIface{
 			{Iface: "enp1s0", IP: proto.Ptr(fmt.Sprintf("10.%d.%d.%d", 10+d.idx/60000, d.idx/250%250, d.idx%250+2)), MAC: d.macs[0]},
 			{Iface: "wlp2s0", IP: nil, MAC: d.macs[1]},

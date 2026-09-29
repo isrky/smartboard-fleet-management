@@ -164,6 +164,8 @@ export const payloads = {
 		activeUser: z.string().nullable(),
 		screenOn: z.boolean().nullable(),
 		volumePct: z.number().nullable(),
+		/** Absent from older agents; refreshes `device.displayServer` after a login made post-hello. */
+		displayServer: z.enum(['x11', 'wayland', 'none']).optional(),
 		net: z.array(netIface)
 	}),
 	inventory: z.object({

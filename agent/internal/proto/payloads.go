@@ -219,18 +219,20 @@ type NetIface struct {
 }
 
 type Telemetry struct {
-	CPUPct      float64    `json:"cpuPct"`
-	Load1       float64    `json:"load1"`
-	MemUsedMb   float64    `json:"memUsedMb"`
-	MemTotalMb  float64    `json:"memTotalMb"`
-	DiskUsedGb  float64    `json:"diskUsedGb"`
-	DiskTotalGb float64    `json:"diskTotalGb"`
-	TempC       *float64   `json:"tempC"`
-	UptimeSec   float64    `json:"uptimeSec"`
-	ActiveUser  *string    `json:"activeUser"`
-	ScreenOn    *bool      `json:"screenOn"`
-	VolumePct   *float64   `json:"volumePct"`
-	Net         []NetIface `json:"net"`
+	CPUPct      float64  `json:"cpuPct"`
+	Load1       float64  `json:"load1"`
+	MemUsedMb   float64  `json:"memUsedMb"`
+	MemTotalMb  float64  `json:"memTotalMb"`
+	DiskUsedGb  float64  `json:"diskUsedGb"`
+	DiskTotalGb float64  `json:"diskTotalGb"`
+	TempC       *float64 `json:"tempC"`
+	UptimeSec   float64  `json:"uptimeSec"`
+	ActiveUser  *string  `json:"activeUser"`
+	ScreenOn    *bool    `json:"screenOn"`
+	VolumePct   *float64 `json:"volumePct"`
+	// DisplayServer re-reports hello's value so a login after connect is seen.
+	DisplayServer *string    `json:"displayServer,omitempty"` // x11 | wayland | none
+	Net           []NetIface `json:"net"`
 }
 
 func (t *Telemetry) normalize() {
