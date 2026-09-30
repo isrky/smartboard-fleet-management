@@ -22,3 +22,12 @@ export function explainTunnelClose(
 	if (!everConnected) return { text: m.devices_rd_err_unreachable(), problem: true };
 	return { text: m.devices_rd_err_lost({ reason: reason || String(code) }), problem: true };
 }
+
+// Whether a close after a working session looks like a network drop worth retrying, rather than
+// a deliberate end (user, consent, ticket, busy, offline board, unsupported display).
+export function isRetryableClose(code: number, reason: string): boolean {
+	if (code === 1000 || reason === 'browser_closed' || reason === 'user') return false;
+	if (reason === 'shell_exited' || reason === 'device offline') return false;
+	if ([4401, 4403, 4404, 4409, 4500].includes(code)) return false;
+	return !['refused', 'denied', 'wayland_unsupported'].some((r) => reason.includes(r));
+}

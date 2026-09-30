@@ -1,10 +1,13 @@
 <!--
   Remote desktop over the gateway tunnel. The web app signs a 60 s ticket (form action ?/remote),
   the browser opens wss://gateway/tunnel?ticket=…, and noVNC speaks RFB over that socket.
+  Picture quality adapts to how fast updates arrive (rdQuality.ts), and a dropped session
+  reconnects by itself a few times before giving up.
 -->
 <script lang="ts">
 	import {
 		Eye,
+		Gauge,
 		Keyboard,
 		Maximize,
 		MonitorOff,
@@ -14,10 +17,18 @@
 		Unplug
 	} from '@lucide/svelte';
 	import type RFB from '@novnc/novnc';
-	import { enhance } from '$app/forms';
+	import { deserialize, enhance } from '$app/forms';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
-	import { explainTunnelClose as explain } from './tunnel';
+	import {
+		createQualityController,
+		DEFAULT_LEVEL,
+		isQualityMode,
+		LEVELS,
+		type QualityController,
+		type QualityMode
+	} from './rdQuality';
+	import { explainTunnelClose as explain, isRetryableClose } from './tunnel';
 
 	let {
 		deviceId,
@@ -40,7 +51,13 @@
 		| { name: 'starting' }
 		| { name: 'connecting'; sessionId: string }
 		| { name: 'connected'; sessionId: string }
+		| { name: 'reconnecting'; attempt: number }
 		| { name: 'ended'; reason: string; problem: boolean };
+
+	type RemoteResult = { url: string; sessionId: string; viewOnly: boolean };
+
+	const QUALITY_KEY = 'rd.quality';
+	const RETRY_DELAYS_MS = [1000, 2000, 4000];
 
 	const uid = $props.id();
 	let phase = $state<Phase>({ name: 'idle' });
@@ -51,8 +68,88 @@
 	let screen = $state<HTMLDivElement>();
 	let rfb: RFB | null = null;
 	let closeInfo: { code: number; reason: string } | null = null;
+	let qualityMode = $state<QualityMode>('auto');
+	let qualityLevel = $state(DEFAULT_LEVEL);
+	let quality: QualityController | null = null;
+	let tick: ReturnType<typeof setInterval> | null = null;
+	let retries = 0;
+	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-	const active = $derived(phase.name === 'connecting' || phase.name === 'connected');
+	const active = $derived(
+		phase.name === 'connecting' || phase.name === 'connected' || phase.name === 'reconnecting'
+	);
+
+	function applyQuality(client: RFB, level: number) {
+		client.qualityLevel = LEVELS[level].quality;
+		client.compressionLevel = LEVELS[level].compression;
+	}
+
+	function setQualityMode(mode: string) {
+		if (!isQualityMode(mode)) return;
+		qualityMode = mode;
+		try {
+			localStorage.setItem(QUALITY_KEY, mode);
+		} catch {
+			// storage blocked: the choice just won't survive a reload
+		}
+		quality?.setMode(mode, performance.now());
+	}
+
+	function stopQuality() {
+		if (tick) clearInterval(tick);
+		tick = null;
+		quality = null;
+	}
+
+	function cancelRetry() {
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = null;
+		retries = 0;
+	}
+
+	async function requestSession(viewOnly: boolean): Promise<RemoteResult | 'offline' | null> {
+		const body = new FormData();
+		if (viewOnly) body.set('viewOnly', 'on');
+		try {
+			const res = await fetch('?/remote', {
+				method: 'POST',
+				body,
+				headers: { accept: 'application/json', 'x-sveltekit-action': 'true' }
+			});
+			const result = deserialize(await res.text());
+			if (result.type === 'success' && result.data?.remote)
+				return result.data.remote as RemoteResult;
+			if (result.type === 'failure' && result.data?.message === 'offline') return 'offline';
+		} catch {
+			// network still down: counts as a failed attempt
+		}
+		return null;
+	}
+
+	function retry(viewOnly: boolean, lost: string) {
+		if (retries >= RETRY_DELAYS_MS.length) {
+			retries = 0;
+			phase = { name: 'ended', reason: lost, problem: true };
+			return;
+		}
+		retries++;
+		phase = { name: 'reconnecting', attempt: retries };
+		// The drop itself says the link is struggling: come back one step lower.
+		if (qualityMode === 'auto') qualityLevel = Math.max(0, qualityLevel - 1);
+		retryTimer = setTimeout(
+			async () => {
+				retryTimer = null;
+				const r = await requestSession(viewOnly);
+				if (phase.name !== 'reconnecting') return;
+				if (r === 'offline') {
+					retries = 0;
+					phase = { name: 'ended', reason: m.devices_rd_err_offline(), problem: true };
+				} else if (r) await connect(r.url, r.sessionId, r.viewOnly);
+				else retry(viewOnly, lost);
+			},
+			RETRY_DELAYS_MS[retries - 1]
+		);
+	}
 
 	async function connect(url: string, sessionId: string, viewOnly: boolean) {
 		phase = { name: 'connecting', sessionId };
@@ -75,8 +172,27 @@
 		client.resizeSession = false;
 		client.viewOnly = viewOnly;
 		client.background = 'transparent';
+
+		stopQuality();
+		const ctl = createQualityController({
+			mode: qualityMode,
+			level: qualityLevel,
+			onChange: (level) => {
+				qualityLevel = level;
+				applyQuality(client, level);
+			}
+		});
+		quality = ctl;
+		qualityLevel = ctl.level;
+		applyQuality(client, ctl.level);
+		ws.addEventListener('message', (ev) =>
+			ctl.observe((ev.data as ArrayBuffer).byteLength, performance.now())
+		);
+		tick = setInterval(() => ctl.tick(performance.now()), 500);
+
 		client.addEventListener('connect', () => {
 			everConnected = true;
+			retries = 0;
 			phase = { name: 'connected', sessionId };
 			client.focus();
 		});
@@ -90,19 +206,27 @@
 		});
 		client.addEventListener('disconnect', () => {
 			rfb = null;
+			if (quality === ctl) stopQuality();
 			if (phase.name === 'ended') return;
 			// The socket's close event can land just after RFB's disconnect.
 			setTimeout(() => {
 				if (phase.name === 'ended') return;
 				const info = closeInfo ?? { code: 1006, reason: '' };
 				const { text, problem } = explain(info.code, info.reason, everConnected);
-				phase = { name: 'ended', reason: text, problem };
+				// A retry that never got through keeps retrying until the attempts run out.
+				if ((everConnected || retries > 0) && isRetryableClose(info.code, info.reason)) {
+					retry(viewOnly, text);
+				} else {
+					retries = 0;
+					phase = { name: 'ended', reason: text, problem };
+				}
 			}, 50);
 		});
 		rfb = client;
 	}
 
 	function disconnect() {
+		cancelRetry();
 		closeInfo = { code: 1000, reason: 'user' };
 		rfb?.disconnect();
 		if (!rfb) phase = { name: 'ended', reason: m.devices_rd_ended(), problem: false };
@@ -115,6 +239,15 @@
 
 	$effect(() => {
 		if (rfb) rfb.viewOnly = localViewOnly;
+	});
+
+	$effect(() => {
+		try {
+			const saved = localStorage.getItem(QUALITY_KEY);
+			if (isQualityMode(saved)) qualityMode = saved;
+		} catch {
+			// storage blocked: stay on auto
+		}
 	});
 
 	// The gateway announces tunnel ends (agent closed, consent denied, …).
@@ -132,6 +265,8 @@
 
 	// Always tear the session down when leaving the tab/page.
 	$effect(() => () => {
+		cancelRetry();
+		stopQuality();
 		closeInfo = { code: 1000, reason: 'user' };
 		rfb?.disconnect();
 		rfb = null;
@@ -158,6 +293,19 @@
 					{#if sessionViewOnly}<span class="badge gap-1 badge-ghost badge-sm"
 							><Eye class="size-3" aria-hidden="true" />{m.devices_rd_view_only()}</span
 						>{/if}
+					{#if qualityMode === 'auto'}<span
+							class="badge gap-1 badge-ghost badge-sm"
+							title={m.devices_rd_q_level_hint()}
+							><Gauge class="size-3" aria-hidden="true" />{m.devices_rd_q_level({
+								level: qualityLevel + 1
+							})}</span
+						>{/if}
+				{:else if phase.name === 'reconnecting'}
+					<span class="loading loading-xs loading-spinner" aria-hidden="true"
+					></span>{m.devices_rd_reconnecting({
+						attempt: phase.attempt,
+						max: RETRY_DELAYS_MS.length
+					})}
 				{:else if phase.name === 'connecting' || phase.name === 'starting'}
 					<span class="loading loading-xs loading-spinner" aria-hidden="true"
 					></span>{m.devices_rd_connecting()}
@@ -173,6 +321,18 @@
 			</span>
 
 			<div class="flex flex-wrap items-center gap-1.5 sm:ms-auto">
+				<select
+					class="select w-auto select-sm"
+					aria-label={m.devices_rd_quality()}
+					title={m.devices_rd_quality()}
+					value={qualityMode}
+					onchange={(e) => setQualityMode(e.currentTarget.value)}
+				>
+					<option value="auto">{m.devices_rd_q_auto()}</option>
+					<option value="speed">{m.devices_rd_q_speed()}</option>
+					<option value="balanced">{m.devices_rd_q_balanced()}</option>
+					<option value="quality">{m.devices_rd_q_quality()}</option>
+				</select>
 				{#if active}
 					<label class="label text-sm text-base-content">
 						<input
@@ -196,7 +356,9 @@
 						<Maximize class="size-4" aria-hidden="true" />{m.devices_rd_fullscreen()}
 					</button>
 					<button type="button" class="btn btn-sm" onclick={disconnect}>
-						<Unplug class="size-4" aria-hidden="true" />{m.devices_rd_disconnect()}
+						<Unplug class="size-4" aria-hidden="true" />{phase.name === 'reconnecting'
+							? m.common_cancel()
+							: m.devices_rd_disconnect()}
 					</button>
 				{:else}
 					<form
@@ -204,6 +366,7 @@
 						action="?/remote"
 						class="flex flex-wrap items-center gap-2"
 						use:enhance={() => {
+							cancelRetry();
 							phase = { name: 'starting' };
 							return async ({ result }) => {
 								if (result.type === 'success' && result.data?.remote) {
@@ -269,7 +432,13 @@
 				id="{uid}-screen"
 			>
 				<div bind:this={screen} class="absolute inset-0"></div>
-				{#if !active}
+				{#if phase.name === 'reconnecting'}
+					<div
+						class="absolute inset-0 grid place-items-center bg-neutral/60 p-4 text-center text-sm text-neutral-content/80"
+					>
+						<span class="loading loading-md loading-spinner" aria-hidden="true"></span>
+					</div>
+				{:else if !active}
 					<div
 						class="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(135deg,transparent_0_8px,color-mix(in_oklch,var(--color-neutral-content)_10%,transparent)_8px_10px)] p-4 text-center text-sm text-neutral-content/80"
 					>
