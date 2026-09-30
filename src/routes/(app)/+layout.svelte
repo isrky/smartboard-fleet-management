@@ -10,6 +10,7 @@
 		ListChecks,
 		LogOut,
 		Menu,
+		Monitor,
 		Moon,
 		Package,
 		Presentation,
@@ -26,6 +27,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { getLocale, setLocale } from '$lib/paraglide/runtime';
 	import { live } from '$lib/realtime.svelte';
+	import type { Theme } from '$lib/theme';
 	import type { LayoutProps } from './$types';
 
 	let { data, children }: LayoutProps = $props();
@@ -97,8 +99,24 @@
 		invalidateAll();
 	}
 
-	function onThemeChange(e: Event) {
-		setCookie('theme', (e.currentTarget as HTMLInputElement).checked ? 'karatahta' : 'tebesir');
+	// Cycles system → light → dark; 'system' drops the override so the OS decides.
+	const themeCycle: Theme[] = ['system', 'tebesir', 'karatahta'];
+	const themeLabel = {
+		system: m.shell_theme_system,
+		tebesir: m.shell_theme_light,
+		karatahta: m.shell_theme_dark
+	};
+	let theme = $derived<Theme>(data.theme);
+
+	function cycleTheme() {
+		theme = themeCycle[(themeCycle.indexOf(theme) + 1) % themeCycle.length];
+		if (theme === 'system') {
+			delete document.documentElement.dataset.theme;
+			document.cookie = 'theme=; path=/; max-age=0; samesite=lax';
+		} else {
+			document.documentElement.dataset.theme = theme;
+			setCookie('theme', theme);
+		}
 	}
 
 	let drawerOpen = $state(false);
@@ -175,20 +193,21 @@
 					{getLocale() === 'tr' ? 'EN' : 'TR'}
 				</button>
 
-				<label
-					class="btn swap btn-square swap-rotate btn-ghost btn-sm"
-					aria-label={m.shell_theme_dark()}
+				<button
+					type="button"
+					class="btn btn-square btn-ghost btn-sm"
+					aria-label={themeLabel[theme]()}
+					title={themeLabel[theme]()}
+					onclick={cycleTheme}
 				>
-					<input
-						type="checkbox"
-						class="theme-controller"
-						value="karatahta"
-						checked={data.theme === 'karatahta'}
-						onchange={onThemeChange}
-					/>
-					<Sun class="size-4 swap-on" aria-hidden="true" />
-					<Moon class="size-4 swap-off" aria-hidden="true" />
-				</label>
+					{#if theme === 'system'}
+						<Monitor class="size-4" aria-hidden="true" />
+					{:else if theme === 'tebesir'}
+						<Sun class="size-4" aria-hidden="true" />
+					{:else}
+						<Moon class="size-4" aria-hidden="true" />
+					{/if}
+				</button>
 			</div>
 		</nav>
 

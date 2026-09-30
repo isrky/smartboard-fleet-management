@@ -1,4 +1,5 @@
 import { and, asc, count, eq, ne } from 'drizzle-orm';
+import { themeFromCookie } from '$lib/theme';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
 import { alert, device, school } from '$lib/server/db/schema';
@@ -25,7 +26,7 @@ export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 		schools,
 		selectedSchoolId: selectedSchoolId(cookies, scope),
 		openAlerts: openAlerts?.n ?? 0,
-		theme: cookies.get('theme') === 'karatahta' ? 'karatahta' : 'tebesir',
+		theme: themeFromCookie(cookies.get('theme')),
 		permissions: {
 			command: can(scope, 'command'),
 			remote: can(scope, 'remote'),

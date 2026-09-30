@@ -6,6 +6,7 @@ import { paraglideMiddleware } from '$lib/paraglide/server';
 import { auth } from '$lib/server/auth';
 import { loadScope } from '$lib/server/rbac';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
+import { themeFromCookie } from '$lib/theme';
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	const session = await auth.api.getSession({ headers: event.request.headers });
@@ -50,4 +51,11 @@ const handleParaglide: Handle = ({ event, resolve }) =>
 		});
 	});
 
-export const handle: Handle = sequence(handleBetterAuth, handleGuard, handleParaglide);
+/** An explicit theme choice is rendered into <html>; without one, the OS colour scheme decides. */
+const handleTheme: Handle = ({ event, resolve }) => {
+	const theme = themeFromCookie(event.cookies.get('theme'));
+	const attr = theme === 'system' ? '' : `data-theme="${theme}"`;
+	return resolve(event, { transformPageChunk: ({ html }) => html.replace('%theme.attr%', attr) });
+};
+
+export const handle: Handle = sequence(handleBetterAuth, handleGuard, handleParaglide, handleTheme);

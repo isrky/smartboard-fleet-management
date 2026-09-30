@@ -2,8 +2,8 @@
 @import 'tailwindcss';
 @plugin '@tailwindcss/typography';
 
-/* Tebeşir: chalk-white by day, blackboard slate by night. The theme toggle is a
-   theme-controller, so only the light theme is default and no prefers-dark. */
+/* Tebeşir: chalk-white by day, blackboard slate by night. With no saved choice the
+   OS colour scheme decides (prefersdark); an explicit choice is a data-theme on <html>. */
 @plugin 'daisyui' {
 	themes: false;
 }
@@ -46,7 +46,7 @@
 @plugin 'daisyui/theme' {
 	name: 'karatahta';
 	default: false;
-	prefersdark: false;
+	prefersdark: true;
 	color-scheme: dark;
 	--color-base-100: oklch(24.5% 0.022 170);
 	--color-base-200: oklch(20.5% 0.019 170);

@@ -7,6 +7,7 @@
 	import type { ApexOptions } from 'apexcharts';
 	import { untrack } from 'svelte';
 	import { getLocale } from '$lib/paraglide/runtime';
+	import { onThemeChange } from '$lib/theme';
 
 	export type ChartSeries = {
 		name: string;
@@ -111,15 +112,12 @@
 			chart = new Apex(target, untrack(options));
 			chart.render();
 		});
-		const recolor = (e: Event) => {
-			if ((e.target as HTMLElement | null)?.classList?.contains('theme-controller')) {
-				requestAnimationFrame(() => chart?.updateOptions(options(), false, false));
-			}
-		};
-		document.addEventListener('change', recolor);
+		const stopWatching = onThemeChange(() =>
+			requestAnimationFrame(() => chart?.updateOptions(options(), false, false))
+		);
 		return () => {
 			disposed = true;
-			document.removeEventListener('change', recolor);
+			stopWatching();
 			chart?.destroy();
 			chart = null;
 		};
