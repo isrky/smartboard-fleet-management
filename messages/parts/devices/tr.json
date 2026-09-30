@@ -236,5 +236,17 @@
 	"devices_admin_err_notes": "Notlar en fazla 4000 karakter olabilir.",
 	"devices_admin_err_confirm": "Yazdığınız ad tahtanın adıyla aynı değil.",
 	"devices_admin_err_revoked": "Bu tahtanın kaydı zaten iptal edilmiş.",
-	"devices_admin_err_generic": "İşlem tamamlanamadı."
+	"devices_admin_err_generic": "İşlem tamamlanamadı.",
+	"devices_eta_title": "ETA Kayıt",
+	"devices_eta_none": "Henüz ETA Kayıt bilgisi yok. Ajan MEB kaydını günde bir kez sorgular; ETA Kayıt kurulu olmayan veya kayda erişemeyen tahtalar bilgi göndermez.",
+	"devices_eta_unregistered": "Bu tahta ETA Kayıt'a kayıtlı değil (MAC {mac}).",
+	"devices_eta_school": "Okul",
+	"devices_eta_classroom": "Sınıf",
+	"devices_eta_checked": "Sorgulandı",
+	"devices_eta_school_mismatch": "ETA Kayıt bu tahtayı farklı bir okulda gösteriyor (kurum kodu {code}). Sınıf bilgisi uygulanmadı.",
+	"devices_eta_matches": "Tahtanın sınıfıyla aynı.",
+	"devices_eta_apply": "{room} sınıfına taşı",
+	"devices_eta_apply_hint": "Sınıfı olmayan tahtalar bu sınıfa otomatik atanır. Okulda bu adla bir sınıf yoksa oluşturulur.",
+	"devices_eta_applied": "Sınıf ETA Kayıt'tan ayarlandı",
+	"devices_admin_err_eta": "Bu tahta için kullanılabilir bir ETA Kayıt sınıfı yok."
 }

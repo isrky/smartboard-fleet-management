@@ -288,6 +288,7 @@
 				rooms={data.rooms}
 				groupOptions={data.groupOptions}
 				memberOf={data.groups.map((g) => g.id)}
+				eta={data.eta ?? null}
 			/>
 		{:else}
 			<div role="alert" class="alert alert-soft">

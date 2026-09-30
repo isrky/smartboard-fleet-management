@@ -15,7 +15,7 @@ import {
 	uniqueIndex,
 	uuid
 } from 'drizzle-orm/pg-core';
-import type { PowerSchedule } from '../../../protocol';
+import type { EtaRegistration, PowerSchedule } from '../../../protocol';
 import { user } from './auth';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
@@ -163,6 +163,8 @@ export const device = pgTable(
 		hardware: jsonb('hardware').$type<Hardware>(),
 		telemetry: jsonb('telemetry').$type<TelemetrySnapshot>(),
 		upgradableCount: integer('upgradable_count').notNull().default(0),
+		/** Last ETA Kayıt registry answer reported by the agent (MEB's school + classroom). */
+		etaRegistration: jsonb('eta_registration').$type<EtaRegistration>(),
 		notes: text('notes'),
 		/** Token the board last enrolled with; drives the live rollout view on /enrollment. */
 		enrollmentTokenId: uuid('enrollment_token_id').references(() => enrollmentToken.id, {

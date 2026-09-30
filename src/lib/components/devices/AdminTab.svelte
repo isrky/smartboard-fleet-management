@@ -1,8 +1,16 @@
 <script lang="ts">
-	import { DoorOpen, NotebookPen, ShieldOff, Tags } from '@lucide/svelte';
+	import {
+		CircleCheck,
+		DoorOpen,
+		Landmark,
+		NotebookPen,
+		ShieldOff,
+		Tags,
+		TriangleAlert
+	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { dateTime } from '$lib/format';
+	import { dateTime, relativeTime } from '$lib/format';
 	import { m } from '$lib/paraglide/messages';
 	import { toasts } from '$lib/toast.svelte';
 	import { placeLabel } from './nav';
@@ -11,12 +19,26 @@
 		device,
 		rooms,
 		groupOptions,
-		memberOf
+		memberOf,
+		eta
 	}: {
 		device: { name: string; roomId: string | null; notes: string | null; revokedAt: Date | null };
 		rooms: { id: string; name: string; block: string | null; floor: number | null }[];
 		groupOptions: { id: string; name: string; schoolId: string | null }[];
 		memberOf: string[];
+		eta: {
+			registered: boolean;
+			schoolCode: string;
+			schoolName: string;
+			cityName: string;
+			townName: string;
+			unitName: string;
+			mac: string;
+			checkedAt: number;
+			schoolMatches: boolean;
+			inRoom: boolean;
+			applicable: boolean;
+		} | null;
 	} = $props();
 
 	const uid = $props.id();
@@ -29,7 +51,8 @@
 		invalid_group: m.devices_admin_err_group,
 		too_long: m.devices_admin_err_notes,
 		confirm_mismatch: m.devices_admin_err_confirm,
-		already_revoked: m.devices_admin_err_revoked
+		already_revoked: m.devices_admin_err_revoked,
+		eta_unavailable: m.devices_admin_err_eta
 	};
 
 	function submit(name: string, ok: () => string): SubmitFunction {
@@ -53,6 +76,65 @@
 </script>
 
 <div class="grid gap-4 lg:grid-cols-2">
+	<section class="rounded-box border border-base-300 lg:col-span-2" aria-labelledby="{uid}-eta">
+		<div class="flex flex-col gap-2 px-3 py-3">
+			<h2 id="{uid}-eta" class="inline-flex items-center gap-1.5 text-sm font-semibold">
+				<Landmark class="size-4" aria-hidden="true" />{m.devices_eta_title()}
+			</h2>
+			{#if !eta}
+				<p class="text-sm text-base-content/70">{m.devices_eta_none()}</p>
+			{:else if !eta.registered}
+				<p class="text-sm text-base-content/70">
+					{m.devices_eta_unregistered({ mac: eta.mac })}
+					<span class="text-base-content/50"
+						>· {m.devices_eta_checked()} {relativeTime(new Date(eta.checkedAt))}</span
+					>
+				</p>
+			{:else}
+				<dl class="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+					<dt class="text-base-content/70">{m.devices_eta_school()}</dt>
+					<dd>
+						{eta.schoolName}
+						<span class="font-mono text-base-content/60">({eta.schoolCode})</span>
+						{#if eta.townName || eta.cityName}
+							<span class="text-base-content/60"
+								>· {[eta.townName, eta.cityName].filter(Boolean).join(' / ')}</span
+							>
+						{/if}
+					</dd>
+					<dt class="text-base-content/70">{m.devices_eta_classroom()}</dt>
+					<dd class="font-medium">{eta.unitName || '—'}</dd>
+					<dt class="text-base-content/70">{m.devices_eta_checked()}</dt>
+					<dd>{relativeTime(new Date(eta.checkedAt))}</dd>
+				</dl>
+				{#if !eta.schoolMatches}
+					<div role="alert" class="alert alert-soft text-sm alert-warning">
+						<TriangleAlert class="size-4" aria-hidden="true" />
+						{m.devices_eta_school_mismatch({ code: eta.schoolCode })}
+					</div>
+				{:else if eta.inRoom}
+					<p class="inline-flex items-center gap-1.5 text-sm text-success">
+						<CircleCheck class="size-4" aria-hidden="true" />{m.devices_eta_matches()}
+					</p>
+				{:else if eta.applicable}
+					<form
+						method="POST"
+						action="?/applyEta"
+						class="flex flex-wrap items-center gap-3"
+						use:enhance={submit('applyEta', m.devices_eta_applied)}
+					>
+						<button class="btn btn-sm" disabled={busy === 'applyEta'}>
+							<DoorOpen class="size-4" aria-hidden="true" />{m.devices_eta_apply({
+								room: eta.unitName
+							})}
+						</button>
+						<p class="text-xs text-base-content/60">{m.devices_eta_apply_hint()}</p>
+					</form>
+				{/if}
+			{/if}
+		</div>
+	</section>
+
 	<form
 		method="POST"
 		action="?/move"

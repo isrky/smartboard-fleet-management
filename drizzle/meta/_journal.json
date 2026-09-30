@@ -43,6 +43,13 @@
       "when": 1790597355696,
       "tag": "0005_device_enrollment_token",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1790792523505,
+      "tag": "0006_device_eta_registration",
+      "breakpoints": true
     }
   ]
 }

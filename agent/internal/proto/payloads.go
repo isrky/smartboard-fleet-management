@@ -270,10 +270,27 @@ type Upgradable struct {
 	Candidate string `json:"candidate"`
 }
 
+// EtaRegistration is the board's entry in MEB's ETA Kayıt registry. Fields
+// other than Registered, MAC and CheckedAt are empty when not registered.
+type EtaRegistration struct {
+	Registered bool   `json:"registered"`
+	SchoolCode string `json:"schoolCode"` // MEB kurum kodu
+	SchoolName string `json:"schoolName"`
+	CityName   string `json:"cityName"`
+	TownName   string `json:"townName"`
+	UnitName   string `json:"unitName"` // classroom, free text
+	BoardID    string `json:"boardId"`
+	MAC        string `json:"mac"`       // registry key
+	CheckedAt  int64  `json:"checkedAt"` // epoch ms
+}
+
 type Inventory struct {
 	Hardware   Hardware     `json:"hardware"`
 	Packages   Packages     `json:"packages"`
 	Upgradable []Upgradable `json:"upgradable"`
+	// EtaRegistration is omitted when ETA Kayıt is absent or the registry
+	// could not be reached; the server keeps its last known value.
+	EtaRegistration *EtaRegistration `json:"etaRegistration,omitempty" proto:"optional"`
 }
 
 func (i *Inventory) normalize() {

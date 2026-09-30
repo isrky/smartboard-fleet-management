@@ -18,6 +18,7 @@ import (
 
 	"github.com/smartboard-fleet/agent/internal/conn"
 	"github.com/smartboard-fleet/agent/internal/enroll"
+	"github.com/smartboard-fleet/agent/internal/etareg"
 	"github.com/smartboard-fleet/agent/internal/events"
 	"github.com/smartboard-fleet/agent/internal/exec"
 	"github.com/smartboard-fleet/agent/internal/inventory"
@@ -45,6 +46,9 @@ type Hooks struct {
 	Restart func(ctx context.Context) error
 	// DisableWatchers skips USB/login polling and the dpkg watcher.
 	DisableWatchers bool
+	// EtaLookup fetches the ETA Kayıt registration; nil (no data) when ETA
+	// Kayıt is not installed.
+	EtaLookup func(ctx context.Context) (*proto.EtaRegistration, error)
 }
 
 // Agent is the running on-board agent.
@@ -66,6 +70,8 @@ type Agent struct {
 
 	invMu     sync.Mutex
 	lastPkgs  inventory.PackageMap
+	eta       *proto.EtaRegistration // guarded by invMu
+	etaTried  time.Time
 	connected atomic.Bool
 
 	errMu      sync.Mutex
@@ -91,6 +97,14 @@ func New(cfg FileConfig, log *slog.Logger, store *state.Store, hooks Hooks) *Age
 	}
 	if a.hooks.Restart == nil {
 		a.hooks.Restart = update.Restart
+	}
+	if a.hooks.EtaLookup == nil {
+		a.hooks.EtaLookup = func(ctx context.Context) (*proto.EtaRegistration, error) {
+			if !etareg.Installed() {
+				return nil, nil
+			}
+			return etareg.Lookup(ctx, nil)
+		}
 	}
 	return a
 }
@@ -437,13 +451,39 @@ func (a *Agent) inventoryLoop(ctx context.Context) {
 	}
 }
 
+// etaInterval spaces out ETA Kayıt registry lookups; the classroom rarely changes.
+const (
+	etaInterval = 24 * time.Hour
+	etaRetry    = time.Hour // after a failed lookup
+)
+
+// buildInventory must be called with invMu held.
 func (a *Agent) buildInventory(ctx context.Context, pk proto.Packages) *proto.Inventory {
 	sess, _ := session.Active(ctx)
 	return &proto.Inventory{
-		Hardware:   inventory.Hardware(ctx, sess),
-		Packages:   pk,
-		Upgradable: inventory.Upgradable(ctx),
+		Hardware:        inventory.Hardware(ctx, sess),
+		Packages:        pk,
+		Upgradable:      inventory.Upgradable(ctx),
+		EtaRegistration: a.etaRegistration(ctx),
 	}
+}
+
+// etaRegistration returns the cached registry entry, refreshing it at most
+// once per etaInterval. Must be called with invMu held.
+func (a *Agent) etaRegistration(ctx context.Context) *proto.EtaRegistration {
+	if time.Since(a.etaTried) < etaInterval {
+		return a.eta
+	}
+	a.etaTried = time.Now()
+	reg, err := a.hooks.EtaLookup(ctx)
+	if err != nil {
+		// The registry may be unreachable off the MEB network; not an agent fault.
+		a.log.Warn("eta registry lookup failed", "err", err)
+		a.etaTried = time.Now().Add(etaRetry - etaInterval)
+		return a.eta
+	}
+	a.eta = reg
+	return reg
 }
 
 func (a *Agent) sendFullInventory(ctx context.Context) {

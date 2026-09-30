@@ -6,12 +6,15 @@ import {
 	decode,
 	decodeTunnelFrame,
 	ProtocolError,
+	type EtaRegistration,
 	type Message,
 	type Payload
 } from '../../src/lib/protocol';
 import { buildAgentConfigs } from '../../src/lib/server/core/agent-config';
 import { verifyEd25519 } from '../../src/lib/server/core/crypto';
+import { applyEtaRoom } from '../../src/lib/server/core/eta';
 import {
+	auditLog,
 	command,
 	device,
 	deviceEvent,
@@ -290,8 +293,12 @@ async function saveInventory(deviceId: string, schoolId: string, p: Payload<'inv
 			.update(device)
 			.set({
 				hardware: p.hardware,
-				serial: p.hardware.serial || undefined,
-				upgradableCount: p.upgradable.length
+				// Agents report "unknown" when the board has no DMI serial; keep the enrolled one.
+				serial:
+					p.hardware.serial && p.hardware.serial !== 'unknown' ? p.hardware.serial : undefined,
+				upgradableCount: p.upgradable.length,
+				// Absent when the agent could not reach the registry: keep the last answer.
+				etaRegistration: p.etaRegistration
 			})
 			.where(eq(device.id, deviceId));
 
@@ -320,6 +327,34 @@ async function saveInventory(deviceId: string, schoolId: string, p: Payload<'inv
 		}
 	});
 	publish({ type: 'device.inventory', deviceId, schoolId, upgradableCount: p.upgradable.length });
+	if (p.etaRegistration?.registered) await autoAssignRoom(deviceId, p.etaRegistration);
+}
+
+/** Boards without a room take the classroom from their ETA Kayıt entry. */
+async function autoAssignRoom(deviceId: string, reg: EtaRegistration) {
+	try {
+		const res = await applyEtaRoom(db, deviceId);
+		if (!res) return;
+		await db.insert(auditLog).values({
+			action: 'device.move',
+			targetType: 'device',
+			targetId: deviceId,
+			details: {
+				from: null,
+				to: res.roomId,
+				source: 'eta_kayit',
+				unitName: reg.unitName,
+				roomCreated: res.created
+			}
+		});
+		log.info('room assigned from ETA Kayıt', {
+			deviceId,
+			room: res.roomName,
+			created: res.created
+		});
+	} catch (err) {
+		log.warn('ETA Kayıt room assignment failed', { deviceId, err: String(err) });
+	}
 }
 
 function forwardTunnelData(frame: Buffer) {

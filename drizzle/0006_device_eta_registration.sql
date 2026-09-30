@@ -1,0 +1,1 @@
+ALTER TABLE "device" ADD COLUMN "eta_registration" jsonb;

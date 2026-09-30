@@ -5,6 +5,7 @@ import { pickSchedule } from './agent-config';
 import { evaluateRule, type DeviceFacts } from './alerts';
 import { deriveSecret, enrollCode, normalizeEnrollToken, Signer, verifyEd25519 } from './crypto';
 import { hardwareMacs, sameBoard } from './device-identity';
+import { etaClassroom, roomKey, sameSchoolCode } from './eta';
 import { resolveSecrets } from './secrets';
 import { signTicket, verifyTicket } from './tickets';
 
@@ -193,5 +194,41 @@ describe('device identity', () => {
 		expect(sameBoard({ serial: 'SN1', macs: [] }, { serial: 'SN1', macs: [] })).toBe(false);
 		const v = '02:42:ac:11:00:02';
 		expect(sameBoard({ serial: 'SN1', macs: [v] }, { serial: 'SN1', macs: [v] })).toBe(false);
+	});
+});
+
+describe('ETA Kayıt matching', () => {
+	const reg = {
+		registered: true,
+		schoolCode: '123456',
+		schoolName: 'Atatürk Anadolu Lisesi',
+		cityName: 'Ankara',
+		townName: 'Çankaya',
+		unitName: ' 9-A ',
+		boardId: '4821',
+		mac: 'AA:BB:CC:DD:EE:01',
+		checkedAt: 0
+	};
+
+	it('matches typed classroom names loosely', () => {
+		expect(roomKey('9 - a')).toBe(roomKey('9-A'));
+		expect(roomKey(' 10  B ')).toBe(roomKey('10 b'));
+		expect(roomKey('İnkılap Sınıfı')).toBe(roomKey('inkılap sınıfı'));
+		expect(roomKey('9-A')).not.toBe(roomKey('9-B'));
+	});
+
+	it('compares kurum kodları ignoring leading zeros', () => {
+		expect(sameSchoolCode('012345', '12345')).toBe(true);
+		expect(sameSchoolCode('123456', '654321')).toBe(false);
+		expect(sameSchoolCode('', '')).toBe(false);
+		expect(sameSchoolCode('123456', null)).toBe(false);
+	});
+
+	it('only yields a classroom for a registered board of the same school', () => {
+		expect(etaClassroom(reg, '123456')).toBe('9-A');
+		expect(etaClassroom(reg, '999999')).toBeNull();
+		expect(etaClassroom({ ...reg, registered: false }, '123456')).toBeNull();
+		expect(etaClassroom({ ...reg, unitName: '  ' }, '123456')).toBeNull();
+		expect(etaClassroom(null, '123456')).toBeNull();
 	});
 });

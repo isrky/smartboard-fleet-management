@@ -114,6 +114,23 @@ export function parseCommandArgs<K extends CommandKind>(kind: K, args: unknown):
 
 const netIface = z.object({ iface: z.string(), ip: z.string().nullable(), mac: z.string() });
 
+/** Fields other than `registered`, `mac` and `checkedAt` are empty strings when not registered. */
+export const etaRegistration = z.object({
+	registered: z.boolean(),
+	/** MEB kurum kodu; matches `school.code`. */
+	schoolCode: z.string(),
+	schoolName: z.string(),
+	cityName: z.string(),
+	townName: z.string(),
+	/** Classroom, free text typed at registration. */
+	unitName: z.string(),
+	boardId: z.string(),
+	/** The wired MAC the registry is keyed by. */
+	mac: z.string(),
+	checkedAt: z.number()
+});
+export type EtaRegistration = z.infer<typeof etaRegistration>;
+
 export const payloads = {
 	// gateway -> agent
 	challenge: z.object({ nonce: z.string() }),
@@ -185,7 +202,9 @@ export const payloads = {
 			installed: z.array(z.object({ name: z.string(), version: z.string() })),
 			removed: z.array(z.string())
 		}),
-		upgradable: z.array(z.object({ name: z.string(), current: z.string(), candidate: z.string() }))
+		upgradable: z.array(z.object({ name: z.string(), current: z.string(), candidate: z.string() })),
+		/** Board's entry in MEB's ETA Kayıt registry; absent when unknown (keep the last value). */
+		etaRegistration: etaRegistration.optional()
 	}),
 	'cmd.ack': z.object({ commandId: z.string() }),
 	'cmd.progress': z.object({

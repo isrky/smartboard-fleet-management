@@ -44,6 +44,10 @@ A second connection for the same device replaces the first (old socket closed wi
 
 The gateway marks a device offline after `3 × heartbeatSec` without any frame.
 
+### ETA Kayıt registration
+
+`inventory.etaRegistration` (optional) is the board's entry in MEB's ETA Kayıt registry. ETA Kayıt (`eta-register`) stores nothing on the board, so an agent where `/usr/share/pardus/eta-register` exists queries `GET http://api-etap.eba.gov.tr:1000/api/board/check?mac=<MAC>` (header `etap-app-code`, as in eta-register 2.0.8). The key is the first non-loopback, non-wireless interface in `/sys/class/net`, upper-cased. Lookups happen at most once a day, or once an hour after a failure. The field is omitted while the registry is unreachable; the gateway keeps the last value. A device with no room whose registry `schoolCode` equals its school's kurum kodu is put in the room named `unitName`, and the room is created if missing.
+
 ## Commands
 
 Closed catalog — see `commandArgs` in the TS source. Rules:

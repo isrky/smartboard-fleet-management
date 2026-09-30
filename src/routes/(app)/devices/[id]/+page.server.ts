@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { parseRange, rangeSpec } from '$lib/components/devices/metrics';
 import { parseTab } from '$lib/components/devices/nav';
 import { audit } from '$lib/server/audit';
+import { applyEtaRoom, roomKey, sameSchoolCode } from '$lib/server/core/eta';
 import { signTicket } from '$lib/server/core/tickets';
 import { db } from '$lib/server/db';
 import {
@@ -26,6 +27,7 @@ import { loadScopedDevice } from '$lib/server/devices/fleet';
 import { authorize, can } from '$lib/server/rbac';
 import { control } from '$lib/server/realtime';
 import { gatewayUrl, secrets } from '$lib/server/secrets';
+import type { EtaRegistration } from '$lib/protocol';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 async function metricSeries(deviceId: string, range: ReturnType<typeof parseRange>) {
@@ -231,12 +233,30 @@ export const load: PageServerLoad = async ({ locals, params, url }) => {
 					.where(or(isNull(deviceGroup.schoolId), eq(deviceGroup.schoolId, d.schoolId)))
 					.orderBy(asc(deviceGroup.name))
 			]);
-			return { ...base, rooms, groupOptions };
+			return { ...base, rooms, groupOptions, eta: await etaView(d, place?.roomName ?? null) };
 		}
 		default:
 			return base;
 	}
 };
+
+/** The board's ETA Kayıt entry, checked against its school and current room. */
+async function etaView(
+	d: { schoolId: string; etaRegistration: EtaRegistration | null },
+	roomName: string | null
+) {
+	const reg = d.etaRegistration;
+	if (!reg) return null;
+	const [s] = await db.select({ code: school.code }).from(school).where(eq(school.id, d.schoolId));
+	const schoolMatches = sameSchoolCode(reg.schoolCode, s?.code);
+	const unit = reg.unitName.trim();
+	return {
+		...reg,
+		schoolMatches,
+		inRoom: !!unit && roomName != null && roomKey(unit) === roomKey(roomName),
+		applicable: reg.registered && schoolMatches && !!unit
+	};
+}
 
 // ---------------------------------------------------------------------------
 // Actions
@@ -398,6 +418,21 @@ export const actions: Actions = {
 		await db.update(device).set({ roomId }).where(eq(device.id, d.id));
 		await audit(event, 'device.move', { type: 'device', id: d.id }, { from: d.roomId, to: roomId });
 		return { action: 'move', ok: true };
+	},
+
+	applyEta: async (event) => {
+		const scope = authorize(event.locals, 'view');
+		const d = await loadScopedDevice(scope, event.params.id);
+		authorize(event.locals, 'manage_school', d.schoolId);
+		const res = await applyEtaRoom(db, d.id, { overwrite: true });
+		if (!res) return fail(400, { action: 'applyEta', message: 'eta_unavailable' });
+		await audit(
+			event,
+			'device.move',
+			{ type: 'device', id: d.id },
+			{ from: d.roomId, to: res.roomId, source: 'eta_kayit', roomCreated: res.created }
+		);
+		return { action: 'applyEta', ok: true };
 	},
 
 	groups: async (event) => {

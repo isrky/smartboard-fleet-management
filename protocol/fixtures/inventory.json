@@ -32,6 +32,17 @@
         "current": "128.3.0esr-1",
         "candidate": "128.4.0esr-1"
       }
-    ]
+    ],
+    "etaRegistration": {
+      "registered": true,
+      "schoolCode": "123456",
+      "schoolName": "Atatürk Anadolu Lisesi",
+      "cityName": "Ankara",
+      "townName": "Çankaya",
+      "unitName": "9-A",
+      "boardId": "4821",
+      "mac": "AA:BB:CC:DD:EE:01",
+      "checkedAt": 1790000000000
+    }
   }
 }
