@@ -89,6 +89,8 @@
 			return {
 				...d,
 				metrics,
+				// Offline boards keep their last telemetry in the DB; the list shows "—" instead.
+				online: live.statusOf(d.id, d.status) === 'online',
 				flags: metricFlags(metrics),
 				updates: liveUpdates[d.id] ?? d.upgradableCount,
 				place: placeLabel(d.roomBlock, d.roomFloor, d.roomName)
@@ -439,10 +441,16 @@
 							</td>
 							<td class="font-mono tabular-nums">{d.etapVersion ?? '—'}</td>
 							<td class="text-right"
-								><MetricValue value={d.metrics?.cpuPct} label={m.devices_col_cpu()} /></td
+								><MetricValue
+									value={d.online ? d.metrics?.cpuPct : null}
+									label={m.devices_col_cpu()}
+								/></td
 							>
 							<td class="text-right"
-								><MetricValue value={d.metrics?.memPct} label={m.devices_col_mem()} /></td
+								><MetricValue
+									value={d.online ? d.metrics?.memPct : null}
+									label={m.devices_col_mem()}
+								/></td
 							>
 							<td class="text-right">
 								<MetricValue
@@ -454,7 +462,7 @@
 							</td>
 							<td class="text-right">
 								<MetricValue
-									value={d.metrics?.tempC}
+									value={d.online ? d.metrics?.tempC : null}
 									unit="°C"
 									high={d.flags.temp}
 									flag={m.devices_flag_temp()}
@@ -507,7 +515,12 @@
 						>
 						<div class="truncate text-xs text-base-content/70">{d.place}</div>
 						<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
-							<span>CPU <MetricValue value={d.metrics?.cpuPct} label={m.devices_col_cpu()} /></span>
+							<span
+								>CPU <MetricValue
+									value={d.online ? d.metrics?.cpuPct : null}
+									label={m.devices_col_cpu()}
+								/></span
+							>
 							<span
 								>{m.devices_col_disk()}
 								<MetricValue
@@ -519,7 +532,7 @@
 							>
 							<span
 								><MetricValue
-									value={d.metrics?.tempC}
+									value={d.online ? d.metrics?.tempC : null}
 									unit="°C"
 									high={d.flags.temp}
 									flag={m.devices_flag_temp()}
