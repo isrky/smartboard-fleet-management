@@ -127,6 +127,32 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 		(!severity || r.severity === severity) && (!ruleId || r.ruleId === ruleId);
 
 	const manageAlerts = can(scope, 'manage_alerts');
+	// A scoped admin must not see (or test) channels that belong to rules they cannot manage
+	// (mirrors assertChannelManageable used by the save/delete actions).
+	const blockedChannels = new Set<string>();
+	if (manageAlerts && scope.schoolIds) {
+		const allRules = await db
+			.select({ schoolId: alertRule.schoolId, channelIds: alertRule.channelIds })
+			.from(alertRule);
+		for (const r of allRules) {
+			if (canManageFor(scope, r.schoolId)) continue;
+			for (const cid of r.channelIds) blockedChannels.add(cid);
+		}
+	}
+	const channelRows = channels.map((c) => {
+		const manageable = manageAlerts && !blockedChannels.has(c.id);
+		return {
+			id: c.id,
+			name: c.name,
+			kind: c.kind,
+			enabled: c.enabled,
+			createdAt: c.createdAt,
+			manageable,
+			// Recipients / webhook URLs are only shown to people who can edit them.
+			config: manageable ? readChannelConfig(c.kind, c.config) : null,
+			usedBy: rules.filter((r) => r.channelIds.includes(c.id)).map((r) => r.name)
+		};
+	});
 	return {
 		tab,
 		filters: { schoolId, severity, status, ruleId },
@@ -141,16 +167,7 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 		active: active.filter((r) => matches(r) && (!status || r.status === status)),
 		history: history.filter(matches),
 		rules: rules.map((r) => ({ ...r, manageable: canManageFor(scope, r.schoolId) })),
-		channels: channels.map((c) => ({
-			id: c.id,
-			name: c.name,
-			kind: c.kind,
-			enabled: c.enabled,
-			createdAt: c.createdAt,
-			// Recipients / webhook URLs are only shown to people who can edit them.
-			config: manageAlerts ? readChannelConfig(c.kind, c.config) : null,
-			usedBy: rules.filter((r) => r.channelIds.includes(c.id)).map((r) => r.name)
-		})),
+		channels: channelRows,
 		capabilities: manageAlerts ? notifyCapabilities() : { smtp: false, telegram: false },
 		canAcknowledge: can(scope, 'command'),
 		/** Org-wide rules/channels need an unrestricted scope. */
@@ -261,6 +278,9 @@ export const actions: Actions = {
 				.where(inArray(notificationChannel.id, v.channelIds));
 			if (found.length !== new Set(v.channelIds).size)
 				return fail(400, { form: 'rule' as const, errors: { channelIds: 'unknown' } });
+			// Attaching a channel owned by another school's rules is not allowed.
+			for (const channelId of new Set(v.channelIds))
+				await assertChannelManageable(scope, channelId);
 		}
 
 		if (id) {
@@ -417,6 +437,8 @@ export const actions: Actions = {
 		const fd = await event.request.formData();
 		const id = formId(fd);
 		if (!id) return fail(400, { form: 'testChannel' as const, errors: { id: 'required' } });
+		// Same ownership rule as save/delete: no testing someone else's channel.
+		await assertChannelManageable(scope, id);
 		const [ch] = await db.select().from(notificationChannel).where(eq(notificationChannel.id, id));
 		if (!ch) error(404, 'Not found');
 		const origin = event.url.origin;

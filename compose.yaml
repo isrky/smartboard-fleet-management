@@ -6,7 +6,8 @@
 #       Needs a .env with the variables from .env.example.
 #       Migrations run automatically (service `migrate`); one-off commands via
 #       `docker compose run --rm tools bun run seed -- --email … --password …`.
-# Overridable: ENV_FILE (default .env), DB_PORT, WEB_PORT, GATEWAY_HOST_PORT.
+# Overridable: ENV_FILE (default .env), DB_PORT, WEB_PORT, GATEWAY_HOST_PORT,
+#              ADDRESS_HEADER/XFF_DEPTH (web), GATEWAY_TRUST_PROXY (gateway).
 x-app-env: &app-env
   env_file: ${ENV_FILE:-.env}
   environment:
@@ -57,8 +58,10 @@ services:
       AGENT_RELEASE_DIR: /app/data/releases
       # agent release uploads (.deb) exceed adapter-node's 512K default
       BODY_SIZE_LIMIT: 110M
-      # behind Cloudflare: its edge sets the real client IP for audit logs
-      ADDRESS_HEADER: CF-Connecting-IP
+      # behind Cloudflare: its edge sets the real client IP for audit logs. Overridable so an
+      # external reverse proxy deployment can set its own header / depth (see README).
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-CF-Connecting-IP}
+      XFF_DEPTH: ${XFF_DEPTH:-1}
     ports:
       - 127.0.0.1:${WEB_PORT:-3100}:3000
     volumes:
@@ -73,7 +76,8 @@ services:
     env_file: ${ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
-      GATEWAY_TRUST_PROXY: '1'
+      # trust proxy headers only when something actually proxies us; overridable
+      GATEWAY_TRUST_PROXY: ${GATEWAY_TRUST_PROXY:-1}
     ports:
       - 127.0.0.1:${GATEWAY_HOST_PORT:-8787}:8787
     depends_on:

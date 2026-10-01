@@ -72,12 +72,23 @@ const server = Bun.serve<SocketData>({
 			else onTunnelOpen(ws as never);
 		},
 		message(ws, message) {
-			if (ws.data.kind === 'agent') void onAgentMessage(ws as never, message);
-			else onTunnelMessage(ws as never, message);
+			// A single handler error must never take down the process (it would drop the whole fleet).
+			if (ws.data.kind === 'agent') {
+				onAgentMessage(ws as never, message).catch((err) =>
+					log.error('agent message failed', { err: String(err) })
+				);
+			} else onTunnelMessage(ws as never, message);
 		},
 		close(ws, code, reason) {
-			if (ws.data.kind === 'agent') void onAgentClose(ws as never, code, reason);
-			else void onTunnelClose(ws as never, reason);
+			if (ws.data.kind === 'agent') {
+				onAgentClose(ws as never, code, reason).catch((err) =>
+					log.error('agent close failed', { err: String(err) })
+				);
+			} else {
+				Promise.resolve(onTunnelClose(ws as never, reason)).catch((err) =>
+					log.error('tunnel close failed', { err: String(err) })
+				);
+			}
 		}
 	}
 });

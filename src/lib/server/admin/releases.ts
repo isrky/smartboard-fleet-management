@@ -1,7 +1,7 @@
 // Agent releases (manual uploads and CI publishes). Bytes go to releaseDir(); the DB keeps
 // sha256 + signature per file.
 import { desc, eq, inArray, isNotNull } from 'drizzle-orm';
-import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { signContent } from '../commands';
 import { db } from '../db';
@@ -79,19 +79,21 @@ export async function saveRelease(opts: {
 }) {
 	const dir = releaseDir();
 	await mkdir(dir, { recursive: true });
-	const written: string[] = [];
 	const saved = opts.files.map((f) => ({
 		kind: f.kind,
 		bytes: f.bytes,
 		fileName: releaseFileName(opts.version, f.kind),
 		...signContent(f.bytes)
 	}));
+	// Write to unique temp names and rename only after the DB commit. File names are derived
+	// from the version, so a losing concurrent publish must not clobber (or unlink) the winner's
+	// already-published files.
+	const tmp = saved.map((f) => ({
+		...f,
+		tmp: join(dir, `.tmp-${crypto.randomUUID()}-${f.fileName}`)
+	}));
 	try {
-		for (const f of saved) {
-			const path = join(dir, f.fileName);
-			await writeFile(path, f.bytes, { mode: 0o644 });
-			written.push(path);
-		}
+		for (const f of tmp) await writeFile(f.tmp, f.bytes, { mode: 0o644 });
 		await db.transaction(async (tx) => {
 			await tx.insert(agentRelease).values({
 				version: opts.version,
@@ -103,7 +105,7 @@ export async function saveRelease(opts: {
 				runUrl: opts.runUrl ?? null
 			});
 			await tx.insert(agentReleaseFile).values(
-				saved.map((f) => ({
+				tmp.map((f) => ({
 					version: opts.version,
 					kind: f.kind,
 					fileName: f.fileName,
@@ -113,8 +115,9 @@ export async function saveRelease(opts: {
 				}))
 			);
 		});
+		for (const f of tmp) await rename(f.tmp, join(dir, f.fileName));
 	} catch (e) {
-		await Promise.all(written.map((p) => unlink(p).catch(() => {})));
+		await Promise.all(tmp.map((f) => unlink(f.tmp).catch(() => {})));
 		throw e;
 	}
 	return saved.map((f) => ({

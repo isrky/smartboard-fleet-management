@@ -18,20 +18,17 @@ import {
 	matrixActions,
 	permissionMatrix,
 	setPassword,
-	superadminCount,
 	updateAccess
 } from '$lib/server/admin/users';
 import {
 	checkReleaseFile,
 	formatFingerprint,
-	guardAccountChange,
 	intervalBounds,
 	MAX_RELEASE_BYTES,
 	parseAccessForm,
 	parseAgentSettingsForm,
 	parseLocale,
 	parseNewUserForm,
-	parseRole,
 	validateName,
 	validatePassword,
 	validateVersion
@@ -231,16 +228,9 @@ export const actions: Actions = {
 		if (!parsed.ok) return failWith('updateUser', parsed.error);
 		const target = await getUser(parsed.value.userId);
 		if (!target) return failWith('updateUser', 'not_found', 404);
-		const targetRole = parseRole(target.role);
-		const guard = guardAccountChange({
-			actorId: scope.userId,
-			targetId: target.id,
-			targetRole: targetRole.ok ? targetRole.value : 'viewer',
-			nextRole: parsed.value.role,
-			superadminCount: await superadminCount()
-		});
-		if (guard) return failWith('updateUser', guard);
-		const res = await updateAccess(parsed.value);
+		// Guard + write run in one locked transaction inside updateAccess, so two concurrent
+		// demotions cannot both see more than one superadmin and leave none.
+		const res = await updateAccess(scope.userId, parsed.value);
 		if (res !== 'ok') return failWith('updateUser', res);
 		await audit(
 			event,
@@ -278,16 +268,8 @@ export const actions: Actions = {
 		const form = await event.request.formData();
 		const target = await getUser(String(form.get('userId') ?? ''));
 		if (!target) return failWith('lockUser', 'not_found', 404);
-		const role = parseRole(target.role);
-		const guard = guardAccountChange({
-			actorId: scope.userId,
-			targetId: target.id,
-			targetRole: role.ok ? role.value : 'viewer',
-			nextRole: null,
-			superadminCount: await superadminCount()
-		});
-		if (guard) return failWith('lockUser', guard);
-		await lockUser(target.id);
+		const res = await lockUser(scope.userId, target.id);
+		if (res !== 'ok') return failWith('lockUser', res);
 		await audit(event, 'user.lock', { type: 'user', id: target.id }, { email: target.email });
 		return { action: 'lockUser', ok: true };
 	},
@@ -297,16 +279,8 @@ export const actions: Actions = {
 		const form = await event.request.formData();
 		const target = await getUser(String(form.get('userId') ?? ''));
 		if (!target) return failWith('deleteUser', 'not_found', 404);
-		const role = parseRole(target.role);
-		const guard = guardAccountChange({
-			actorId: scope.userId,
-			targetId: target.id,
-			targetRole: role.ok ? role.value : 'viewer',
-			nextRole: null,
-			superadminCount: await superadminCount()
-		});
-		if (guard) return failWith('deleteUser', guard);
-		await deleteUser(target.id);
+		const res = await deleteUser(scope.userId, target.id);
+		if (res !== 'ok') return failWith('deleteUser', res);
 		await audit(
 			event,
 			'user.delete',

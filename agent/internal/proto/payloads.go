@@ -230,8 +230,9 @@ type Telemetry struct {
 	ActiveUser  *string  `json:"activeUser"`
 	ScreenOn    *bool    `json:"screenOn"`
 	VolumePct   *float64 `json:"volumePct"`
-	// DisplayServer re-reports hello's value so a login after connect is seen.
-	DisplayServer *string    `json:"displayServer,omitempty"` // x11 | wayland | none
+	// DisplayServer re-reports hello's value so a login after connect is seen. Optional:
+	// older agents omit it (zod marks it .optional()), so strict decode must accept its absence.
+	DisplayServer *string    `json:"displayServer,omitempty" proto:"optional"` // x11 | wayland | none
 	Net           []NetIface `json:"net"`
 }
 

@@ -11,5 +11,7 @@ bun.lockb
 /agent/
 /protocol/fixtures/
 /src/lib/paraglide/
+# inlang/paraglide writes .meta.json, README.md, .gitignore and .lix/ here
+/project.inlang/
 /messages/tr.json
 /messages/en.json

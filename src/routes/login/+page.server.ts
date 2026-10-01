@@ -7,7 +7,10 @@ import type { Actions, PageServerLoad } from './$types';
 
 /** Only allow same-site relative redirects after login. */
 function safeNext(value: string | null): string {
-	return value && value.startsWith('/') && !value.startsWith('//') ? value : '/';
+	// Reject protocol-relative ('//evil') and backslash ('/\\evil' becomes 'https://evil') forms.
+	return value && value.startsWith('/') && !value.startsWith('//') && !value.startsWith('/\\')
+		? value
+		: '/';
 }
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -24,11 +27,19 @@ export const actions: Actions = {
 
 		try {
 			const res = await auth.api.signInEmail({ body: { email, password } });
+			// getClientAddress() throws when ADDRESS_HEADER is set but absent; a missing audit IP
+			// must not block an otherwise-successful login.
+			let ip: string | undefined;
+			try {
+				ip = getClientAddress();
+			} catch {
+				ip = undefined;
+			}
 			await db.insert(auditLog).values({
 				userId: res.user.id,
 				userEmail: res.user.email,
 				action: 'auth.login',
-				ip: getClientAddress()
+				ip
 			});
 		} catch (err) {
 			if (err instanceof APIError) return fail(400, { email, error: 'invalid' as const });

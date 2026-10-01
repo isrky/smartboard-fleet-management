@@ -32,6 +32,16 @@ export function settingsError(code: string | undefined): string {
 /** Human-readable random password for initial/reset passwords (shown once to the admin). */
 export function generatePassword(length = 14): string {
 	const alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
-	const bytes = crypto.getRandomValues(new Uint8Array(length));
-	return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+	// Rejection sampling: discard bytes above the largest multiple of the alphabet size so every
+	// character is equally likely (plain `b % len` would bias the first 256 % len characters).
+	const limit = Math.floor(256 / alphabet.length) * alphabet.length;
+	let out = '';
+	while (out.length < length) {
+		for (const b of crypto.getRandomValues(new Uint8Array(length - out.length))) {
+			if (b >= limit) continue;
+			out += alphabet[b % alphabet.length];
+			if (out.length === length) break;
+		}
+	}
+	return out;
 }

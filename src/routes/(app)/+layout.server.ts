@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ne } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { themeFromCookie } from '$lib/theme';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
@@ -19,7 +19,8 @@ export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 			.select({ n: count() })
 			.from(alert)
 			.innerJoin(device, eq(device.id, alert.deviceId))
-			.where(and(ne(alert.status, 'resolved'), schoolFilter(scope, device.schoolId)))
+			// Only unacknowledged alerts: acknowledging one clears it from the sidebar badge.
+			.where(and(eq(alert.status, 'open'), schoolFilter(scope, device.schoolId)))
 	]);
 	return {
 		user: { name: locals.user!.name, email: scope.email, role: scope.role },

@@ -14,7 +14,7 @@
 		"format": "prettier --write .",
 		"test:unit": "vitest",
 		"test": "npm run test:unit -- --run && npm run test:e2e",
-		"test:e2e": "playwright test",
+		"test:e2e": "playwright test --pass-with-no-tests",
 		"db:start": "docker compose up -d db",
 		"db:push": "drizzle-kit push",
 		"db:generate": "drizzle-kit generate",

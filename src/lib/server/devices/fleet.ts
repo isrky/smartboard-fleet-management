@@ -30,6 +30,9 @@ export function effectiveSchool(
 	return can(scope, 'view', school) ? school : null;
 }
 
+/** Strict UUID: a loose pattern lets a non-uuid reach the uuid column and error in Postgres. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function escapeLike(s: string) {
 	return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
@@ -110,7 +113,7 @@ export async function fleetIds(
 
 /** Load one device for a detail route; 404 when missing or outside the user's schools. */
 export async function loadScopedDevice(scope: Scope, id: string) {
-	if (!/^[0-9a-f-]{36}$/i.test(id)) error(404, 'Not found');
+	if (!UUID.test(id)) error(404, 'Not found');
 	const [row] = await db
 		.select()
 		.from(device)

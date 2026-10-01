@@ -1,7 +1,7 @@
 <!--
   "Run on…": pick a school or group, then hand over to the shared CommandDialog with run_script.
-  CommandDialog chooses the script itself (it has no scriptId prop yet), so the chosen script
-  is named in the picker and the user confirms it in the command window.
+  The chosen script id is passed along as a preset so CommandDialog runs *this* script, not the
+  first one in the library.
 -->
 <script lang="ts">
 	import { Info, Play } from '@lucide/svelte';
@@ -18,6 +18,7 @@
 	let dialog = $state<HTMLDialogElement>();
 	let cmd = $state<ReturnType<typeof CommandDialog>>();
 	let scriptLabel = $state('');
+	let scriptId = $state('');
 	let kind = $state<'school' | 'group'>('school');
 	let schoolId = $state('');
 	let groupId = $state('');
@@ -30,8 +31,9 @@
 			: (targets.groups.find((g) => g.id === groupId)?.boards ?? 0)
 	);
 
-	export function open(script: { name: string; version: number }) {
+	export function open(script: { id: string; name: string; version: number }) {
 		scriptLabel = `${script.name} (v${script.version})`;
+		scriptId = script.id;
 		kind = 'school';
 		schoolId = defaultSchoolId ?? targets.schools[0]?.id ?? '';
 		groupId = targets.groups[0]?.id ?? '';
@@ -44,7 +46,7 @@
 		targetCount = count;
 		dialog?.close();
 		await tick();
-		cmd?.open('run_script');
+		cmd?.open('run_script', { scriptId });
 	}
 </script>
 

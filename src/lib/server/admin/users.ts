@@ -5,8 +5,8 @@ import { and, asc, count, eq, gt, inArray, max } from 'drizzle-orm';
 import { randomToken } from '../core/crypto';
 import { db } from '../db';
 import { account, roles, school, session, user, userSchool, type Role } from '../db/schema';
-import { can, type Action, type Scope } from '../rbac';
-import type { AccessChange, NewUser } from './validation';
+import { asRole, can, type Action, type Scope } from '../rbac';
+import { guardAccountChange, type AccessChange, type GuardError, type NewUser } from './validation';
 
 export const matrixActions: Action[] = [
 	'view',
@@ -78,6 +78,19 @@ export async function superadminCount() {
 	return row?.n ?? 0;
 }
 
+/** Transaction handle (inferred from drizzle) so guarded helpers share one connection. */
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Lock every superadmin row so two concurrent demotions cannot both observe count > 1. */
+async function lockSuperadmins(tx: Tx) {
+	await tx.select({ id: user.id }).from(user).where(eq(user.role, 'superadmin')).for('update');
+}
+
+async function superadminCountTx(tx: Tx) {
+	const [row] = await tx.select({ n: count() }).from(user).where(eq(user.role, 'superadmin'));
+	return row?.n ?? 0;
+}
+
 export async function getUser(id: string) {
 	const [row] = await db
 		.select({ id: user.id, email: user.email, role: user.role, name: user.name })
@@ -123,51 +136,117 @@ export async function createUser(input: NewUser): Promise<string | 'invalid_scho
 	return id;
 }
 
-export async function updateAccess(change: AccessChange): Promise<'ok' | 'invalid_schools'> {
-	const schoolIds = await existingSchoolIds(change.schoolIds);
-	if (schoolIds.length !== change.schoolIds.length) return 'invalid_schools';
-	await db.transaction(async (tx) => {
+export async function updateAccess(
+	actorId: string,
+	change: AccessChange
+): Promise<'ok' | 'invalid_schools' | 'not_found' | GuardError> {
+	return db.transaction(async (tx) => {
+		await lockSuperadmins(tx);
+		const [target] = await tx
+			.select({ id: user.id, role: user.role })
+			.from(user)
+			.where(eq(user.id, change.userId));
+		if (!target) return 'not_found';
+		const guard = guardAccountChange({
+			actorId,
+			targetId: target.id,
+			targetRole: asRole(target.role),
+			nextRole: change.role,
+			superadminCount: await superadminCountTx(tx)
+		});
+		if (guard) return guard;
+		const schoolIds = change.schoolIds.length
+			? (
+					await tx
+						.select({ id: school.id })
+						.from(school)
+						.where(inArray(school.id, change.schoolIds))
+				).map((r) => r.id)
+			: [];
+		if (schoolIds.length !== change.schoolIds.length) return 'invalid_schools';
 		await tx.update(user).set({ role: change.role }).where(eq(user.id, change.userId));
 		await tx.delete(userSchool).where(eq(userSchool.userId, change.userId));
 		if (schoolIds.length)
 			await tx
 				.insert(userSchool)
 				.values(schoolIds.map((schoolId) => ({ userId: change.userId, schoolId })));
+		return 'ok';
 	});
-	return 'ok';
+}
+
+async function setPasswordIn(tx: Tx, userId: string, plain: string) {
+	const password = await hashPassword(plain);
+	const now = new Date();
+	const updated = await tx
+		.update(account)
+		.set({ password, updatedAt: now })
+		.where(and(eq(account.userId, userId), eq(account.providerId, 'credential')))
+		.returning({ id: account.id });
+	if (!updated.length) {
+		await tx.insert(account).values({
+			id: crypto.randomUUID(),
+			userId,
+			accountId: userId,
+			providerId: 'credential',
+			password,
+			createdAt: now,
+			updatedAt: now
+		});
+	}
+	await tx.delete(session).where(eq(session.userId, userId));
 }
 
 /** Replace the credential password and sign the user out everywhere. */
 export async function setPassword(userId: string, plain: string) {
-	const password = await hashPassword(plain);
-	const now = new Date();
-	await db.transaction(async (tx) => {
-		const updated = await tx
-			.update(account)
-			.set({ password, updatedAt: now })
-			.where(and(eq(account.userId, userId), eq(account.providerId, 'credential')))
-			.returning({ id: account.id });
-		if (!updated.length) {
-			await tx.insert(account).values({
-				id: crypto.randomUUID(),
-				userId,
-				accountId: userId,
-				providerId: 'credential',
-				password,
-				createdAt: now,
-				updatedAt: now
-			});
-		}
-		await tx.delete(session).where(eq(session.userId, userId));
-	});
+	await db.transaction((tx) => setPasswordIn(tx, userId, plain));
 }
 
 /** Lock: end all sessions and replace the password with an unknown random one. */
-export async function lockUser(userId: string) {
-	await setPassword(userId, randomToken(32));
+export async function lockUser(
+	actorId: string,
+	userId: string
+): Promise<'ok' | 'not_found' | GuardError> {
+	return db.transaction(async (tx) => {
+		await lockSuperadmins(tx);
+		const [target] = await tx
+			.select({ id: user.id, role: user.role })
+			.from(user)
+			.where(eq(user.id, userId));
+		if (!target) return 'not_found';
+		const guard = guardAccountChange({
+			actorId,
+			targetId: target.id,
+			targetRole: asRole(target.role),
+			nextRole: null,
+			superadminCount: await superadminCountTx(tx)
+		});
+		if (guard) return guard;
+		await setPasswordIn(tx, userId, randomToken(32));
+		return 'ok';
+	});
 }
 
-export async function deleteUser(userId: string) {
-	// sessions, accounts and user_school rows cascade
-	await db.delete(user).where(eq(user.id, userId));
+export async function deleteUser(
+	actorId: string,
+	userId: string
+): Promise<'ok' | 'not_found' | GuardError> {
+	return db.transaction(async (tx) => {
+		await lockSuperadmins(tx);
+		const [target] = await tx
+			.select({ id: user.id, role: user.role })
+			.from(user)
+			.where(eq(user.id, userId));
+		if (!target) return 'not_found';
+		const guard = guardAccountChange({
+			actorId,
+			targetId: target.id,
+			targetRole: asRole(target.role),
+			nextRole: null,
+			superadminCount: await superadminCountTx(tx)
+		});
+		if (guard) return guard;
+		// sessions, accounts and user_school rows cascade
+		await tx.delete(user).where(eq(user.id, userId));
+		return 'ok';
+	});
 }

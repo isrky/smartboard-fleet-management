@@ -6,11 +6,13 @@ import { loadScopedDevice } from '$lib/server/devices/fleet';
 import { authorize } from '$lib/server/rbac';
 import type { RequestHandler } from './$types';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** One command of one board, including its result (output, error, screenshot data). */
 export const GET: RequestHandler = async ({ locals, params }) => {
 	const scope = authorize(locals, 'view');
 	const d = await loadScopedDevice(scope, params.id);
-	if (!/^[0-9a-f-]{36}$/i.test(params.commandId)) error(404, 'Not found');
+	if (!UUID.test(params.commandId)) error(404, 'Not found');
 	const [row] = await db
 		.select({
 			id: command.id,

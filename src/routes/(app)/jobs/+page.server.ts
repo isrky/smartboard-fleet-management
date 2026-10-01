@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { commandKinds, type CommandKind } from '$lib/protocol';
 import { isBucket, isJobStatus, statusesOf, type JobStatus } from '$lib/components/jobs/status';
 import { selectedSchoolId } from '$lib/server/context';
@@ -13,7 +13,7 @@ import {
 	user,
 	type JobTarget
 } from '$lib/server/db/schema';
-import { authorize, schoolFilter } from '$lib/server/rbac';
+import { authorize, schoolFilter, type Scope } from '$lib/server/rbac';
 import type { PageServerLoad } from './$types';
 
 const PAGE_SIZE = 25;
@@ -165,7 +165,10 @@ export const load: PageServerLoad = async ({ locals, cookies, url }) => {
 		.limit(PAGE_SIZE)
 		.offset(offset);
 
-	const names = await targetNames(rows.map((r) => r.target));
+	const names = await targetNames(
+		scope,
+		rows.map((r) => r.target)
+	);
 
 	return {
 		tab,
@@ -185,8 +188,9 @@ export const load: PageServerLoad = async ({ locals, cookies, url }) => {
 
 type Names = Map<string, string>;
 
-/** Resolve the ids referenced by a page of job targets to names (one query per kind, ≤ 25 jobs). */
-async function targetNames(targets: JobTarget[]): Promise<Names> {
+/** Resolve the ids referenced by a page of job targets to names (one query per kind, ≤ 25 jobs).
+ * Names outside the viewer's schools are dropped so a multi-school job leaks nothing. */
+async function targetNames(scope: Scope, targets: JobTarget[]): Promise<Names> {
 	const ids = {
 		school: new Set<string>(),
 		room: new Set<string>(),
@@ -201,30 +205,34 @@ async function targetNames(targets: JobTarget[]): Promise<Names> {
 		if ((t.deviceIds?.length ?? 0) <= 3) t.deviceIds?.forEach((id) => ids.device.add(id));
 	}
 	const none = Promise.resolve([] as { id: string; name: string }[]);
+	// Org-wide groups (schoolId null) stay visible to scoped users; everything else is scoped.
+	const groupScope = scope.schoolIds
+		? or(isNull(deviceGroup.schoolId), schoolFilter(scope, deviceGroup.schoolId))
+		: undefined;
 	const all = await Promise.all([
 		ids.school.size
 			? db
 					.select({ id: school.id, name: school.name })
 					.from(school)
-					.where(inArray(school.id, [...ids.school]))
+					.where(and(inArray(school.id, [...ids.school]), schoolFilter(scope, school.id)))
 			: none,
 		ids.room.size
 			? db
 					.select({ id: room.id, name: room.name })
 					.from(room)
-					.where(inArray(room.id, [...ids.room]))
+					.where(and(inArray(room.id, [...ids.room]), schoolFilter(scope, room.schoolId)))
 			: none,
 		ids.group.size
 			? db
 					.select({ id: deviceGroup.id, name: deviceGroup.name })
 					.from(deviceGroup)
-					.where(inArray(deviceGroup.id, [...ids.group]))
+					.where(and(inArray(deviceGroup.id, [...ids.group]), groupScope))
 			: none,
 		ids.device.size
 			? db
 					.select({ id: device.id, name: device.name })
 					.from(device)
-					.where(inArray(device.id, [...ids.device]))
+					.where(and(inArray(device.id, [...ids.device]), schoolFilter(scope, device.schoolId)))
 			: none
 	]);
 	return new Map(all.flat().map((r) => [r.id, r.name]));

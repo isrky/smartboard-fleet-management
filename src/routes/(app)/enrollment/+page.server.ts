@@ -11,6 +11,8 @@ import { authorize, can, schoolFilter } from '$lib/server/rbac';
 import { findReleaseFile } from '$lib/server/releases';
 import type { Actions, PageServerLoad } from './$types';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const scope = authorize(locals, 'enroll');
 	const now = new Date();
@@ -191,7 +193,7 @@ export const actions: Actions = {
 		const { locals, request } = event;
 		authorize(locals, 'enroll');
 		const id = String((await request.formData()).get('id') ?? '');
-		if (!/^[0-9a-f-]{36}$/i.test(id))
+		if (!UUID.test(id))
 			return fail(400, { action: 'revoke' as const, error: 'not_found' as const });
 		const [t] = await db
 			.select({

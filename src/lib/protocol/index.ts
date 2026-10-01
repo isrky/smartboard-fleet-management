@@ -273,8 +273,12 @@ export function decode(raw: string): Message {
 	}
 	const env = envelope.safeParse(json);
 	if (!env.success) throw new ProtocolError(`invalid envelope: ${env.error.message}`);
+	// Own-property lookup only: `payloads[type]` would otherwise walk the prototype chain
+	// (e.g. "toString", "constructor") and hand back a function instead of a schema.
+	if (!Object.hasOwn(payloads, env.data.type)) {
+		throw new ProtocolError(`unknown message type: ${env.data.type}`);
+	}
 	const schema = payloads[env.data.type as MessageType];
-	if (!schema) throw new ProtocolError(`unknown message type: ${env.data.type}`);
 	const payload = schema.safeParse(env.data.payload);
 	if (!payload.success) {
 		throw new ProtocolError(`invalid ${env.data.type} payload: ${payload.error.message}`);

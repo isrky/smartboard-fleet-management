@@ -20,8 +20,12 @@ export const GET: RequestHandler = async ({ locals, request }) => {
 				}
 			};
 			const unsubscribe = await subscribe((e) => {
-				const school = schoolOf(e);
-				if (allowed && school && !allowed.has(school)) return;
+				// Scoped users only get events from their schools. Events without a school
+				// (e.g. tunnel.closed) are not broadcast to them.
+				if (allowed) {
+					const school = schoolOf(e);
+					if (!school || !allowed.has(school)) return;
+				}
 				send(`data: ${JSON.stringify(e)}\n\n`);
 			});
 			const ping = setInterval(() => send(': ping\n\n'), 25_000);

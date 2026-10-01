@@ -31,6 +31,9 @@ import { onAgentTunnelClose, onTunnelReady } from './tunnel';
 
 const AUTH_TIMEOUT_MS = 10_000;
 
+/** Strict UUID check: a loose pattern would let a non-uuid reach a uuid column (Postgres 22P02). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const CLOSE = {
 	authTimeout: 4000,
 	authFailed: 4001,
@@ -53,7 +56,7 @@ export async function onAgentMessage(ws: AgentSocket, raw: string | Buffer) {
 
 	if (typeof raw !== 'string') {
 		if (!ws.data.authed) return ws.close(CLOSE.protocol, 'binary before auth');
-		return forwardTunnelData(raw);
+		return forwardTunnelData(ws.data.deviceId!, raw);
 	}
 
 	let msg: Message;
@@ -71,7 +74,15 @@ export async function onAgentMessage(ws: AgentSocket, raw: string | Buffer) {
 
 	if (!ws.data.authed) {
 		if (msg.type !== 'auth') return ws.close(CLOSE.protocol, 'expected auth');
-		return authenticate(ws, msg.payload as Payload<'auth'>);
+		try {
+			return await authenticate(ws, msg.payload as Payload<'auth'>);
+		} catch (err) {
+			// Never let an auth-time error (e.g. a DB cast failure) escape: it would be an
+			// unhandled rejection and take the whole gateway down.
+			log.error('authentication failed', { ip: ws.data.ip, err: String(err) });
+			ws.close(CLOSE.authFailed, 'auth error');
+			return;
+		}
 	}
 
 	const deviceId = ws.data.deviceId!;
@@ -109,7 +120,7 @@ async function authenticate(ws: AgentSocket, p: Payload<'auth'>) {
 		sendTo(ws, 'error', { code: 'auth_failed', message: 'authentication failed' });
 		ws.close(CLOSE.authFailed, 'auth failed');
 	};
-	if (!/^[0-9a-f-]{36}$/.test(p.deviceId)) return fail('bad device id');
+	if (!UUID.test(p.deviceId)) return fail('bad device id');
 	const [dev] = await db
 		.select({ id: device.id, schoolId: device.schoolId, publicKey: device.publicKey })
 		.from(device)
@@ -131,6 +142,9 @@ async function authenticate(ws: AgentSocket, p: Payload<'auth'>) {
 	const config = (await buildAgentConfigs(db, [dev.id], secrets.signer.publicKeyBase64)).get(
 		dev.id
 	)!;
+	// If the socket was replaced or dropped while we built the config, stop: writing 'online'
+	// now would leave a ghost online board with no live connection.
+	if (agents.get(dev.id) !== ws) return;
 	ws.data.heartbeatSec = config.heartbeatSec;
 	sendTo(ws, 'welcome', { serverTime: Date.now(), config });
 
@@ -261,7 +275,7 @@ async function updateCommand(
 	from: CommandStatus[],
 	set: Partial<typeof command.$inferInsert>
 ) {
-	if (!/^[0-9a-f-]{36}$/.test(commandId)) return;
+	if (!UUID.test(commandId)) return;
 	const [row] = await db
 		.update(command)
 		.set(set)
@@ -357,10 +371,13 @@ async function autoAssignRoom(deviceId: string, reg: EtaRegistration) {
 	}
 }
 
-function forwardTunnelData(frame: Buffer) {
+function forwardTunnelData(deviceId: string, frame: Buffer) {
 	try {
 		const { sessionId, data } = decodeTunnelFrame(frame);
-		tunnels.get(sessionId)?.send(data);
+		const t = tunnels.get(sessionId);
+		// Only the agent that owns the session may write to it.
+		if (!t || t.data.ticket.deviceId !== deviceId) return;
+		t.send(data);
 	} catch (err) {
 		log.warn('bad tunnel frame from agent', { err: String(err) });
 	}

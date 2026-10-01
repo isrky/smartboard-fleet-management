@@ -78,7 +78,24 @@ export async function sendPending(deviceId: string) {
 export async function onNewCommand(commandId: string) {
 	const [row] = await db.select().from(command).where(eq(command.id, commandId));
 	if (!row || row.status !== 'queued' || row.deadline < new Date()) return;
-	if (deliver(row)) await markSent([row.id]);
+	if (!agents.get(row.deviceId)) return; // offline: stays queued until the agent reconnects
+	// Claim queued -> sent first so a concurrent cancel/expire wins cleanly. Sending before
+	// the claim would execute a command the user just cancelled.
+	const [claimed] = await db
+		.update(command)
+		.set({ status: 'sent', sentAt: new Date() })
+		.where(and(eq(command.id, row.id), eq(command.status, 'queued')))
+		.returning({ id: command.id, deviceId: command.deviceId, jobId: command.jobId });
+	if (!claimed) return; // cancelled/expired between the read and the claim
+	const ws = agents.get(claimed.deviceId);
+	if (!ws) return; // sent, but the agent dropped; sendPending re-delivers on reconnect
+	sendTo(ws, 'cmd', {
+		commandId: row.id,
+		kind: row.kind as CommandKind,
+		args: row.args,
+		deadline: row.deadline.getTime()
+	});
+	await announce([claimed], 'sent');
 }
 
 export function onCancel(commandId: string, deviceId: string) {
