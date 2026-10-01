@@ -64,7 +64,7 @@ func TestTunnelPipesBytes(t *testing.T) {
 			return &session.Session{Type: "x11", Display: ":0", Greeter: true}, nil
 		},
 		Notify: func(context.Context, *session.Session, string) {},
-		Backend: func(context.Context, *session.Session, bool) (net.Conn, func(), error) {
+		Backend: func(context.Context, *session.Session, bool, string) (net.Conn, func(), error) {
 			return agentSide, func() { close(stopped) }, nil
 		},
 	}
@@ -134,7 +134,7 @@ func TestTunnelRefusals(t *testing.T) {
 				},
 				ConsentRequired: func() bool { return true },
 				Consent:         func(context.Context, *session.Session) bool { return c.consent },
-				Backend: func(context.Context, *session.Session, bool) (net.Conn, func(), error) {
+				Backend: func(context.Context, *session.Session, bool, string) (net.Conn, func(), error) {
 					t.Fatal("backend must not start")
 					return nil, nil, nil
 				},
@@ -151,11 +151,17 @@ func TestTunnelRefusals(t *testing.T) {
 
 func TestX11VNCArgs(t *testing.T) {
 	s := &session.Session{Display: ":0", XAuth: "/home/o/.Xauthority"}
-	got := X11VNCArgs("/run/etap-agent-vnc-x/vnc.sock", s, true)
+	got := X11VNCArgs("/run/etap-agent-vnc-x/vnc.sock", s, true, "")
 	want := []string{"-unixsock", "/run/etap-agent-vnc-x/vnc.sock", "-rfbport", "0", "-nopw", "-once", "-shared", "-display", ":0",
 		"-auth", "/home/o/.Xauthority", "-quiet", "-norc", "-nossl", "-viewonly"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
+	}
+	scaled := X11VNCArgs("/run/etap-agent-vnc-x/vnc.sock", s, false, "1280x720")
+	wantScaled := []string{"-unixsock", "/run/etap-agent-vnc-x/vnc.sock", "-rfbport", "0", "-nopw", "-once", "-shared", "-display", ":0",
+		"-auth", "/home/o/.Xauthority", "-quiet", "-norc", "-nossl", "-scale", "1280x720"}
+	if !slices.Equal(scaled, wantScaled) {
+		t.Fatalf("got %v", scaled)
 	}
 }
 

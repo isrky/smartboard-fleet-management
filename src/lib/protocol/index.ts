@@ -151,7 +151,12 @@ export const payloads = {
 		viewOnly: z.boolean(),
 		/** Initial terminal size, `pty` only. */
 		cols: z.number().int().min(1).max(1000).optional(),
-		rows: z.number().int().min(1).max(1000).optional()
+		rows: z.number().int().min(1).max(1000).optional(),
+		/** Downscale the framebuffer before encoding, e.g. "1280x720". `vnc` only; absent = native. */
+		scale: z
+			.string()
+			.regex(/^\d{1,5}x\d{1,5}$/)
+			.optional()
 	}),
 	'tunnel.close': z.object({ sessionId: z.string().uuid(), reason: z.string() }),
 	error: z.object({ code: z.string(), message: z.string() }),

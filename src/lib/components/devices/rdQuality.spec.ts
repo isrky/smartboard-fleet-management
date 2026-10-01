@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createQualityController, DEFAULT_LEVEL, MAX_LEVEL } from './rdQuality';
+import {
+	createQualityController,
+	DEFAULT_LEVEL,
+	levelForMode,
+	LOW_SCALE,
+	MAX_LEVEL,
+	scaleForLevel
+} from './rdQuality';
 import { isRetryableClose } from './tunnel';
 
 const CHUNK = 32 * 1024;
@@ -96,6 +103,25 @@ describe('quality controller', () => {
 		ctl.setMode('speed', 60_000);
 		expect(ctl.level).toBe(0);
 		expect(changes).toEqual([0]);
+	});
+});
+
+describe('scaleForLevel', () => {
+	it('uses the low resolution at or below UI level 2', () => {
+		expect(scaleForLevel(0)).toBe(LOW_SCALE);
+		expect(scaleForLevel(1)).toBe(LOW_SCALE);
+		expect(scaleForLevel(2)).toBeNull();
+		expect(scaleForLevel(MAX_LEVEL)).toBeNull();
+	});
+});
+
+describe('levelForMode', () => {
+	it('maps fixed modes and passes auto through', () => {
+		expect(levelForMode('speed')).toBe(0);
+		expect(levelForMode('balanced')).toBe(DEFAULT_LEVEL);
+		expect(levelForMode('quality')).toBe(MAX_LEVEL);
+		expect(levelForMode('auto', 1)).toBe(1);
+		expect(levelForMode('auto', 99)).toBe(MAX_LEVEL);
 	});
 });
 

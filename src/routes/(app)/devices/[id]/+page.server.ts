@@ -336,14 +336,26 @@ export const actions: Actions = {
 		if (d.revokedAt) return fail(409, { action: 'remote', message: 'revoked' });
 		if (d.status !== 'online') return fail(409, { action: 'remote', message: 'offline' });
 		if (!d.capabilities.includes('vnc')) return fail(409, { action: 'remote', message: 'no_vnc' });
-		const viewOnly = (await form(event)).get('viewOnly') === 'on';
+		const fd = await form(event);
+		const viewOnly = fd.get('viewOnly') === 'on';
+		// The board may ask to downscale the framebuffer (e.g. on a slow link). Whitelist the
+		// shape so an attacker can never inject arbitrary x11vnc arguments.
+		const scaleRaw = String(fd.get('scale') ?? '');
+		const scale = /^\d{1,5}x\d{1,5}$/.test(scaleRaw) ? scaleRaw : undefined;
 
 		const sessionId = crypto.randomUUID();
 		await db
 			.insert(remoteSession)
 			.values({ id: sessionId, deviceId: d.id, userId: scope.userId, viewOnly });
 		const ticket = signTicket(
-			{ sessionId, deviceId: d.id, userId: scope.userId, viewOnly, exp: Date.now() + 60_000 },
+			{
+				sessionId,
+				deviceId: d.id,
+				userId: scope.userId,
+				viewOnly,
+				scale,
+				exp: Date.now() + 60_000
+			},
 			secrets.tunnelSecret
 		);
 		await audit(event, 'remote.start', { type: 'device', id: d.id }, { sessionId, viewOnly });

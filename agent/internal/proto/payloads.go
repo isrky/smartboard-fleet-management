@@ -14,6 +14,10 @@ import (
 
 var hhmm = regexp.MustCompile(`^\d{2}:\d{2}$`)
 
+// scaleRe bounds a framebuffer downscale like "1280x720"; it also keeps the value safe to pass
+// as an x11vnc argument.
+var scaleRe = regexp.MustCompile(`^\d{1,5}x\d{1,5}$`)
+
 // ScheduleDay is one weekday entry of a power schedule (0 = Sunday).
 // On/Off are local "HH:MM" or nil for no action.
 type ScheduleDay struct {
@@ -142,6 +146,8 @@ type TunnelOpen struct {
 	// Initial terminal size, pty only.
 	Cols int `json:"cols,omitempty" proto:"optional"`
 	Rows int `json:"rows,omitempty" proto:"optional"`
+	// Optional framebuffer downscale, vnc only, e.g. "1280x720"; empty = native.
+	Scale string `json:"scale,omitempty" proto:"optional"`
 }
 
 func (t *TunnelOpen) validate() error {
@@ -153,6 +159,9 @@ func (t *TunnelOpen) validate() error {
 	}
 	if t.Cols < 0 || t.Cols > MaxPTYSize || t.Rows < 0 || t.Rows > MaxPTYSize {
 		return errors.New("terminal size out of range")
+	}
+	if t.Scale != "" && !scaleRe.MatchString(t.Scale) {
+		return fmt.Errorf("bad scale %q", t.Scale)
 	}
 	return nil
 }

@@ -12,6 +12,8 @@ export type TunnelTicket = {
 	/** Initial terminal size, `pty` only. */
 	cols?: number;
 	rows?: number;
+	/** Framebuffer downscale for `vnc` (e.g. "1280x720"); absent = native. */
+	scale?: string;
 	/** epoch ms */
 	exp: number;
 };

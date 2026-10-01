@@ -24,7 +24,9 @@
 		createQualityController,
 		DEFAULT_LEVEL,
 		isQualityMode,
+		levelForMode,
 		LEVELS,
+		scaleForLevel,
 		type QualityController,
 		type QualityMode
 	} from './rdQuality';
@@ -58,6 +60,7 @@
 
 	const QUALITY_KEY = 'rd.quality';
 	const RETRY_DELAYS_MS = [1000, 2000, 4000];
+	const RESCALE_COOLDOWN_MS = 20_000;
 
 	const uid = $props.id();
 	let phase = $state<Phase>({ name: 'idle' });
@@ -74,10 +77,17 @@
 	let tick: ReturnType<typeof setInterval> | null = null;
 	let retries = 0;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
+	// Resolution the current session transmits at (null = native); "1280x720" on slow links.
+	let sessionScale = $state<string | null>(null);
+	let switching = false;
+	let lastRescaleAt = -Infinity;
 
 	const active = $derived(
 		phase.name === 'connecting' || phase.name === 'connected' || phase.name === 'reconnecting'
 	);
+
+	// Resolution a *new* session should start at, from the current mode and level.
+	const startScale = $derived(scaleForLevel(levelForMode(qualityMode, qualityLevel)));
 
 	function applyQuality(client: RFB, level: number) {
 		client.qualityLevel = LEVELS[level].quality;
@@ -93,6 +103,14 @@
 			// storage blocked: the choice just won't survive a reload
 		}
 		quality?.setMode(mode, performance.now());
+		// A fixed mode implies a resolution: speed -> low, balanced/quality -> native.
+		if (active && phase.name !== 'reconnecting') {
+			const target = scaleForLevel(levelForMode(mode, qualityLevel));
+			if (target !== sessionScale) {
+				lastRescaleAt = performance.now();
+				void rescale(target);
+			}
+		}
 	}
 
 	function stopQuality() {
@@ -107,9 +125,52 @@
 		retries = 0;
 	}
 
-	async function requestSession(viewOnly: boolean): Promise<RemoteResult | 'offline' | null> {
+	// In auto mode, drop the transmitted resolution once the link is judged slow (level index <= 1).
+	// We never auto-raise it back: the drop was caused by a struggling link, and re-upscaling would
+	// just flap. A manual mode change or a fresh session restores native.
+	function maybeRescale(level: number) {
+		if (qualityMode !== 'auto') return; // fixed modes are handled by setQualityMode
+		const target = scaleForLevel(level);
+		if (target === null || target === sessionScale) return;
+		if (!active || phase.name !== 'connected') return;
+		const now = performance.now();
+		if (now - lastRescaleAt < RESCALE_COOLDOWN_MS) return;
+		lastRescaleAt = now;
+		void rescale(target);
+	}
+
+	// Re-open the session at a different transmitted resolution (x11vnc scale can't change live).
+	async function rescale(target: string | null) {
+		if (!active || switching || target === sessionScale) return;
+		switching = true;
+		cancelRetry();
+		stopQuality();
+		const old = rfb;
+		rfb = null;
+		old?.disconnect(); // its 'disconnect' handler stands down while switching
+		try {
+			const r = await requestSession(localViewOnly, target);
+			if (r === 'offline') {
+				phase = { name: 'ended', reason: m.devices_rd_err_offline(), problem: true };
+				return;
+			}
+			if (!r) {
+				phase = { name: 'ended', reason: m.devices_rd_err_start(), problem: true };
+				return;
+			}
+			await connect(r.url, r.sessionId, r.viewOnly, target);
+		} finally {
+			switching = false;
+		}
+	}
+
+	async function requestSession(
+		viewOnly: boolean,
+		scale: string | null
+	): Promise<RemoteResult | 'offline' | null> {
 		const body = new FormData();
 		if (viewOnly) body.set('viewOnly', 'on');
+		if (scale) body.set('scale', scale);
 		try {
 			const res = await fetch('?/remote', {
 				method: 'POST',
@@ -134,27 +195,32 @@
 		}
 		retries++;
 		phase = { name: 'reconnecting', attempt: retries };
-		// The drop itself says the link is struggling: come back one step lower.
-		if (qualityMode === 'auto') qualityLevel = Math.max(0, qualityLevel - 1);
+		// The drop itself says the link is struggling: come back one step lower, and transmit at the
+		// lower resolution that step implies.
+		if (qualityMode === 'auto') {
+			qualityLevel = Math.max(0, qualityLevel - 1);
+			sessionScale = scaleForLevel(qualityLevel);
+		}
 		retryTimer = setTimeout(
 			async () => {
 				retryTimer = null;
-				const r = await requestSession(viewOnly);
+				const r = await requestSession(viewOnly, sessionScale);
 				if (phase.name !== 'reconnecting') return;
 				if (r === 'offline') {
 					retries = 0;
 					phase = { name: 'ended', reason: m.devices_rd_err_offline(), problem: true };
-				} else if (r) await connect(r.url, r.sessionId, r.viewOnly);
+				} else if (r) await connect(r.url, r.sessionId, r.viewOnly, sessionScale);
 				else retry(viewOnly, lost);
 			},
 			RETRY_DELAYS_MS[retries - 1]
 		);
 	}
 
-	async function connect(url: string, sessionId: string, viewOnly: boolean) {
+	async function connect(url: string, sessionId: string, viewOnly: boolean, scale: string | null) {
 		phase = { name: 'connecting', sessionId };
 		sessionViewOnly = viewOnly;
 		localViewOnly = viewOnly;
+		sessionScale = scale;
 		closeInfo = null;
 		let everConnected = false;
 
@@ -180,6 +246,7 @@
 			onChange: (level) => {
 				qualityLevel = level;
 				applyQuality(client, level);
+				maybeRescale(level);
 			}
 		});
 		quality = ctl;
@@ -207,7 +274,7 @@
 		client.addEventListener('disconnect', () => {
 			rfb = null;
 			if (quality === ctl) stopQuality();
-			if (phase.name === 'ended') return;
+			if (switching || phase.name === 'ended') return;
 			// The socket's close event can land just after RFB's disconnect.
 			setTimeout(() => {
 				if (phase.name === 'ended') return;
@@ -293,6 +360,10 @@
 					{#if sessionViewOnly}<span class="badge gap-1 badge-ghost badge-sm"
 							><Eye class="size-3" aria-hidden="true" />{m.devices_rd_view_only()}</span
 						>{/if}
+					{#if sessionScale}<span
+							class="badge badge-ghost font-mono badge-sm tabular-nums"
+							title={m.devices_rd_quality()}>{sessionScale}</span
+						>{/if}
 					{#if qualityMode === 'auto'}<span
 							class="badge gap-1 badge-ghost badge-sm"
 							title={m.devices_rd_q_level_hint()}
@@ -367,6 +438,7 @@
 						class="flex flex-wrap items-center gap-2"
 						use:enhance={() => {
 							cancelRetry();
+							sessionScale = startScale;
 							phase = { name: 'starting' };
 							return async ({ result }) => {
 								if (result.type === 'success' && result.data?.remote) {
@@ -375,7 +447,7 @@
 										sessionId: string;
 										viewOnly: boolean;
 									};
-									await connect(r.url, r.sessionId, r.viewOnly);
+									await connect(r.url, r.sessionId, r.viewOnly, sessionScale);
 								} else {
 									const msg = result.type === 'failure' ? String(result.data?.message ?? '') : '';
 									phase = {
@@ -401,6 +473,7 @@
 							/>
 							{m.devices_rd_view_only()}
 						</label>
+						<input type="hidden" name="scale" value={startScale ?? ''} />
 						<button class="btn btn-primary btn-sm" disabled={!online || phase.name === 'starting'}>
 							<MonitorPlay class="size-4" aria-hidden="true" />
 							{phase.name === 'ended' ? m.devices_rd_reconnect() : m.devices_rd_start()}

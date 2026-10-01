@@ -10,7 +10,7 @@ import { agents, sendTo, tunnels, type TunnelSocket } from './registry';
 const MAX_PENDING_BYTES = 1 << 20;
 
 export function onTunnelOpen(ws: TunnelSocket) {
-	const { sessionId, deviceId, viewOnly, kind = 'vnc', cols, rows } = ws.data.ticket;
+	const { sessionId, deviceId, viewOnly, kind = 'vnc', cols, rows, scale } = ws.data.ticket;
 	const agent = agents.get(deviceId);
 	if (!agent) {
 		ws.close(4404, 'device offline');
@@ -21,7 +21,7 @@ export function onTunnelOpen(ws: TunnelSocket) {
 		return;
 	}
 	tunnels.set(sessionId, ws);
-	sendTo(agent, 'tunnel.open', { sessionId, kind, viewOnly, cols, rows });
+	sendTo(agent, 'tunnel.open', { sessionId, kind, viewOnly, cols, rows, scale });
 	log.info('tunnel opening', { sessionId, deviceId, kind });
 }
 

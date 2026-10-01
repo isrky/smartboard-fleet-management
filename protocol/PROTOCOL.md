@@ -68,7 +68,7 @@ Closed catalog — see `commandArgs` in the TS source. Rules:
 ## Remote desktop
 
 1. Browser asks the web app for a tunnel ticket (HMAC, 60 s) and opens `wss://<gateway>/tunnel?ticket=…`.
-2. Gateway sends `tunnel.open` to the agent; agent starts `x11vnc -localhost` (X11) or uses `gnome-remote-desktop` (Wayland) and shows an on-screen indicator (and a consent prompt when `remoteConsentRequired`).
+2. Gateway sends `tunnel.open` to the agent; agent starts `x11vnc` on a private unix socket (X11 only — Wayland is refused) and shows an on-screen indicator (and a consent prompt when `remoteConsentRequired`). The optional `tunnel.open.scale` (`WxH`, `vnc` only) downsamples the framebuffer before encoding, e.g. `1280x720` on a slow link.
 3. Agent replies `tunnel.ready`; bytes flow browser ⇄ gateway ⇄ agent as binary frames. noVNC in the browser speaks RFB over that socket.
 4. Either side sends `tunnel.close`.
 

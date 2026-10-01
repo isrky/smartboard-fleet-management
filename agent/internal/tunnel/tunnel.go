@@ -39,8 +39,9 @@ type Sender interface {
 }
 
 // Backend starts a VNC server for a session and returns a connection to it
-// plus a stop function. Replaceable in tests.
-type Backend func(ctx context.Context, s *session.Session, viewOnly bool) (net.Conn, func(), error)
+// plus a stop function. `scale` is a "WxH" framebuffer downscale ("" = native).
+// Replaceable in tests.
+type Backend func(ctx context.Context, s *session.Session, viewOnly bool, scale string) (net.Conn, func(), error)
 
 // Manager tracks open tunnel sessions.
 type Manager struct {
@@ -182,7 +183,7 @@ func (m *Manager) openVNC(ctx context.Context, log *slog.Logger, o *proto.Tunnel
 			return nil, ErrConsentDenied
 		}
 	}
-	conn, stop, err := m.Backend(ctx, s, o.ViewOnly)
+	conn, stop, err := m.Backend(ctx, s, o.ViewOnly, o.Scale)
 	if err != nil {
 		log.Warn("vnc backend failed", "err", err)
 		return nil, ErrVNCUnavailable
@@ -309,13 +310,18 @@ func askConsent(ctx context.Context, s *session.Session) bool {
 // X11VNCArgs builds the x11vnc command line. x11vnc listens only on a unix
 // socket inside a root-only directory (TCP disabled with -rfbport 0), so no
 // other local user can race the agent to the unauthenticated (-nopw) server.
-func X11VNCArgs(sock string, s *session.Session, viewOnly bool) []string {
+// A non-empty scale downsamples the framebuffer on the server (e.g. "1280x720")
+// to cut bandwidth and encoding CPU on a slow link.
+func X11VNCArgs(sock string, s *session.Session, viewOnly bool, scale string) []string {
 	auth := s.XAuth
 	if auth == "" {
 		auth = "guess"
 	}
 	args := []string{"-unixsock", sock, "-rfbport", "0", "-nopw", "-once", "-shared",
 		"-display", s.Display, "-auth", auth, "-quiet", "-norc", "-nossl"}
+	if scale != "" {
+		args = append(args, "-scale", scale)
+	}
 	if viewOnly {
 		args = append(args, "-viewonly")
 	}
@@ -325,7 +331,7 @@ func X11VNCArgs(sock string, s *session.Session, viewOnly bool) []string {
 // X11VNC starts x11vnc (as root, reading the session's X authority) on a
 // private unix socket and returns the first successful connection to it.
 // With -once, x11vnc exits when that connection closes.
-func X11VNC(ctx context.Context, s *session.Session, viewOnly bool) (net.Conn, func(), error) {
+func X11VNC(ctx context.Context, s *session.Session, viewOnly bool, scale string) (net.Conn, func(), error) {
 	if _, err := exec.LookPath("x11vnc"); err != nil {
 		return nil, nil, errors.New("x11vnc is not installed")
 	}
@@ -338,7 +344,7 @@ func X11VNC(ctx context.Context, s *session.Session, viewOnly bool) (net.Conn, f
 		return nil, nil, err
 	}
 	sock := filepath.Join(dir, "vnc.sock")
-	cmd := exec.Command("x11vnc", X11VNCArgs(sock, s, viewOnly)...)
+	cmd := exec.Command("x11vnc", X11VNCArgs(sock, s, viewOnly, scale)...)
 	cmd.Env = []string{"PATH=" + session.PathEnv, "HOME=/root", "DISPLAY=" + s.Display}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

@@ -2,13 +2,18 @@
 // screen update takes to arrive ("burst drain time") and move noVNC's Tight quality/compression
 // levels along a ladder: step down quickly when updates crawl, step back up slowly when they
 // arrive fast again.
+//
+// Tuned for phase-1 Fatih (ETAP) boards, whose CPUs are weak: zlib compression is capped at 6,
+// which is ~90% of level 9's ratio at roughly half the CPU. On a slow link we lean on the (much
+// cheaper) JPEG quality instead of pushing zlib to the max, so the board keeps up and the link
+// still fits.
 
 export const LEVELS = [
-	{ quality: 1, compression: 9 },
-	{ quality: 3, compression: 7 },
-	{ quality: 5, compression: 5 },
-	{ quality: 7, compression: 3 },
-	{ quality: 8, compression: 2 }
+	{ quality: 2, compression: 6 },
+	{ quality: 4, compression: 6 },
+	{ quality: 6, compression: 5 },
+	{ quality: 7, compression: 4 },
+	{ quality: 8, compression: 3 }
 ] as const;
 
 export const MAX_LEVEL = LEVELS.length - 1;
@@ -42,6 +47,23 @@ export function isQualityMode(v: unknown): v is QualityMode {
 
 export function clampLevel(level: number): number {
 	return Math.min(MAX_LEVEL, Math.max(0, Math.round(level)));
+}
+
+/**
+ * Framebuffer scale to request from the agent. At or below level index 1 (UI level 2) the board
+ * sends 1280x720 instead of its native resolution; above it, native. Lower resolution is what
+ * actually saves both bandwidth and board CPU on a struggling link.
+ */
+export const LOW_SCALE = '1280x720';
+export const SCALE_THRESHOLD = 1;
+
+export function scaleForLevel(level: number): string | null {
+	return level <= SCALE_THRESHOLD ? LOW_SCALE : null;
+}
+
+/** The noVNC quality index a mode implies (auto keeps its current level). */
+export function levelForMode(mode: QualityMode, autoLevel = DEFAULT_LEVEL): number {
+	return mode === 'auto' ? clampLevel(autoLevel) : FIXED[mode];
 }
 
 export function createQualityController(opts: {
