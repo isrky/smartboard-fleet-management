@@ -8,7 +8,8 @@
 		RotateCw,
 		Sun,
 		Volume2,
-		ImageOff
+		ImageOff,
+		X
 	} from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { dateTime, duration, number, relativeTime } from '$lib/format';
@@ -65,6 +66,16 @@
 		| { state: 'failed'; reason: string };
 	let shot = $state<Shot>({ state: 'none' });
 	let lastShot = $state<{ src: string; at: string | null } | null>(null);
+	let zoom = $state(false);
+
+	// The screenshot currently on screen (a fresh one, or the last good one while a new one loads).
+	const displaySrc = $derived(
+		shot.state === 'ready'
+			? shot.src
+			: (shot.state === 'waiting' || shot.state === 'loading') && lastShot
+				? lastShot.src
+				: null
+	);
 
 	async function loadShot(commandId: string) {
 		shot = { state: 'loading' };
@@ -386,13 +397,20 @@
 					<div
 						class="grid aspect-video place-items-center overflow-hidden rounded-sm border-2 border-base-content/60 bg-base-200"
 					>
-						{#if shot.state === 'ready' || ((shot.state === 'waiting' || shot.state === 'loading') && lastShot)}
-							{@const img = shot.state === 'ready' ? shot : lastShot!}
-							<img
-								src={img.src}
-								alt={m.devices_shot_alt({ name: device.name })}
-								class="h-full w-full object-contain"
-							/>
+						{#if displaySrc}
+							<button
+								type="button"
+								class="h-full w-full cursor-zoom-in"
+								title={m.devices_screenshot()}
+								aria-label={m.devices_screenshot()}
+								onclick={() => (zoom = true)}
+							>
+								<img
+									src={displaySrc}
+									alt={m.devices_shot_alt({ name: device.name })}
+									class="h-full w-full object-contain"
+								/>
+							</button>
 						{:else if shot.state === 'failed'}
 							<div
 								class="flex flex-col items-center gap-1 p-3 text-center text-xs text-base-content/70"
@@ -448,4 +466,37 @@
 			</div>
 		{/if}
 	</section>
+
+	{#if zoom && displaySrc}
+		<div
+			class="fixed inset-0 z-[100] flex items-center justify-center bg-neutral/80 p-4"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.devices_screenshot()}
+			tabindex="-1"
+		>
+			<!-- full-screen backdrop: clicking empty space closes -->
+			<button
+				type="button"
+				class="absolute inset-0 cursor-zoom-out"
+				aria-label={m.common_close()}
+				onclick={() => (zoom = false)}
+			></button>
+			<button
+				type="button"
+				class="btn absolute top-3 right-3 btn-circle btn-sm"
+				aria-label={m.common_close()}
+				onclick={() => (zoom = false)}
+			>
+				<X class="size-4" aria-hidden="true" />
+			</button>
+			<img
+				src={displaySrc}
+				alt={m.devices_shot_alt({ name: device.name })}
+				class="relative max-h-[90vh] max-w-[90vw] object-contain"
+			/>
+		</div>
+	{/if}
 </div>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (zoom = false)} />
