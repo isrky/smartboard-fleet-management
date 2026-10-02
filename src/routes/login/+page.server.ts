@@ -3,6 +3,7 @@ import { APIError } from 'better-auth/api';
 import { auth } from '$lib/server/auth';
 import { db } from '$lib/server/db';
 import { auditLog } from '$lib/server/db/schema';
+import { themeFromCookie } from '$lib/theme';
 import type { Actions, PageServerLoad } from './$types';
 
 /** Only allow same-site relative redirects after login. */
@@ -13,9 +14,9 @@ function safeNext(value: string | null): string {
 		: '/';
 }
 
-export const load: PageServerLoad = ({ locals, url }) => {
+export const load: PageServerLoad = ({ locals, url, cookies }) => {
 	if (locals.user) redirect(303, safeNext(url.searchParams.get('next')));
-	return {};
+	return { theme: themeFromCookie(cookies.get('theme')) };
 };
 
 export const actions: Actions = {

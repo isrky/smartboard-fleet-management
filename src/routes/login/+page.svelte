@@ -1,18 +1,84 @@
 <script lang="ts">
-	import { CircleX, KeyRound, Mail, ShieldCheck } from '@lucide/svelte';
+	import {
+		CircleX,
+		KeyRound,
+		Languages,
+		Mail,
+		Monitor,
+		Moon,
+		ShieldCheck,
+		Sun
+	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import Logo from '$lib/components/Logo.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { getLocale, setLocale } from '$lib/paraglide/runtime';
+	import type { Theme } from '$lib/theme';
 	import type { PageProps } from './$types';
 
-	let { form }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 	let submitting = $state(false);
 	let showPassword = $state(false);
+	// Controlled inputs: without this, any reactive update (the show-password toggle or the
+	// submitting flag) re-applies the one-way `value` and wipes what was typed.
+	let email = $state('');
+	let password = $state('');
+
+	// Same language / theme controls as the app shell (top-right), so they are reachable before login.
+	const themeCycle: Theme[] = ['system', 'tebesir', 'karatahta'];
+	const themeLabel = {
+		system: m.shell_theme_system,
+		tebesir: m.shell_theme_light,
+		karatahta: m.shell_theme_dark
+	};
+	let theme = $derived<Theme>(data.theme ?? 'system');
+
+	function setCookie(name: string, value: string) {
+		document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
+	}
+
+	function cycleTheme() {
+		theme = themeCycle[(themeCycle.indexOf(theme) + 1) % themeCycle.length];
+		if (theme === 'system') {
+			delete document.documentElement.dataset.theme;
+			document.cookie = 'theme=; path=/; max-age=0; samesite=lax';
+		} else {
+			document.documentElement.dataset.theme = theme;
+			setCookie('theme', theme);
+		}
+	}
 </script>
 
 <svelte:head><title>{m.login_title()} · {m.app_name()}</title></svelte:head>
 
 <main class="grid min-h-dvh bg-base-200 lg:grid-cols-[1fr_minmax(0,28rem)]">
+	<!-- language + theme, top-right, like the app shell -->
+	<div class="fixed top-3 right-3 z-50 flex items-center gap-1">
+		<button
+			class="btn gap-1 btn-ghost font-mono uppercase btn-sm"
+			aria-label={m.shell_language()}
+			onclick={() => setLocale(getLocale() === 'tr' ? 'en' : 'tr')}
+		>
+			<Languages class="size-4" aria-hidden="true" />
+			{getLocale() === 'tr' ? 'EN' : 'TR'}
+		</button>
+
+		<button
+			type="button"
+			class="btn btn-square btn-ghost btn-sm"
+			aria-label={themeLabel[theme]()}
+			title={themeLabel[theme]()}
+			onclick={cycleTheme}
+		>
+			{#if theme === 'system'}
+				<Monitor class="size-4" aria-hidden="true" />
+			{:else if theme === 'tebesir'}
+				<Sun class="size-4" aria-hidden="true" />
+			{:else}
+				<Moon class="size-4" aria-hidden="true" />
+			{/if}
+		</button>
+	</div>
 	<!-- Slate panel: the product's world, hidden on small screens -->
 	<section
 		class="relative hidden flex-col justify-between overflow-hidden bg-neutral p-10 text-neutral-content lg:flex"
@@ -85,25 +151,24 @@
 						type="email"
 						autocomplete="username"
 						placeholder="bt@ornekokul.k12.tr"
-						value={form?.email ?? ''}
+						bind:value={email}
 						required
 					/>
 				</label>
 				<p class="validator-hint hidden">{m.login_email_hint()}</p>
 
 				<label class="label mt-2" for="login-password">{m.login_password()}</label>
-				<label class="validator input w-full input-sm">
+				<label class="input w-full input-sm">
 					<KeyRound class="size-4 opacity-60" aria-hidden="true" />
 					<input
 						id="login-password"
 						name="password"
 						type={showPassword ? 'text' : 'password'}
 						autocomplete="current-password"
-						minlength="8"
+						bind:value={password}
 						required
 					/>
 				</label>
-				<p class="validator-hint hidden">{m.login_password_hint()}</p>
 
 				<label class="label mt-1 cursor-pointer gap-2">
 					<input type="checkbox" class="checkbox checkbox-xs" bind:checked={showPassword} />
