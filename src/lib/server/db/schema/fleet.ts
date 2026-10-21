@@ -298,6 +298,42 @@ export const job = pgTable('job', {
 	createdAt: createdAt()
 });
 
+export const automationFrequencies = ['daily', 'weekly', 'monthly'] as const;
+export type AutomationFrequency = (typeof automationFrequencies)[number];
+
+/** Recurring command definitions run by the web scheduler. */
+export const automation = pgTable(
+	'automation',
+	{
+		id: id(),
+		name: text('name').notNull(),
+		/** Owner school; null = organisation-wide (superadmin only). */
+		schoolId: uuid('school_id').references(() => school.id, { onDelete: 'cascade' }),
+		kind: text('kind').notNull(),
+		args: jsonb('args').$type<Record<string, unknown>>().notNull(),
+		target: jsonb('target').$type<JobTarget>().notNull(),
+		frequency: text('frequency', { enum: automationFrequencies }).notNull(),
+		/** Local wall-clock time, HH:MM in `timezone`. */
+		time: text('time').notNull(),
+		/** 0 = Sunday; set for weekly schedules. */
+		weekday: integer('weekday'),
+		/** 1–28; set for monthly schedules. */
+		dayOfMonth: integer('day_of_month'),
+		timezone: text('timezone').notNull().default('Europe/Istanbul'),
+		enabled: boolean('enabled').notNull().default(true),
+		nextRunAt: ts('next_run_at').notNull(),
+		lastRunAt: ts('last_run_at'),
+		lastJobId: uuid('last_job_id').references(() => job.id, { onDelete: 'set null' }),
+		/** Last failure, cleared on a successful run. */
+		lastError: text('last_error'),
+		createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+		createdAt: createdAt()
+	},
+	(t) => [index('automation_due_idx').on(t.enabled, t.nextRunAt)]
+);
+
+export type Automation = typeof automation.$inferSelect;
+
 export const command = pgTable(
 	'command',
 	{

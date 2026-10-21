@@ -50,6 +50,13 @@
       "when": 1790792523505,
       "tag": "0006_device_eta_registration",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1792560920318,
+      "tag": "0007_cold_sharon_ventura",
+      "breakpoints": true
     }
   ]
 }

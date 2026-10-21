@@ -14,6 +14,7 @@
 		Moon,
 		Package,
 		Presentation,
+		Repeat,
 		School,
 		Settings,
 		Sun
@@ -38,6 +39,7 @@
 			| '/devices'
 			| '/schools'
 			| '/jobs'
+			| '/automation'
 			| '/software'
 			| '/scripts'
 			| '/alerts'
@@ -64,6 +66,7 @@
 			title: m.nav_section_operations,
 			items: [
 				{ href: '/jobs', label: m.nav_jobs, icon: ListChecks },
+				{ href: '/automation', label: m.nav_automation, icon: Repeat },
 				{ href: '/software', label: m.nav_software, icon: Package },
 				{ href: '/scripts', label: m.nav_scripts, icon: FileCode },
 				{ href: '/alerts', label: m.nav_alerts, icon: Bell, badge: data.openAlerts },

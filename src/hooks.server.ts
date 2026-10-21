@@ -4,9 +4,15 @@ import { building } from '$app/environment';
 import { getTextDirection } from '$lib/paraglide/runtime';
 import { paraglideMiddleware } from '$lib/paraglide/server';
 import { auth } from '$lib/server/auth';
+import { startAutomationScheduler } from '$lib/server/automation/scheduler';
 import { loadScope } from '$lib/server/rbac';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
 import { themeFromCookie } from '$lib/theme';
+
+/** Runs once when the server starts; schedule timers are not started during the build. */
+export function init() {
+	if (!building) startAutomationScheduler();
+}
 
 const handleBetterAuth: Handle = async ({ event, resolve }) => {
 	const session = await auth.api.getSession({ headers: event.request.headers });
