@@ -82,3 +82,18 @@
 	--font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
 	--font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
+
+/* Hidden experimental mode (see +layout.svelte). The attribute is only present while the
+   effective theme is dark, so the light theme and explicit light choice are unaffected.
+   Surfaces, text and the primary action colour become gray; status/alert colours stay. */
+[data-experimental] {
+	color-scheme: dark;
+	--color-base-100: oklch(28% 0 0);
+	--color-base-200: oklch(23% 0 0);
+	--color-base-300: oklch(18% 0 0);
+	--color-base-content: oklch(94% 0 0);
+	--color-primary: oklch(72% 0 0);
+	--color-primary-content: oklch(18% 0 0);
+	--color-neutral: oklch(20% 0 0);
+	--color-neutral-content: oklch(94% 0 0);
+}
