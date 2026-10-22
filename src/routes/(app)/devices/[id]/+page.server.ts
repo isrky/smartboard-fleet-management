@@ -342,6 +342,9 @@ export const actions: Actions = {
 		// shape so an attacker can never inject arbitrary x11vnc arguments.
 		const scaleRaw = String(fd.get('scale') ?? '');
 		const scale = /^\d{1,5}x\d{1,5}$/.test(scaleRaw) ? scaleRaw : undefined;
+		// The experimental profile asks for a 16-bit framebuffer (`x11vnc -depth 16`). Whitelist
+		// the single value we ever send so the form can't inject arbitrary x11vnc arguments.
+		const depth = fd.get('depth') === '16' ? 16 : undefined;
 
 		const sessionId = crypto.randomUUID();
 		await db
@@ -354,6 +357,7 @@ export const actions: Actions = {
 				userId: scope.userId,
 				viewOnly,
 				scale,
+				depth,
 				exp: Date.now() + 60_000
 			},
 			secrets.tunnelSecret

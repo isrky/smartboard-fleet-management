@@ -2,6 +2,11 @@
 	import './layout.css';
 	import favicon from '$lib/assets/favicon.svg';
 	import Toaster from '$lib/components/Toaster.svelte';
+	import {
+		experimentalEnabled,
+		setExperimental,
+		toggleExperimental
+	} from '$lib/experimental.svelte';
 	import { onThemeChange } from '$lib/theme';
 	import { onMount } from 'svelte';
 
@@ -14,7 +19,6 @@
 		['4', 'r', 'f', 'Enter']
 	] as const;
 	const CODE_LENGTH = 5;
-	let experimental = $state(false);
 	let typed: string[] = [];
 
 	onMount(() => {
@@ -24,7 +28,10 @@
 			return matchMedia('(prefers-color-scheme: dark)').matches;
 		};
 		const apply = () => {
-			document.documentElement.toggleAttribute('data-experimental', experimental && isDark());
+			document.documentElement.toggleAttribute(
+				'data-experimental',
+				experimentalEnabled() && isDark()
+			);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.repeat || event.isComposing) return;
@@ -44,7 +51,7 @@
 				code.every((expected, i) => typed[typed.length - code.length + i] === expected)
 			);
 			if (!matched) return;
-			experimental = !experimental;
+			toggleExperimental();
 			typed = [];
 			apply();
 		};
@@ -55,6 +62,7 @@
 		return () => {
 			window.removeEventListener('keydown', onKeyDown);
 			stopTheme();
+			setExperimental(false);
 			document.documentElement.removeAttribute('data-experimental');
 		};
 	});

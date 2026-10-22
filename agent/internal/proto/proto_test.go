@@ -120,6 +120,7 @@ func TestDecodeRejects(t *testing.T) {
 		"missing payload": `{"v":1,"type":"heartbeat","id":"x","ts":1}`,
 		"bad tunnel kind": `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7","kind":"ssh","viewOnly":false}}`,
 		"huge terminal":   `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7","kind":"pty","viewOnly":false,"cols":5000,"rows":40}}`,
+		"bad depth":       `{"v":1,"type":"tunnel.open","id":"x","ts":1,"payload":{"sessionId":"6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7","kind":"vnc","viewOnly":false,"depth":12}}`,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {

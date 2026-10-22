@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Bell, CheckCheck, FilterX, History, ListChecks, Radio } from '@lucide/svelte';
+	import { Bell, CheckCheck, FilterX, History, ListChecks, Radio, Trash2 } from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -7,22 +7,26 @@
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import AlertsTable from '$lib/components/alerts/AlertsTable.svelte';
 	import ChannelsPanel from '$lib/components/alerts/ChannelsPanel.svelte';
+	import DeleteAlertsDialog from '$lib/components/alerts/DeleteAlertsDialog.svelte';
 	import RulesPanel from '$lib/components/alerts/RulesPanel.svelte';
 	import { severityLabel } from '$lib/labels';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
 	import { toasts } from '$lib/toast.svelte';
+	import type { AlertRowView } from '$lib/components/alerts/types';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	let selected = $state<string[]>([]);
 	let acking = $state(false);
+	let deleteDialog = $state<DeleteAlertsDialog>();
 
-	// Drop selections that are no longer open after a reload.
+	// Drop selections that no longer exist after a reload (acknowledged, resolved or deleted rows).
 	$effect(() => {
-		const open = new Set(data.active.filter((a) => a.status === 'open').map((a) => a.id));
-		const kept = selected.filter((id) => open.has(id));
+		const rows = data.tab === 'history' ? data.history : data.active;
+		const ids = new Set(rows.map((a) => a.id));
+		const kept = selected.filter((id) => ids.has(id));
 		if (kept.length !== selected.length) selected = kept;
 	});
 
@@ -81,6 +85,31 @@
 	const filtered = $derived(
 		!!(data.filters.severity || data.filters.status || data.filters.ruleId)
 	);
+	const hasToolbarActions = $derived(
+		(data.tab === 'active' && data.canAcknowledge) ||
+			(data.canDelete &&
+				(selected.length > 0 || (data.tab === 'history' && data.history.length > 0)))
+	);
+
+	function confirmDeleteRow(row: AlertRowView) {
+		deleteDialog?.open([row.id], m.alerts_delete_confirm_title(), m.alerts_delete_confirm_body());
+	}
+
+	function confirmDeleteSelected() {
+		deleteDialog?.open(
+			selected,
+			m.alerts_delete_confirm_many_title(),
+			m.alerts_delete_confirm_selected_body({ count: selected.length })
+		);
+	}
+
+	function confirmDeleteHistory() {
+		deleteDialog?.open(
+			data.history.map((r) => r.id),
+			m.alerts_delete_confirm_many_title(),
+			m.alerts_delete_confirm_selected_body({ count: data.history.length })
+		);
+	}
 
 	const strip = $derived([
 		{
@@ -224,32 +253,56 @@
 			</a>
 		{/if}
 
-		{#if data.tab === 'active' && data.canAcknowledge}
-			<form
-				method="POST"
-				action="?/acknowledge"
-				class="ms-auto"
-				use:enhance={() => {
-					acking = true;
-					return async ({ result, update }) => {
-						acking = false;
-						if (result.type === 'success') {
-							toasts.push('success', m.alerts_ack_done({ count: Number(result.data?.count ?? 0) }));
-							selected = [];
-						} else toasts.push('error', m.alerts_error_generic());
-						await update({ reset: false });
-					};
-				}}
-			>
-				{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
-				<button class="btn btn-primary btn-sm" disabled={selected.length === 0 || acking}>
-					{#if acking}<span class="loading loading-xs loading-spinner"></span>{:else}<CheckCheck
-							class="size-4"
-							aria-hidden="true"
-						/>{/if}
-					{m.alerts_ack_selected({ count: selected.length })}
-				</button>
-			</form>
+		{#if hasToolbarActions}
+			<div class="ms-auto flex flex-wrap items-center gap-2">
+				{#if data.tab === 'active' && data.canAcknowledge}
+					<form
+						method="POST"
+						action="?/acknowledge"
+						use:enhance={() => {
+							acking = true;
+							return async ({ result, update }) => {
+								acking = false;
+								if (result.type === 'success') {
+									toasts.push(
+										'success',
+										m.alerts_ack_done({ count: Number(result.data?.count ?? 0) })
+									);
+									selected = [];
+								} else toasts.push('error', m.alerts_error_generic());
+								await update({ reset: false });
+							};
+						}}
+					>
+						{#each selected as id (id)}<input type="hidden" name="id" value={id} />{/each}
+						<button class="btn btn-primary btn-sm" disabled={selected.length === 0 || acking}>
+							{#if acking}<span class="loading loading-xs loading-spinner"></span>{:else}<CheckCheck
+									class="size-4"
+									aria-hidden="true"
+								/>{/if}
+							{m.alerts_ack_selected({ count: selected.length })}
+						</button>
+					</form>
+				{/if}
+
+				{#if data.canDelete && selected.length === 0 && data.tab === 'history' && data.history.length > 0}
+					<button
+						type="button"
+						class="btn btn-ghost text-error btn-sm"
+						onclick={confirmDeleteHistory}
+					>
+						<Trash2 class="size-4" aria-hidden="true" />
+						{m.alerts_delete_visible({ count: data.history.length })}
+					</button>
+				{/if}
+
+				{#if data.canDelete && selected.length > 0}
+					<button type="button" class="btn btn-error btn-sm" onclick={confirmDeleteSelected}>
+						<Trash2 class="size-4" aria-hidden="true" />
+						{m.alerts_delete_selected({ count: selected.length })}
+					</button>
+				{/if}
+			</div>
 		{/if}
 	</div>
 
@@ -264,6 +317,8 @@
 				rows={data.active}
 				mode="active"
 				canAcknowledge={data.canAcknowledge}
+				canDelete={data.canDelete}
+				ondelete={confirmDeleteRow}
 				bind:selected
 			/>
 		{/if}
@@ -274,7 +329,13 @@
 			{m.alerts_empty_history()}
 		</div>
 	{:else}
-		<AlertsTable rows={data.history} mode="history" />
+		<AlertsTable
+			rows={data.history}
+			mode="history"
+			canDelete={data.canDelete}
+			ondelete={confirmDeleteRow}
+			bind:selected
+		/>
 		<p class="mt-2 text-xs text-base-content/60">{m.alerts_history_note()}</p>
 	{/if}
 {:else if data.tab === 'rules'}
@@ -291,4 +352,8 @@
 		canManage={data.permissions.manageAlerts}
 		capabilities={data.capabilities}
 	/>
+{/if}
+
+{#if data.canDelete}
+	<DeleteAlertsDialog bind:this={deleteDialog} ondone={() => (selected = [])} />
 {/if}

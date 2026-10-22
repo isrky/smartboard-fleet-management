@@ -81,6 +81,10 @@ describe('pty payloads', () => {
 			decode(JSON.stringify({ v: 1, type: 'tunnel.open', id: 'x', ts: 1, payload }));
 		const sessionId = '6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7';
 		expect(() => open({ sessionId, kind: 'vnc', viewOnly: true })).not.toThrow();
+		expect(() => open({ sessionId, kind: 'vnc', viewOnly: true, depth: 16 })).not.toThrow();
+		expect(() => open({ sessionId, kind: 'vnc', viewOnly: true, depth: 12 })).toThrow(
+			ProtocolError
+		);
 		expect(() => open({ sessionId, kind: 'ssh', viewOnly: false })).toThrow(ProtocolError);
 		expect(() => open({ sessionId, kind: 'pty', viewOnly: false, cols: 5000, rows: 40 })).toThrow(
 			ProtocolError

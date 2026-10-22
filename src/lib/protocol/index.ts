@@ -156,7 +156,9 @@ export const payloads = {
 		scale: z
 			.string()
 			.regex(/^\d{1,5}x\d{1,5}$/)
-			.optional()
+			.optional(),
+		/** Framebuffer colour depth. `vnc` only; absent = the board's default. */
+		depth: z.union([z.literal(8), z.literal(16), z.literal(24), z.literal(32)]).optional()
 	}),
 	'tunnel.close': z.object({ sessionId: z.string().uuid(), reason: z.string() }),
 	error: z.object({ code: z.string(), message: z.string() }),

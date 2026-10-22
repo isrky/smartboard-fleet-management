@@ -18,15 +18,17 @@
 	} from '@lucide/svelte';
 	import type RFB from '@novnc/novnc';
 	import { deserialize, enhance } from '$app/forms';
+	import { experimentalEnabled } from '$lib/experimental.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
 	import {
 		createQualityController,
 		DEFAULT_LEVEL,
+		depthForMode,
 		isQualityMode,
 		levelForMode,
-		LEVELS,
 		scaleForLevel,
+		settingsForMode,
 		type QualityController,
 		type QualityMode
 	} from './rdQuality';
@@ -79,6 +81,8 @@
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	// Resolution the current session transmits at (null = native); "1280x720" on slow links.
 	let sessionScale = $state<string | null>(null);
+	// Framebuffer depth the current session runs at (null = the board's default).
+	let sessionDepth = $state<number | null>(null);
 	let switching = false;
 	let lastRescaleAt = -Infinity;
 
@@ -86,12 +90,14 @@
 		phase.name === 'connecting' || phase.name === 'connected' || phase.name === 'reconnecting'
 	);
 
-	// Resolution a *new* session should start at, from the current mode and level.
+	// Resolution and colour depth a *new* session should start at, from the current mode.
 	const startScale = $derived(scaleForLevel(levelForMode(qualityMode, qualityLevel)));
+	const startDepth = $derived(depthForMode(qualityMode));
 
 	function applyQuality(client: RFB, level: number) {
-		client.qualityLevel = LEVELS[level].quality;
-		client.compressionLevel = LEVELS[level].compression;
+		const settings = settingsForMode(qualityMode, level);
+		client.qualityLevel = settings.quality;
+		client.compressionLevel = settings.compression;
 	}
 
 	function setQualityMode(mode: string) {
@@ -103,12 +109,14 @@
 			// storage blocked: the choice just won't survive a reload
 		}
 		quality?.setMode(mode, performance.now());
-		// A fixed mode implies a resolution: speed -> low, balanced/quality -> native.
+		// A fixed mode implies a resolution and depth: speed/experimental -> low, balanced/quality
+		// -> native. x11vnc fixes both at startup, so a change means reopening the session.
 		if (active && phase.name !== 'reconnecting') {
 			const target = scaleForLevel(levelForMode(mode, qualityLevel));
-			if (target !== sessionScale) {
+			const depth = depthForMode(mode);
+			if (target !== sessionScale || depth !== sessionDepth) {
 				lastRescaleAt = performance.now();
-				void rescale(target);
+				void rescale(target, depth);
 			}
 		}
 	}
@@ -136,12 +144,13 @@
 		const now = performance.now();
 		if (now - lastRescaleAt < RESCALE_COOLDOWN_MS) return;
 		lastRescaleAt = now;
-		void rescale(target);
+		void rescale(target, depthForMode(qualityMode));
 	}
 
-	// Re-open the session at a different transmitted resolution (x11vnc scale can't change live).
-	async function rescale(target: string | null) {
-		if (!active || switching || target === sessionScale) return;
+	// Re-open the session at a different transmitted resolution/depth (x11vnc can't change either
+	// live).
+	async function rescale(target: string | null, depth: number | null) {
+		if (!active || switching || (target === sessionScale && depth === sessionDepth)) return;
 		switching = true;
 		cancelRetry();
 		stopQuality();
@@ -149,7 +158,7 @@
 		rfb = null;
 		old?.disconnect(); // its 'disconnect' handler stands down while switching
 		try {
-			const r = await requestSession(localViewOnly, target);
+			const r = await requestSession(localViewOnly, target, depth);
 			if (r === 'offline') {
 				phase = { name: 'ended', reason: m.devices_rd_err_offline(), problem: true };
 				return;
@@ -158,7 +167,7 @@
 				phase = { name: 'ended', reason: m.devices_rd_err_start(), problem: true };
 				return;
 			}
-			await connect(r.url, r.sessionId, r.viewOnly, target);
+			await connect(r.url, r.sessionId, r.viewOnly, target, depth);
 		} finally {
 			switching = false;
 		}
@@ -166,11 +175,13 @@
 
 	async function requestSession(
 		viewOnly: boolean,
-		scale: string | null
+		scale: string | null,
+		depth: number | null
 	): Promise<RemoteResult | 'offline' | null> {
 		const body = new FormData();
 		if (viewOnly) body.set('viewOnly', 'on');
 		if (scale) body.set('scale', scale);
+		if (depth) body.set('depth', String(depth));
 		try {
 			const res = await fetch('?/remote', {
 				method: 'POST',
@@ -204,23 +215,30 @@
 		retryTimer = setTimeout(
 			async () => {
 				retryTimer = null;
-				const r = await requestSession(viewOnly, sessionScale);
+				const r = await requestSession(viewOnly, sessionScale, sessionDepth);
 				if (phase.name !== 'reconnecting') return;
 				if (r === 'offline') {
 					retries = 0;
 					phase = { name: 'ended', reason: m.devices_rd_err_offline(), problem: true };
-				} else if (r) await connect(r.url, r.sessionId, r.viewOnly, sessionScale);
+				} else if (r) await connect(r.url, r.sessionId, r.viewOnly, sessionScale, sessionDepth);
 				else retry(viewOnly, lost);
 			},
 			RETRY_DELAYS_MS[retries - 1]
 		);
 	}
 
-	async function connect(url: string, sessionId: string, viewOnly: boolean, scale: string | null) {
+	async function connect(
+		url: string,
+		sessionId: string,
+		viewOnly: boolean,
+		scale: string | null,
+		depth: number | null
+	) {
 		phase = { name: 'connecting', sessionId };
 		sessionViewOnly = viewOnly;
 		localViewOnly = viewOnly;
 		sessionScale = scale;
+		sessionDepth = depth;
 		closeInfo = null;
 		let everConnected = false;
 
@@ -311,10 +329,15 @@
 	$effect(() => {
 		try {
 			const saved = localStorage.getItem(QUALITY_KEY);
-			if (isQualityMode(saved)) qualityMode = saved;
+			if (isQualityMode(saved) && saved !== 'experimental') qualityMode = saved;
 		} catch {
 			// storage blocked: stay on auto
 		}
+	});
+
+	// The experimental mode can be switched off at any time; fall back to auto when it is.
+	$effect(() => {
+		if (!experimentalEnabled() && qualityMode === 'experimental') setQualityMode('auto');
 	});
 
 	// The gateway announces tunnel ends (agent closed, consent denied, …).
@@ -403,6 +426,9 @@
 					<option value="speed">{m.devices_rd_q_speed()}</option>
 					<option value="balanced">{m.devices_rd_q_balanced()}</option>
 					<option value="quality">{m.devices_rd_q_quality()}</option>
+					{#if experimentalEnabled()}
+						<option value="experimental">{m.devices_rd_q_experimental()}</option>
+					{/if}
 				</select>
 				{#if active}
 					<label class="label text-sm text-base-content">
@@ -439,6 +465,7 @@
 						use:enhance={() => {
 							cancelRetry();
 							sessionScale = startScale;
+							sessionDepth = startDepth;
 							phase = { name: 'starting' };
 							return async ({ result }) => {
 								if (result.type === 'success' && result.data?.remote) {
@@ -447,7 +474,7 @@
 										sessionId: string;
 										viewOnly: boolean;
 									};
-									await connect(r.url, r.sessionId, r.viewOnly, sessionScale);
+									await connect(r.url, r.sessionId, r.viewOnly, sessionScale, sessionDepth);
 								} else {
 									const msg = result.type === 'failure' ? String(result.data?.message ?? '') : '';
 									phase = {
@@ -474,6 +501,7 @@
 							{m.devices_rd_view_only()}
 						</label>
 						<input type="hidden" name="scale" value={startScale ?? ''} />
+						<input type="hidden" name="depth" value={startDepth ?? ''} />
 						<button class="btn btn-primary btn-sm" disabled={!online || phase.name === 'starting'}>
 							<MonitorPlay class="size-4" aria-hidden="true" />
 							{phase.name === 'ended' ? m.devices_rd_reconnect() : m.devices_rd_start()}

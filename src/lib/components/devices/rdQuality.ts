@@ -18,11 +18,23 @@ export const LEVELS = [
 
 export const MAX_LEVEL = LEVELS.length - 1;
 
-export type QualityMode = 'auto' | 'speed' | 'balanced' | 'quality';
+export type QualityMode = 'auto' | 'speed' | 'balanced' | 'quality' | 'experimental';
 export const QUALITY_MODES: QualityMode[] = ['auto', 'speed', 'balanced', 'quality'];
 
-const FIXED: Record<Exclude<QualityMode, 'auto'>, number> = { speed: 0, balanced: 2, quality: 4 };
+const FIXED: Record<Exclude<QualityMode, 'auto'>, number> = {
+	speed: 0,
+	balanced: 2,
+	quality: 4,
+	experimental: 0
+};
 export const DEFAULT_LEVEL = FIXED.balanced;
+
+// The experimental profile targets CPU-bound boards on a fast link: it keeps the low resolution
+// and image quality of "speed" but spends almost no CPU on zlib (compression 1) and asks the
+// agent for a 16-bit framebuffer, which cuts the bytes both sides handle. Only revealed while
+// the hidden experimental mode is on (see $lib/experimental.svelte).
+export const EXPERIMENTAL_SETTINGS = { quality: 2, compression: 1 } as const;
+export const EXPERIMENTAL_DEPTH = 16;
 
 // A burst is a run of tunnel messages that belong to one screen update.
 const BURST_GAP_MS = 150;
@@ -42,7 +54,7 @@ const UP_WINDOW_MS = 15_000;
 const UP_MIN_FAST = 4;
 
 export function isQualityMode(v: unknown): v is QualityMode {
-	return typeof v === 'string' && (QUALITY_MODES as string[]).includes(v);
+	return typeof v === 'string' && (v === 'experimental' || (QUALITY_MODES as string[]).includes(v));
 }
 
 export function clampLevel(level: number): number {
@@ -64,6 +76,19 @@ export function scaleForLevel(level: number): string | null {
 /** The noVNC quality index a mode implies (auto keeps its current level). */
 export function levelForMode(mode: QualityMode, autoLevel = DEFAULT_LEVEL): number {
 	return mode === 'auto' ? clampLevel(autoLevel) : FIXED[mode];
+}
+
+/** Tight quality/compression to apply for a mode at a given ladder level. */
+export function settingsForMode(
+	mode: QualityMode,
+	level: number
+): { quality: number; compression: number } {
+	return mode === 'experimental' ? EXPERIMENTAL_SETTINGS : LEVELS[clampLevel(level)];
+}
+
+/** Server-side framebuffer depth to request from the agent (`-depth`); null = server default. */
+export function depthForMode(mode: QualityMode): number | null {
+	return mode === 'experimental' ? EXPERIMENTAL_DEPTH : null;
 }
 
 export function createQualityController(opts: {

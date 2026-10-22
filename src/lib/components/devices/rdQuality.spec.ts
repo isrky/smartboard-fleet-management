@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
 	createQualityController,
 	DEFAULT_LEVEL,
+	depthForMode,
+	EXPERIMENTAL_DEPTH,
+	EXPERIMENTAL_SETTINGS,
 	levelForMode,
+	LEVELS,
 	LOW_SCALE,
 	MAX_LEVEL,
-	scaleForLevel
+	scaleForLevel,
+	settingsForMode
 } from './rdQuality';
 import { isRetryableClose } from './tunnel';
 
@@ -122,6 +127,30 @@ describe('levelForMode', () => {
 		expect(levelForMode('quality')).toBe(MAX_LEVEL);
 		expect(levelForMode('auto', 1)).toBe(1);
 		expect(levelForMode('auto', 99)).toBe(MAX_LEVEL);
+	});
+});
+
+describe('experimental mode', () => {
+	it('reuses the low resolution but spends less CPU on compression', () => {
+		expect(levelForMode('experimental')).toBe(0);
+		expect(scaleForLevel(levelForMode('experimental'))).toBe(LOW_SCALE);
+		expect(settingsForMode('experimental', 0)).toEqual(EXPERIMENTAL_SETTINGS);
+		expect(EXPERIMENTAL_SETTINGS.compression).toBeLessThan(LEVELS[0].compression);
+		expect(depthForMode('experimental')).toBe(EXPERIMENTAL_DEPTH);
+	});
+
+	it('leaves the other modes on the ladder and the default depth', () => {
+		expect(depthForMode('auto')).toBeNull();
+		expect(depthForMode('speed')).toBeNull();
+		expect(settingsForMode('speed', 0)).toEqual(LEVELS[0]);
+		expect(settingsForMode('quality', MAX_LEVEL)).toEqual(LEVELS[MAX_LEVEL]);
+	});
+
+	it('never adapts in the experimental mode', () => {
+		const { ctl } = make('experimental');
+		expect(ctl.level).toBe(0);
+		for (let t = 10_000; t < 60_000; t += 4000) update(ctl, t, 2000);
+		expect(ctl.level).toBe(0);
 	});
 });
 

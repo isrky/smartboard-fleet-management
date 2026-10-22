@@ -2,6 +2,8 @@
 import { createHmac } from 'node:crypto';
 import { hmacEqual } from './crypto';
 
+export type TunnelDepth = 8 | 16 | 24 | 32;
+
 export type TunnelTicket = {
 	sessionId: string;
 	deviceId: string;
@@ -14,6 +16,8 @@ export type TunnelTicket = {
 	rows?: number;
 	/** Framebuffer downscale for `vnc` (e.g. "1280x720"); absent = native. */
 	scale?: string;
+	/** Colour depth for `vnc` (8, 16, 24, 32); absent = the board's default. */
+	depth?: TunnelDepth;
 	/** epoch ms */
 	exp: number;
 };

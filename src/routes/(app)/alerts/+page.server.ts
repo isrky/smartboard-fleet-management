@@ -170,6 +170,8 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 		channels: channelRows,
 		capabilities: manageAlerts ? notifyCapabilities() : { smtp: false, telegram: false },
 		canAcknowledge: can(scope, 'command'),
+		/** Deleting alert history is destructive, so it needs the alert admin permission. */
+		canDelete: manageAlerts,
 		/** Org-wide rules/channels need an unrestricted scope. */
 		canManageGlobal: canManageFor(scope, null)
 	};
@@ -259,6 +261,55 @@ export const actions: Actions = {
 			);
 		}
 		return { form: 'acknowledge' as const, count: rows.length };
+	},
+
+	deleteAlerts: async (event) => {
+		const scope = authorize(event.locals, 'manage_alerts');
+		const fd = await event.request.formData();
+		const ids = fd
+			.getAll('id')
+			.map(String)
+			.filter((id) => UUID.test(id))
+			.slice(0, 500);
+		if (!ids.length) return fail(400, { form: 'deleteAlerts' as const, errors: { id: 'required' } });
+
+		const rows = await db
+			.select({
+				id: alert.id,
+				deviceId: alert.deviceId,
+				schoolId: device.schoolId,
+				severity: alert.severity,
+				status: alert.status
+			})
+			.from(alert)
+			.innerJoin(device, eq(device.id, alert.deviceId))
+			.where(and(inArray(alert.id, ids), schoolFilter(scope, device.schoolId)));
+		if (!rows.length) return { form: 'deleteAlerts' as const, count: 0 };
+
+		await db.delete(alert).where(
+			inArray(
+				alert.id,
+				rows.map((r) => r.id)
+			)
+		);
+		await Promise.all(
+			rows.map(async (r) => {
+				await audit(event, 'alert.delete', { type: 'alert', id: r.id }, {
+					deviceId: r.deviceId,
+					severity: r.severity,
+					status: r.status
+				});
+				await publishEvent({
+					type: 'alert',
+					alertId: r.id,
+					deviceId: r.deviceId,
+					schoolId: r.schoolId,
+					status: 'deleted',
+					severity: r.severity
+				});
+			})
+		);
+		return { form: 'deleteAlerts' as const, count: rows.length };
 	},
 
 	saveRule: async (event) => {

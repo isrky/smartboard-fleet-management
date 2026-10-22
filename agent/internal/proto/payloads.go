@@ -148,6 +148,8 @@ type TunnelOpen struct {
 	Rows int `json:"rows,omitempty" proto:"optional"`
 	// Optional framebuffer downscale, vnc only, e.g. "1280x720"; empty = native.
 	Scale string `json:"scale,omitempty" proto:"optional"`
+	// Optional framebuffer colour depth, vnc only (8, 16, 24, 32); 0 = the board's default.
+	Depth int `json:"depth,omitempty" proto:"optional"`
 }
 
 func (t *TunnelOpen) validate() error {
@@ -162,6 +164,9 @@ func (t *TunnelOpen) validate() error {
 	}
 	if t.Scale != "" && !scaleRe.MatchString(t.Scale) {
 		return fmt.Errorf("bad scale %q", t.Scale)
+	}
+	if t.Depth != 0 && t.Depth != 8 && t.Depth != 16 && t.Depth != 24 && t.Depth != 32 {
+		return fmt.Errorf("bad depth %d", t.Depth)
 	}
 	return nil
 }

@@ -1,9 +1,9 @@
 <!--
-  Active or resolved alerts. In "active" mode rows can be selected for bulk acknowledge
-  (only open alerts are selectable) and acknowledged one by one.
+  Active or resolved alerts. Rows can be selected for bulk acknowledge/delete; destructive
+  deletion is only offered when the caller has the alert-admin permission.
 -->
 <script lang="ts">
-	import { CheckCheck, Eye, CircleCheck, Presentation } from '@lucide/svelte';
+	import { CheckCheck, Eye, CircleCheck, Presentation, Trash2 } from '@lucide/svelte';
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import SeverityBadge from '$lib/components/SeverityBadge.svelte';
@@ -17,21 +17,37 @@
 		rows,
 		mode,
 		canAcknowledge = false,
-		selected = $bindable([])
+		canDelete = false,
+		selected = $bindable([]),
+		ondelete
 	}: {
 		rows: AlertRowView[];
 		mode: 'active' | 'history';
 		canAcknowledge?: boolean;
+		canDelete?: boolean;
 		selected?: string[];
+		ondelete?: (row: AlertRowView) => void;
 	} = $props();
 
-	const selectable = $derived(mode === 'active' && canAcknowledge);
-	const openIds = $derived(rows.filter((r) => r.status === 'open').map((r) => r.id));
-	const allSelected = $derived(openIds.length > 0 && openIds.every((id) => selected.includes(id)));
+	// Deleting an alert is allowed for every row; bulk acknowledge stays limited to open ones.
+	const selectableIds = $derived(
+		mode === 'history'
+			? canDelete
+				? rows.map((r) => r.id)
+				: []
+			: canDelete
+				? rows.map((r) => r.id)
+				: rows.filter((r) => r.status === 'open').map((r) => r.id)
+	);
+	const showSelection = $derived(mode === 'history' ? canDelete : canAcknowledge || canDelete);
+	const showActions = $derived(mode === 'history' ? canDelete : canAcknowledge || canDelete);
+	const allSelected = $derived(
+		selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id))
+	);
 	const someSelected = $derived(selected.length > 0 && !allSelected);
 
 	function toggleAll(e: Event) {
-		selected = (e.currentTarget as HTMLInputElement).checked ? [...openIds] : [];
+		selected = (e.currentTarget as HTMLInputElement).checked ? [...selectableIds] : [];
 	}
 
 	function toggle(id: string, on: boolean) {
@@ -54,7 +70,7 @@
 	<table class="table table-sm">
 		<thead>
 			<tr>
-				{#if selectable}
+				{#if showSelection}
 					<th class="w-8">
 						<input
 							type="checkbox"
@@ -62,7 +78,7 @@
 							aria-label={m.alerts_select_all()}
 							checked={allSelected}
 							indeterminate={someSelected}
-							disabled={openIds.length === 0}
+							disabled={selectableIds.length === 0}
 							onchange={toggleAll}
 						/>
 					</th>
@@ -74,21 +90,23 @@
 				<th>{m.alerts_col_opened()}</th>
 				{#if mode === 'active'}
 					<th>{m.alerts_col_status()}</th>
-					{#if canAcknowledge}<th class="text-end"
+					{#if showActions}<th class="text-end"
 							><span class="sr-only">{m.common_actions()}</span></th
 						>{/if}
 				{:else}
 					<th>{m.alerts_col_resolved()}</th>
 					<th class="text-end">{m.alerts_col_lasted()}</th>
+					{#if canDelete}<th class="text-end"><span class="sr-only">{m.common_actions()}</span></th
+						>{/if}
 				{/if}
 			</tr>
 		</thead>
 		<tbody>
 			{#each rows as r (r.id)}
 				<tr class={['hover:bg-base-200', selected.includes(r.id) && 'bg-base-200']}>
-					{#if selectable}
+					{#if showSelection}
 						<td>
-							{#if r.status === 'open'}
+							{#if selectableIds.includes(r.id)}
 								<input
 									type="checkbox"
 									class="checkbox checkbox-sm"
@@ -145,31 +163,44 @@
 								</span>
 							{/if}
 						</td>
-						{#if canAcknowledge}
-							<td class="text-end">
-								{#if r.status === 'open'}
-									<form
-										method="POST"
-										action="?/acknowledge"
-										use:enhance={() =>
-											async ({ result, update }) => {
-												if (result.type === 'success') {
-													toasts.push('success', m.alerts_ack_done({ count: 1 }));
-													selected = selected.filter((x) => x !== r.id);
-												} else toasts.push('error', m.alerts_error_generic());
-												await update({ reset: false });
-											}}
-									>
-										<input type="hidden" name="id" value={r.id} />
-										<button
-											class="btn btn-ghost btn-xs"
-											aria-label={m.alerts_ack_one({ board: r.deviceName })}
+						{#if showActions}
+							<td class="text-end whitespace-nowrap">
+								<div class="inline-flex items-center gap-1">
+									{#if canAcknowledge && r.status === 'open'}
+										<form
+											method="POST"
+											action="?/acknowledge"
+											class="inline-flex"
+											use:enhance={() =>
+												async ({ result, update }) => {
+													if (result.type === 'success') {
+														toasts.push('success', m.alerts_ack_done({ count: 1 }));
+														selected = selected.filter((x) => x !== r.id);
+													} else toasts.push('error', m.alerts_error_generic());
+													await update({ reset: false });
+												}}
 										>
-											<CheckCheck class="size-3.5" aria-hidden="true" />
-											{m.alerts_ack()}
+											<input type="hidden" name="id" value={r.id} />
+											<button
+												class="btn btn-ghost btn-xs"
+												aria-label={m.alerts_ack_one({ board: r.deviceName })}
+											>
+												<CheckCheck class="size-3.5" aria-hidden="true" />
+												{m.alerts_ack()}
+											</button>
+										</form>
+									{/if}
+									{#if canDelete}
+										<button
+											class="btn btn-ghost text-error btn-xs"
+											aria-label={m.alerts_delete_one({ board: r.deviceName })}
+											onclick={() => ondelete?.(r)}
+										>
+											<Trash2 class="size-3.5" aria-hidden="true" />
+											{m.alerts_delete()}
 										</button>
-									</form>
-								{/if}
+									{/if}
+								</div>
 							</td>
 						{/if}
 					{:else}
@@ -180,6 +211,18 @@
 							</span>
 						</td>
 						<td class="text-end font-mono text-xs tabular-nums">{lasted(r)}</td>
+						{#if canDelete}
+							<td class="text-end whitespace-nowrap">
+								<button
+									class="btn btn-ghost text-error btn-xs"
+									aria-label={m.alerts_delete_one({ board: r.deviceName })}
+									onclick={() => ondelete?.(r)}
+								>
+									<Trash2 class="size-3.5" aria-hidden="true" />
+									{m.alerts_delete()}
+								</button>
+							</td>
+						{/if}
 					{/if}
 				</tr>
 			{/each}
