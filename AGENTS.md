@@ -4,6 +4,11 @@
 - **Package Manager**: bun
 - **Add-ons**: prettier, eslint, vitest, playwright, tailwindcss, sveltekit-adapter, drizzle, better-auth, mdsvex, ai-tools
 
+## Database schema
+
+- Never use `drizzle-kit push` / `bun run db:push`. Change `src/lib/server/db/schema/`, run `bun run db:generate`, commit the SQL in `drizzle/`, apply with `bun run db:migrate`.
+- Every push to `main` deploys to production and runs the migrations (`.github/workflows/deploy.yml`). Migrations must stay compatible with the previous release: a failed deploy rolls back images, not the schema.
+
 ---
 
 You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:

@@ -6,6 +6,9 @@
 #       Needs a .env with the variables from .env.example.
 #       Migrations run automatically (service `migrate`); one-off commands via
 #       `docker compose run --rm tools bun run seed -- --email … --password …`.
+#       Auto-deploy: CI pushes images tagged with the commit sha to GHCR and runs deploy/deploy.sh on
+#       the server, which does `TEBESIR_TAG=<sha> docker compose pull && up -d` (TEBESIR_TAG unset →
+#       `local`, i.e. images built here with --build).
 # Overridable: ENV_FILE (default .env), DB_PORT, WEB_PORT, GATEWAY_HOST_PORT,
 #              ADDRESS_HEADER/XFF_DEPTH (web), GATEWAY_TRUST_PROXY (gateway).
 x-app-env: &app-env
@@ -34,6 +37,7 @@ services:
   migrate:
     profiles: [full]
     build: { context: ., dockerfile: deploy/web.Dockerfile, target: tools }
+    image: ghcr.io/isrky/smartboard-fleet-management/tools:${TEBESIR_TAG:-local}
     <<: *app-env
     command: ['bun', 'scripts/migrate.ts']
     restart: 'no'
@@ -44,6 +48,7 @@ services:
   tools:
     profiles: [tools]
     build: { context: ., dockerfile: deploy/web.Dockerfile, target: tools }
+    image: ghcr.io/isrky/smartboard-fleet-management/tools:${TEBESIR_TAG:-local}
     <<: *app-env
     depends_on:
       db: { condition: service_healthy }
@@ -51,6 +56,7 @@ services:
   web:
     profiles: [full]
     build: { context: ., dockerfile: deploy/web.Dockerfile }
+    image: ghcr.io/isrky/smartboard-fleet-management/web:${TEBESIR_TAG:-local}
     restart: always
     env_file: ${ENV_FILE:-.env}
     environment:
@@ -72,6 +78,7 @@ services:
   gateway:
     profiles: [full]
     build: { context: ., dockerfile: deploy/gateway.Dockerfile }
+    image: ghcr.io/isrky/smartboard-fleet-management/gateway:${TEBESIR_TAG:-local}
     restart: always
     env_file: ${ENV_FILE:-.env}
     environment:

@@ -40,7 +40,7 @@ Requirements: bun, Docker, Go ≥ 1.22 + nfpm for the agent (`nix develop` / dir
 bun install
 cp .env.example .env              # set BETTER_AUTH_SECRET; DATABASE_URL points at localhost:5434
 bun run db:start                  # TimescaleDB on localhost:5434
-bun run db:push                   # apply schema
+bun run db:migrate                # apply the committed migrations
 bun run seed -- --email admin@okul.k12.tr --password 'change-me-please' --demo --sample-boards 24
 bun run dev                       # web console on http://localhost:5173
 bun run dev:gateway               # gateway on ws://localhost:8787
@@ -163,7 +163,7 @@ mobile/dist/TebesirMobile-0.2.0-dev.ipa   # development-signed IPA (registered d
 
 Cloudflare limits request bodies to 100 MB on the Free plan. This covers agent release uploads, which are well under that. Idle WebSockets are closed after about 100 s: agents send a heartbeat every 30 s, and the gateway pings remote-desktop tunnels.
 
-**Schema changes:** edit `src/lib/server/db/schema/`, then run `bun run db:generate` and commit the new `drizzle/` file. Dev databases can keep using `db:push`.
+**Schema changes:** edit `src/lib/server/db/schema/`, then run `bun run db:generate` and commit the new `drizzle/` file, then `bun run db:migrate`. `drizzle-kit push` (`db:push`) is not used, dev included. A migration must keep working with the previous release, since a failed deploy rolls back the images but not the schema (add first, drop in a later release).
 
 **Dry-run the production stack locally** under a separate project name, with its own env file (never your `.env`):
 

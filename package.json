@@ -16,7 +16,7 @@
 		"test": "npm run test:unit -- --run && npm run test:e2e",
 		"test:e2e": "playwright test --pass-with-no-tests",
 		"db:start": "docker compose up -d db",
-		"db:push": "drizzle-kit push",
+		"db:push": "echo 'db:push is banned: edit the schema, run bun run db:generate, commit drizzle/, then bun run db:migrate' >&2 && exit 1",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "bun scripts/migrate.ts",
 		"db:studio": "drizzle-kit studio",

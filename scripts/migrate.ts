@@ -1,5 +1,5 @@
-// Apply the committed SQL migrations in drizzle/ (production and CI).
-// Dev databases created with `bun run db:push` should keep using push.
+// Apply the committed SQL migrations in drizzle/ (dev, CI and production).
+// Schema changes only ever reach a database this way: `drizzle-kit push` is not used.
 //   bun run db:migrate
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
 import { join } from 'node:path';

@@ -271,7 +271,8 @@ export const actions: Actions = {
 			.map(String)
 			.filter((id) => UUID.test(id))
 			.slice(0, 500);
-		if (!ids.length) return fail(400, { form: 'deleteAlerts' as const, errors: { id: 'required' } });
+		if (!ids.length)
+			return fail(400, { form: 'deleteAlerts' as const, errors: { id: 'required' } });
 
 		const rows = await db
 			.select({
@@ -294,11 +295,16 @@ export const actions: Actions = {
 		);
 		await Promise.all(
 			rows.map(async (r) => {
-				await audit(event, 'alert.delete', { type: 'alert', id: r.id }, {
-					deviceId: r.deviceId,
-					severity: r.severity,
-					status: r.status
-				});
+				await audit(
+					event,
+					'alert.delete',
+					{ type: 'alert', id: r.id },
+					{
+						deviceId: r.deviceId,
+						severity: r.severity,
+						status: r.status
+					}
+				);
 				await publishEvent({
 					type: 'alert',
 					alertId: r.id,

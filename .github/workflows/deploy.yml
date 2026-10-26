@@ -1,0 +1,107 @@
+# Test, build and deploy the console (web + gateway + migrations) to production.
+#
+#   push to main → lint/check/unit tests → images to GHCR tagged <sha> → deploy/deploy.sh on the server
+#   pull request → tests only
+#
+# deploy/deploy.sh backs up the database, pulls the images, runs the migrations and rolls the images back if
+# web or gateway don't come up healthy (the schema is not rolled back, so migrations must stay compatible with
+# the previous release). The agent has its own workflow (agent.yml).
+#
+#   secret   DEPLOY_SSH_KEY      private key whose authorized_keys entry forces /opt/tebesir/deploy.sh
+#   secret   DEPLOY_KNOWN_HOSTS  the server's host key line(s) (ssh-keyscan)
+#   variable DEPLOY_HOST         e.g. 203.0.113.10; deploy is skipped if unset
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'agent/**'
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/agent.yml'
+  pull_request:
+    paths-ignore:
+      - 'agent/**'
+      - 'docs/**'
+      - '**/*.md'
+      - '.github/workflows/agent.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4' # same as the oven/bun images in deploy/
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run check
+      - run: bunx vitest --run --project server
+
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { image: web, dockerfile: deploy/web.Dockerfile, target: '' }
+          - { image: tools, dockerfile: deploy/web.Dockerfile, target: tools }
+          - { image: gateway, dockerfile: deploy/gateway.Dockerfile, target: '' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ghcr.io/isrky/smartboard-fleet-management/${{ matrix.image }}:${{ github.sha }}
+            ghcr.io/isrky/smartboard-fleet-management/${{ matrix.image }}:main
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_HOST != ''
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read # the server pulls the images with this job's token
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Run deploy/deploy.sh on the server
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.DEPLOY_HOST }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # the key's forced command runs deploy.sh with this sha; it never gets a shell. The job token
+          # goes on stdin so the server can pull from GHCR without storing a credential.
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "root@$HOST" "$GITHUB_SHA" <<< "$GH_TOKEN"
+      - name: Check the public site
+        run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null https://tebesir.isrky.dev/login
