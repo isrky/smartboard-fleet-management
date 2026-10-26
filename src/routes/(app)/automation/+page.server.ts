@@ -19,6 +19,7 @@ import {
 	type JobTarget
 } from '$lib/server/db/schema';
 import { authorize, can, schoolFilter, type Scope } from '$lib/server/rbac';
+import { loadSchedules, scheduleActions } from '$lib/server/schedules/page';
 import { targetOptions } from '$lib/server/software/queries';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -52,23 +53,22 @@ async function loadManageable(scope: Scope, id: string) {
 	return row;
 }
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async (event) => {
+	const { locals, url } = event;
 	const scope = authorize(locals, 'view');
 	const canManage = can(scope, 'manage_alerts');
-	const [rows, targets] = await Promise.all([
+	const [rows, targets, schedules] = await Promise.all([
 		db
 			.select()
 			.from(automation)
 			.where(scope.schoolIds ? schoolFilter(scope, automation.schoolId) : undefined)
 			.orderBy(asc(automation.nextRunAt)),
-		targetOptions(scope)
+		targetOptions(scope),
+		loadSchedules(event)
 	]);
 
 	const schoolNames = new Map(targets.schools.map((s) => [s.id, s.name]));
 	const groupNames = new Map(targets.groups.map((g) => [g.id, g.name]));
-	const manageableSchoolIds = targets.schools
-		.map((s) => s.id)
-		.filter((id) => canManageFor(scope, id));
 	const kinds = commandKinds.filter(
 		(k) =>
 			k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
@@ -90,6 +90,10 @@ export const load: PageServerLoad = async ({ locals }) => {
 	]);
 
 	return {
+		tab:
+			url.searchParams.get('tab') === 'schedules'
+				? ('schedules' as const)
+				: ('automations' as const),
 		automations: rows.map((row) => {
 			const groupId = row.target.groupIds?.length === 1 ? row.target.groupIds[0] : null;
 			const schoolId = row.target.schoolIds?.length === 1 ? row.target.schoolIds[0] : null;
@@ -123,12 +127,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 			};
 		}),
 		targets,
-		manageableSchoolIds,
-		canManageGlobal: canManageFor(scope, null),
 		canManage,
 		kinds,
 		scripts,
-		releases
+		releases,
+		...schedules
 	};
 };
 
@@ -283,6 +286,9 @@ export const actions: Actions = {
 		return { deleted: id };
 	},
 
+	scheduleSave: (event) => scheduleActions.save(event),
+	scheduleToggle: (event) => scheduleActions.toggle(event),
+	scheduleDelete: (event) => scheduleActions.delete(event),
 	run: async (event) => {
 		const scope = authorize(event.locals, 'manage_alerts');
 		const fd = await event.request.formData();

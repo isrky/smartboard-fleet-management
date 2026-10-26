@@ -1,7 +1,6 @@
 <script lang="ts">
 	import {
 		Bell,
-		CalendarClock,
 		CirclePlus,
 		FileCode,
 		History,
@@ -43,7 +42,6 @@
 			| '/software'
 			| '/scripts'
 			| '/alerts'
-			| '/schedules'
 			| '/enrollment'
 			| '/audit'
 			| '/settings';
@@ -69,8 +67,7 @@
 				{ href: '/automation', label: m.nav_automation, icon: Repeat },
 				{ href: '/software', label: m.nav_software, icon: Package },
 				{ href: '/scripts', label: m.nav_scripts, icon: FileCode },
-				{ href: '/alerts', label: m.nav_alerts, icon: Bell, badge: data.openAlerts },
-				{ href: '/schedules', label: m.nav_schedules, icon: CalendarClock }
+				{ href: '/alerts', label: m.nav_alerts, icon: Bell, badge: data.openAlerts }
 			]
 		},
 		{

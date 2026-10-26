@@ -22,7 +22,8 @@
 		schools,
 		groups,
 		canManageGlobal,
-		today
+		today,
+		action = '?/save'
 	}: {
 		/** Schools the user may target. */
 		schools: SchoolOption[];
@@ -30,6 +31,8 @@
 		groups: GroupOption[];
 		canManageGlobal: boolean;
 		today: string;
+		/** Form action URL; the dialog is reused under the automation route's schedule action. */
+		action?: string;
 	} = $props();
 
 	const uid = $props.id();
@@ -89,7 +92,7 @@
 
 		<form
 			method="POST"
-			action="?/save"
+			{action}
 			class="mt-3"
 			use:enhance={({ cancel }) => {
 				if (problems.length) {

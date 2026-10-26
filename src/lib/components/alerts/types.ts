@@ -70,3 +70,24 @@ export type GroupOption = {
 	schoolId: string | null;
 	schoolName: string | null;
 };
+
+export type ScheduleBoardOption = {
+	id: string;
+	name: string;
+	schoolName: string;
+	roomName: string | null;
+};
+
+/** Mirror of the server's EffectiveSchedule with a serialisable shape. */
+export type EffectiveScheduleView = {
+	device: {
+		id: string;
+		name: string;
+		schoolName: string;
+		roomName: string | null;
+		status: 'online' | 'offline';
+	};
+	groups: { id: string; name: string }[];
+	winner: { id: string; name: string; tier: ScheduleView['tier']; schedule: PowerSchedule } | null;
+	shadowed: { id: string; name: string; tier: ScheduleView['tier'] }[];
+};

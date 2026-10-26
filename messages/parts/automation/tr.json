@@ -1,7 +1,9 @@
 {
 	"nav_automation": "Otomasyonlar",
 	"automation_title": "Otomasyonlar",
-	"automation_subtitle": "Zamanlanmış tekrarlayan komutlar",
+	"automation_subtitle": "Zamanlanmış tekrarlayan komutlar ve güç takvimleri",
+	"automation_tab_commands": "Komut otomasyonları",
+	"automation_tab_schedules": "Güç takvimleri",
 	"automation_new": "Yeni otomasyon",
 	"automation_strip_total": "Otomasyon",
 	"automation_strip_enabled": "Etkin",

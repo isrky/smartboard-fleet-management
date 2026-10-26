@@ -1,7 +1,9 @@
 {
 	"nav_automation": "Automation",
 	"automation_title": "Automation",
-	"automation_subtitle": "Recurring commands that run on a schedule",
+	"automation_subtitle": "Recurring commands and power schedules",
+	"automation_tab_commands": "Command automations",
+	"automation_tab_schedules": "Power schedules",
 	"automation_new": "New automation",
 	"automation_strip_total": "Automations",
 	"automation_strip_enabled": "Enabled",
