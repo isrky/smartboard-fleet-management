@@ -161,6 +161,7 @@
 			if (phase.name !== 'connected') return;
 			if (r === null) {
 				qualityMode = previous;
+				quality?.setMode(previous, performance.now());
 				try {
 					localStorage.setItem(QUALITY_KEY, previous);
 				} catch {
