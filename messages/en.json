@@ -639,7 +639,6 @@
 	"devices_rd_q_speed": "Speed",
 	"devices_rd_q_balanced": "Balanced",
 	"devices_rd_q_quality": "Quality",
-	"devices_rd_q_experimental": "Experimental",
 	"devices_rd_q_level": "Auto · {level}/5",
 	"devices_rd_q_level_hint": "Picture quality adapts to the connection: 1 is fastest, 5 is sharpest.",
 	"devices_rd_reconnecting": "Reconnecting… ({attempt}/{max})",

@@ -2,9 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	createQualityController,
 	DEFAULT_LEVEL,
-	depthForMode,
-	EXPERIMENTAL_DEPTH,
-	EXPERIMENTAL_SETTINGS,
 	levelForMode,
 	LEVELS,
 	LOW_SCALE,
@@ -128,41 +125,36 @@ describe('levelForMode', () => {
 		expect(levelForMode('auto', 1)).toBe(1);
 		expect(levelForMode('auto', 99)).toBe(MAX_LEVEL);
 	});
-});
 
-describe('experimental mode', () => {
-	it('reuses the low resolution but spends less CPU on compression', () => {
-		expect(levelForMode('experimental')).toBe(0);
-		expect(scaleForLevel(levelForMode('experimental'))).toBe(LOW_SCALE);
-		expect(settingsForMode('experimental', 0)).toEqual(EXPERIMENTAL_SETTINGS);
-		expect(EXPERIMENTAL_SETTINGS.compression).toBeLessThan(LEVELS[0].compression);
-		expect(depthForMode('experimental')).toBe(EXPERIMENTAL_DEPTH);
-	});
-
-	it('leaves the other modes on the ladder and the default depth', () => {
-		expect(depthForMode('auto')).toBeNull();
-		expect(depthForMode('speed')).toBeNull();
+	it('keeps fixed modes on the ladder', () => {
 		expect(settingsForMode('speed', 0)).toEqual(LEVELS[0]);
 		expect(settingsForMode('quality', MAX_LEVEL)).toEqual(LEVELS[MAX_LEVEL]);
-	});
-
-	it('never adapts in the experimental mode', () => {
-		const { ctl } = make('experimental');
-		expect(ctl.level).toBe(0);
-		for (let t = 10_000; t < 60_000; t += 4000) update(ctl, t, 2000);
-		expect(ctl.level).toBe(0);
 	});
 });
 
 describe('isRetryableClose', () => {
-	it('retries network drops only', () => {
+	it('retries transient network and board-side drops only', () => {
 		expect(isRetryableClose(1006, '')).toBe(true);
 		expect(isRetryableClose(1011, 'agent gone')).toBe(true);
+		expect(isRetryableClose(1011, 'device disconnected')).toBe(true);
+		expect(isRetryableClose(1012, 'gateway restarting')).toBe(true);
+		// The agent/gateway end a session with a normal close code when x11vnc stops; a fresh
+		// session starts a new x11vnc, so these are worth retrying.
+		expect(isRetryableClose(1000, 'vnc_closed')).toBe(true);
+		expect(isRetryableClose(1000, 'vnc_error')).toBe(true);
+		expect(isRetryableClose(1000, 'agent_disconnected')).toBe(true);
+		expect(isRetryableClose(4500, 'vnc_unavailable')).toBe(true);
+	});
+
+	it('never retries a deliberate or permanent end', () => {
 		expect(isRetryableClose(1000, '')).toBe(false);
 		expect(isRetryableClose(1000, 'user')).toBe(false);
+		expect(isRetryableClose(1000, 'browser_closed')).toBe(false);
+		expect(isRetryableClose(1000, 'shell_exited')).toBe(false);
 		expect(isRetryableClose(4404, '')).toBe(false);
 		expect(isRetryableClose(4409, '')).toBe(false);
 		expect(isRetryableClose(4500, 'consent denied')).toBe(false);
 		expect(isRetryableClose(1011, 'wayland_unsupported')).toBe(false);
+		expect(isRetryableClose(4500, 'no_display')).toBe(false);
 	});
 });

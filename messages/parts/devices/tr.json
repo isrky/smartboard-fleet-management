@@ -196,7 +196,6 @@
 	"devices_rd_q_speed": "Hız",
 	"devices_rd_q_balanced": "Dengeli",
 	"devices_rd_q_quality": "Kalite",
-	"devices_rd_q_experimental": "Deneysel",
 	"devices_rd_q_level": "Otomatik · {level}/5",
 	"devices_rd_q_level_hint": "Görüntü kalitesi bağlantıya göre ayarlanır: 1 en hızlı, 5 en net.",
 	"devices_rd_reconnecting": "Yeniden bağlanıyor… ({attempt}/{max})",
