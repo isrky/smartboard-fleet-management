@@ -12,10 +12,7 @@ const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:5173';
 const OUT = join(import.meta.dirname, '..', 'compare');
 mkdirSync(OUT, { recursive: true });
 
-const deviceId =
-	process.argv[2] ??
-	process.env.DEVICE_ID ??
-	'4eadf52d-4341-480d-bbcb-8aa2f5ccae4e';
+const deviceId = process.argv[2] ?? process.env.DEVICE_ID ?? '4eadf52d-4341-480d-bbcb-8aa2f5ccae4e';
 
 const browser = await chromium.launch();
 const phone = await browser.newContext({

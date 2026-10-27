@@ -87,8 +87,7 @@ export async function createCommands(
 	const deviceIds = await resolveTargets(db, opts.target, scope.schoolIds);
 	if (deviceIds.length === 0) throw new HttpError(400, 'No matching devices');
 
-	const isBulk =
-		deviceIds.length > 1 || !opts.target.deviceIds || opts.target.deviceIds.length > 1;
+	const isBulk = deviceIds.length > 1 || !opts.target.deviceIds || opts.target.deviceIds.length > 1;
 	const deadline = new Date(Date.now() + commandTtl[opts.kind]);
 
 	const rows = await db.transaction(async (tx) => {
@@ -126,9 +125,7 @@ export async function createCommands(
 	});
 
 	await Promise.all(
-		rows.map((r) =>
-			control({ type: 'command', commandId: r.id, deviceId: r.deviceId })
-		)
+		rows.map((r) => control({ type: 'command', commandId: r.id, deviceId: r.deviceId }))
 	);
 	return {
 		jobId: rows[0]?.jobId ?? null,

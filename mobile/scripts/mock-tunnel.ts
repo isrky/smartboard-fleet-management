@@ -96,13 +96,31 @@ function pixel(s: Socket, x: number, y: number, r: number, g: number, b: number)
 	s.frame[i + 3] = b;
 }
 
-function rect(s: Socket, x: number, y: number, w: number, h: number, r: number, g: number, b: number) {
+function rect(
+	s: Socket,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	r: number,
+	g: number,
+	b: number
+) {
 	for (let yy = y; yy < y + h; yy++) {
 		for (let xx = x; xx < x + w; xx++) pixel(s, xx, yy, r, g, b);
 	}
 }
 
-function text(s: Socket, value: string, x0: number, y0: number, scale: number, r: number, g: number, b: number) {
+function text(
+	s: Socket,
+	value: string,
+	x0: number,
+	y0: number,
+	scale: number,
+	r: number,
+	g: number,
+	b: number
+) {
 	let x = x0;
 	for (const char of value.toUpperCase()) {
 		const glyph = FONT[char] ?? FONT[' '];
@@ -154,7 +172,7 @@ function drawScene(s: Socket) {
 	rect(s, x - 2, y - 2, 5, 5, 0xef, 0xcf, 0x59);
 }
 
-function serverInit(s: Socket) {
+function serverInit() {
 	const name = Buffer.from('Tebesir mock tunnel', 'utf8');
 	const msg = Buffer.alloc(24 + name.length);
 	msg.writeUInt16BE(W, 0);
@@ -212,7 +230,15 @@ function sendPointerRegion(ws: WS) {
 	const minY = Math.max(0, Math.min(ws.data.pointer.y, ws.data.lastPointer.y) - size / 2);
 	const maxX = Math.min(W, Math.max(ws.data.pointer.x, ws.data.lastPointer.x) + size / 2);
 	const maxY = Math.min(H, Math.max(ws.data.pointer.y, ws.data.lastPointer.y) + size / 2);
-	ws.send(framebufferMessage(ws.data, Math.floor(minX), Math.floor(minY), Math.ceil(maxX - minX), Math.ceil(maxY - minY)));
+	ws.send(
+		framebufferMessage(
+			ws.data,
+			Math.floor(minX),
+			Math.floor(minY),
+			Math.ceil(maxX - minX),
+			Math.ceil(maxY - minY)
+		)
+	);
 	ws.data.lastPointer = { ...ws.data.pointer };
 	ws.data.lastSent = Date.now();
 }
@@ -242,7 +268,7 @@ function pumpVnc(ws: WS) {
 		}
 		if (s.stage === 'clientinit') {
 			if (!consume(s, 1)) return;
-			ws.send(serverInit(s));
+			ws.send(serverInit());
 			s.stage = 'ready';
 			sendFull(ws);
 			continue;
@@ -305,7 +331,7 @@ const banner =
 	'\x1b[2mBu kabuk gerçek bir tahtaya bağlı değil; RFB/PTY aktarımını test eder.\x1b[0m\r\n' +
 	'\x1b[2mKomutlar: \x1b[0mhelp, ls, whoami, uname -a, colors, top, clear, exit\r\n\r\n';
 
-function ptyBanner(s: Socket) {
+function ptyBanner() {
 	return banner + PROMPT;
 }
 
@@ -391,7 +417,14 @@ const server = Bun.serve<Socket>({
 	fetch(req, srv) {
 		const url = new URL(req.url);
 		const kind = url.searchParams.get('kind');
-		if (!srv.upgrade(req, { data: { ...createSocket(), mode: kind === 'pty' ? 'pty' : kind === 'vnc' ? 'vnc' : 'unknown' } })) {
+		if (
+			!srv.upgrade(req, {
+				data: {
+					...createSocket(),
+					mode: kind === 'pty' ? 'pty' : kind === 'vnc' ? 'vnc' : 'unknown'
+				}
+			})
+		) {
 			return new Response('websocket upgrade required', { status: 426 });
 		}
 		return undefined;
@@ -402,11 +435,12 @@ const server = Bun.serve<Socket>({
 			if (ws.data.mode === 'vnc') {
 				ws.send(Buffer.from('RFB 003.008\n', 'ascii'));
 			} else if (ws.data.mode === 'pty') {
-				ws.send(ptyBanner(ws.data));
+				ws.send(ptyBanner());
 			}
 		},
 		message(ws, message) {
-			const bytes = typeof message === 'string' ? Buffer.from(message, 'utf8') : Buffer.from(message);
+			const bytes =
+				typeof message === 'string' ? Buffer.from(message, 'utf8') : Buffer.from(message);
 			if (ws.data.mode === 'vnc') {
 				ws.data.buffer = Buffer.concat([ws.data.buffer, bytes]);
 				pumpVnc(ws as never);

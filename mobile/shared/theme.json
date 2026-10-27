@@ -1,169 +1,169 @@
 {
-  "generatedFrom": "src/routes/layout.css",
-  "themes": {
-    "tebesir": [
-      {
-        "name": "base-100",
-        "hex": "#FAFCFC"
-      },
-      {
-        "name": "base-200",
-        "hex": "#EFF5F4"
-      },
-      {
-        "name": "base-300",
-        "hex": "#DDE5E4"
-      },
-      {
-        "name": "base-content",
-        "hex": "#142223"
-      },
-      {
-        "name": "primary",
-        "hex": "#19604E"
-      },
-      {
-        "name": "primary-content",
-        "hex": "#F2FBF8"
-      },
-      {
-        "name": "secondary",
-        "hex": "#516C84"
-      },
-      {
-        "name": "secondary-content",
-        "hex": "#F6F9FC"
-      },
-      {
-        "name": "accent",
-        "hex": "#EFCF59"
-      },
-      {
-        "name": "accent-content",
-        "hex": "#302504"
-      },
-      {
-        "name": "neutral",
-        "hex": "#1B302B"
-      },
-      {
-        "name": "neutral-content",
-        "hex": "#EBF4F2"
-      },
-      {
-        "name": "info",
-        "hex": "#0C82BF"
-      },
-      {
-        "name": "info-content",
-        "hex": "#F3FAFF"
-      },
-      {
-        "name": "success",
-        "hex": "#26894C"
-      },
-      {
-        "name": "success-content",
-        "hex": "#F4FAF5"
-      },
-      {
-        "name": "warning",
-        "hex": "#EFA831"
-      },
-      {
-        "name": "warning-content",
-        "hex": "#362207"
-      },
-      {
-        "name": "error",
-        "hex": "#CC3333"
-      },
-      {
-        "name": "error-content",
-        "hex": "#FFF6F5"
-      }
-    ],
-    "karatahta": [
-      {
-        "name": "base-100",
-        "hex": "#16241F"
-      },
-      {
-        "name": "base-200",
-        "hex": "#0E1A16"
-      },
-      {
-        "name": "base-300",
-        "hex": "#07110D"
-      },
-      {
-        "name": "base-content",
-        "hex": "#E9E8DF"
-      },
-      {
-        "name": "primary",
-        "hex": "#74CCA9"
-      },
-      {
-        "name": "primary-content",
-        "hex": "#081D16"
-      },
-      {
-        "name": "secondary",
-        "hex": "#8BAFCF"
-      },
-      {
-        "name": "secondary-content",
-        "hex": "#0A1723"
-      },
-      {
-        "name": "accent",
-        "hex": "#F2D76C"
-      },
-      {
-        "name": "accent-content",
-        "hex": "#2B2001"
-      },
-      {
-        "name": "neutral",
-        "hex": "#2A3934"
-      },
-      {
-        "name": "neutral-content",
-        "hex": "#E9E8DF"
-      },
-      {
-        "name": "info",
-        "hex": "#58B1EB"
-      },
-      {
-        "name": "info-content",
-        "hex": "#031826"
-      },
-      {
-        "name": "success",
-        "hex": "#5BCC80"
-      },
-      {
-        "name": "success-content",
-        "hex": "#061B0D"
-      },
-      {
-        "name": "warning",
-        "hex": "#FAC053"
-      },
-      {
-        "name": "warning-content",
-        "hex": "#2D1B00"
-      },
-      {
-        "name": "error",
-        "hex": "#FA7067"
-      },
-      {
-        "name": "error-content",
-        "hex": "#290B09"
-      }
-    ]
-  }
+	"generatedFrom": "src/routes/layout.css",
+	"themes": {
+		"tebesir": [
+			{
+				"name": "base-100",
+				"hex": "#FAFCFC"
+			},
+			{
+				"name": "base-200",
+				"hex": "#EFF5F4"
+			},
+			{
+				"name": "base-300",
+				"hex": "#DDE5E4"
+			},
+			{
+				"name": "base-content",
+				"hex": "#142223"
+			},
+			{
+				"name": "primary",
+				"hex": "#19604E"
+			},
+			{
+				"name": "primary-content",
+				"hex": "#F2FBF8"
+			},
+			{
+				"name": "secondary",
+				"hex": "#516C84"
+			},
+			{
+				"name": "secondary-content",
+				"hex": "#F6F9FC"
+			},
+			{
+				"name": "accent",
+				"hex": "#EFCF59"
+			},
+			{
+				"name": "accent-content",
+				"hex": "#302504"
+			},
+			{
+				"name": "neutral",
+				"hex": "#1B302B"
+			},
+			{
+				"name": "neutral-content",
+				"hex": "#EBF4F2"
+			},
+			{
+				"name": "info",
+				"hex": "#0C82BF"
+			},
+			{
+				"name": "info-content",
+				"hex": "#F3FAFF"
+			},
+			{
+				"name": "success",
+				"hex": "#26894C"
+			},
+			{
+				"name": "success-content",
+				"hex": "#F4FAF5"
+			},
+			{
+				"name": "warning",
+				"hex": "#EFA831"
+			},
+			{
+				"name": "warning-content",
+				"hex": "#362207"
+			},
+			{
+				"name": "error",
+				"hex": "#CC3333"
+			},
+			{
+				"name": "error-content",
+				"hex": "#FFF6F5"
+			}
+		],
+		"karatahta": [
+			{
+				"name": "base-100",
+				"hex": "#16241F"
+			},
+			{
+				"name": "base-200",
+				"hex": "#0E1A16"
+			},
+			{
+				"name": "base-300",
+				"hex": "#07110D"
+			},
+			{
+				"name": "base-content",
+				"hex": "#E9E8DF"
+			},
+			{
+				"name": "primary",
+				"hex": "#74CCA9"
+			},
+			{
+				"name": "primary-content",
+				"hex": "#081D16"
+			},
+			{
+				"name": "secondary",
+				"hex": "#8BAFCF"
+			},
+			{
+				"name": "secondary-content",
+				"hex": "#0A1723"
+			},
+			{
+				"name": "accent",
+				"hex": "#F2D76C"
+			},
+			{
+				"name": "accent-content",
+				"hex": "#2B2001"
+			},
+			{
+				"name": "neutral",
+				"hex": "#2A3934"
+			},
+			{
+				"name": "neutral-content",
+				"hex": "#E9E8DF"
+			},
+			{
+				"name": "info",
+				"hex": "#58B1EB"
+			},
+			{
+				"name": "info-content",
+				"hex": "#031826"
+			},
+			{
+				"name": "success",
+				"hex": "#5BCC80"
+			},
+			{
+				"name": "success-content",
+				"hex": "#061B0D"
+			},
+			{
+				"name": "warning",
+				"hex": "#FAC053"
+			},
+			{
+				"name": "warning-content",
+				"hex": "#2D1B00"
+			},
+			{
+				"name": "error",
+				"hex": "#FA7067"
+			},
+			{
+				"name": "error-content",
+				"hex": "#290B09"
+			}
+		]
+	}
 }

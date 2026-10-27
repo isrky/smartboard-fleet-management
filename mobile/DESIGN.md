@@ -13,20 +13,20 @@ Shared sources:
 
 ## Component mapping
 
-| Web (daisyUI) | Android | iOS |
-|---|---|---|
-| `rounded-box border border-base-300` | `WebPanel` / `WebSection` | `WebPanel` / `WebSection` |
-| `tabs tabs-border` + icon | `WebTabBar` | `WebTabBar` |
-| `grid … border-base-300` definition strip | `WebStatusStrip` | `WebStatusStrip` |
-| `btn btn-sm` / `btn-primary` | `WebButton` | `WebButton` |
-| `toggle toggle-sm` + label | `WebToggle` | `WebToggle` |
-| `select select-sm` | `WebSelect` | `WebSelect` |
-| `alert alert-soft` | `WebAlert` | `WebAlert` |
-| `badge badge-ghost` / `badge-soft` | `WebBadge` | `WebBadge` |
-| `radial-progress` gauge | `WebGauge` | `WebGauge` |
-| `text-xs text-base-content/70` notice | `WebNotice` | `WebNotice` |
-| empty state (`px-3 py-10 text-center`) | `WebEmpty` | `WebEmpty` |
-| `dl grid grid-cols-[9rem_1fr]` | `WebKVRow` | `WebKVRows` |
+| Web (daisyUI)                             | Android                   | iOS                       |
+| ----------------------------------------- | ------------------------- | ------------------------- |
+| `rounded-box border border-base-300`      | `WebPanel` / `WebSection` | `WebPanel` / `WebSection` |
+| `tabs tabs-border` + icon                 | `WebTabBar`               | `WebTabBar`               |
+| `grid … border-base-300` definition strip | `WebStatusStrip`          | `WebStatusStrip`          |
+| `btn btn-sm` / `btn-primary`              | `WebButton`               | `WebButton`               |
+| `toggle toggle-sm` + label                | `WebToggle`               | `WebToggle`               |
+| `select select-sm`                        | `WebSelect`               | `WebSelect`               |
+| `alert alert-soft`                        | `WebAlert`                | `WebAlert`                |
+| `badge badge-ghost` / `badge-soft`        | `WebBadge`                | `WebBadge`                |
+| `radial-progress` gauge                   | `WebGauge`                | `WebGauge`                |
+| `text-xs text-base-content/70` notice     | `WebNotice`               | `WebNotice`               |
+| empty state (`px-3 py-10 text-center`)    | `WebEmpty`                | `WebEmpty`                |
+| `dl grid grid-cols-[9rem_1fr]`            | `WebKVRow`                | `WebKVRows`               |
 
 Rules:
 
@@ -44,22 +44,22 @@ Rules:
 
 ## Web page → mobile file map
 
-| Web page | Android | iOS |
-|---|---|---|
-| `login/+page.svelte` | `ui/LoginScreen.kt` | `LoginView.swift` |
-| `(app)/+page.svelte` (dashboard) | `ui/OverviewScreen.kt` | `OverviewView.swift` |
-| `(app)/devices/+page.svelte` | `ui/BoardsScreen.kt` | `BoardsAlertsViews.swift` (`BoardsView`) |
-| `(app)/alerts/+page.svelte` | `ui/AlertsScreen.kt`, `ui/AlertsAdminScreen.kt` | `AlertsAdminView.swift`, `BoardsAlertsViews.swift` |
-| `(app)/automation/+page.svelte` | `ui/AutomationAdminScreen.kt` | `AutomationAdminView.swift` |
-| `(app)/schedules/+page.svelte` | `ui/AutomationAdminScreen.kt` (power tab) | `AutomationAdminView.swift` (power tab) |
-| `(app)/schools/+page.svelte` | `ui/SchoolsAdminScreen.kt` | `SchoolAdminViews.swift` |
-| `(app)/software/+page.svelte` | `ui/SoftwareScreen.kt` | `SoftwareAdminView.swift` |
-| `(app)/scripts/+page.svelte` | `ui/ScriptEditorScreen.kt`, `ui/MoreScreens.kt` | `ScriptAdminViews.swift` |
-| `(app)/jobs/+page.svelte` | `ui/MoreScreens.kt` | `MoreViews.swift` |
-| `(app)/audit/+page.svelte` | `ui/MoreScreens.kt` | `MoreViews.swift` |
-| `(app)/enrollment/+page.svelte` | `ui/EnrollmentScreen.kt` | `EnrollmentView.swift` |
-| `(app)/settings/+page.svelte` | `ui/SettingsScreen.kt` | `SettingsView.swift` |
-| shell / navigation | `MainActivity.kt` | `App.swift` + `MoreViews.swift` |
+| Web page                         | Android                                         | iOS                                                |
+| -------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| `login/+page.svelte`             | `ui/LoginScreen.kt`                             | `LoginView.swift`                                  |
+| `(app)/+page.svelte` (dashboard) | `ui/OverviewScreen.kt`                          | `OverviewView.swift`                               |
+| `(app)/devices/+page.svelte`     | `ui/BoardsScreen.kt`                            | `BoardsAlertsViews.swift` (`BoardsView`)           |
+| `(app)/alerts/+page.svelte`      | `ui/AlertsScreen.kt`, `ui/AlertsAdminScreen.kt` | `AlertsAdminView.swift`, `BoardsAlertsViews.swift` |
+| `(app)/automation/+page.svelte`  | `ui/AutomationAdminScreen.kt`                   | `AutomationAdminView.swift`                        |
+| `(app)/schedules/+page.svelte`   | `ui/AutomationAdminScreen.kt` (power tab)       | `AutomationAdminView.swift` (power tab)            |
+| `(app)/schools/+page.svelte`     | `ui/SchoolsAdminScreen.kt`                      | `SchoolAdminViews.swift`                           |
+| `(app)/software/+page.svelte`    | `ui/SoftwareScreen.kt`                          | `SoftwareAdminView.swift`                          |
+| `(app)/scripts/+page.svelte`     | `ui/ScriptEditorScreen.kt`, `ui/MoreScreens.kt` | `ScriptAdminViews.swift`                           |
+| `(app)/jobs/+page.svelte`        | `ui/MoreScreens.kt`                             | `MoreViews.swift`                                  |
+| `(app)/audit/+page.svelte`       | `ui/MoreScreens.kt`                             | `MoreViews.swift`                                  |
+| `(app)/enrollment/+page.svelte`  | `ui/EnrollmentScreen.kt`                        | `EnrollmentView.swift`                             |
+| `(app)/settings/+page.svelte`    | `ui/SettingsScreen.kt`                          | `SettingsView.swift`                               |
+| shell / navigation               | `MainActivity.kt`                               | `App.swift` + `MoreViews.swift`                    |
 
 Device detail, remote desktop and terminal are already ported — do not regress them.
 

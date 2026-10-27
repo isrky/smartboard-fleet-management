@@ -1,16 +1,27 @@
 // Extended mobile API: everything the native apps need beyond the read-only first pass.
 // This file deliberately avoids SvelteKit-only modules ($lib aliases, $env, form actions) and
 // talks to the same database/RBAC/audit helpers as the console.
-import { and, asc, count, desc, eq, gt, gte, ilike, inArray, isNull, ne, or, sql as dsql } from 'drizzle-orm';
+import {
+	and,
+	asc,
+	count,
+	desc,
+	eq,
+	gt,
+	gte,
+	ilike,
+	inArray,
+	isNull,
+	ne,
+	or,
+	sql as dsql,
+	type AnyColumn
+} from 'drizzle-orm';
 import { hashPassword } from 'better-auth/crypto';
 import { commandArgs, commandKinds, powerSchedule, type CommandKind } from '../../src/lib/protocol';
 import { renderInstallScript } from '../../src/lib/server/admin/install-script';
 import { applyEtaRoom } from '../../src/lib/server/core/eta';
-import {
-	enrollCode,
-	normalizeEnrollToken,
-	sha256Hex
-} from '../../src/lib/server/core/crypto';
+import { enrollCode, normalizeEnrollToken, sha256Hex } from '../../src/lib/server/core/crypto';
 import { getAgentSettings, setAgentSettings } from '../../src/lib/server/core/settings';
 import { nextRun } from '../../src/lib/server/automation/schedule';
 import { createCommands, privilegedKinds } from './commands';
@@ -61,11 +72,14 @@ function bool(value: unknown): boolean {
 
 function strArray(value: unknown, max = 200): string[] {
 	return Array.isArray(value)
-		? [...new Set(value.filter((v): v is string => typeof v === 'string' && UUID.test(v)))].slice(0, max)
+		? [...new Set(value.filter((v): v is string => typeof v === 'string' && UUID.test(v)))].slice(
+				0,
+				max
+			)
 		: [];
 }
 
-function schoolWhere(scope: Scope, column: any) {
+function schoolWhere(scope: Scope, column: AnyColumn) {
 	if (scope.schoolIds === null) return undefined;
 	if (scope.schoolIds.length === 0) return dsql`false`;
 	return inArray(column, scope.schoolIds);
@@ -105,7 +119,9 @@ async function ensureSchool(scope: Scope, schoolId: string) {
 
 async function pushConfig(deviceIds?: string[]) {
 	try {
-		await control(deviceIds && deviceIds.length ? { type: 'config', deviceIds } : { type: 'config' });
+		await control(
+			deviceIds && deviceIds.length ? { type: 'config', deviceIds } : { type: 'config' }
+		);
 	} catch {
 		// best effort
 	}
@@ -126,7 +142,13 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 		const name = text(input.name, 80);
 		if (!name || name.length > 80) fail(400, 'invalid_name');
 		await db.update(schema.device).set({ name }).where(eq(schema.device.id, device.id));
-		await audit(scope, ip, 'device.rename', { type: 'device', id: device.id }, { from: device.name, to: name });
+		await audit(
+			scope,
+			ip,
+			'device.rename',
+			{ type: 'device', id: device.id },
+			{ from: device.name, to: name }
+		);
 		return { ok: true };
 	}
 
@@ -143,7 +165,13 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 			if (!room) fail(400, 'invalid_room');
 		}
 		await db.update(schema.device).set({ roomId }).where(eq(schema.device.id, device.id));
-		await audit(scope, ip, 'device.move', { type: 'device', id: device.id }, { from: device.roomId, to: roomId });
+		await audit(
+			scope,
+			ip,
+			'device.move',
+			{ type: 'device', id: device.id },
+			{ from: device.roomId, to: roomId }
+		);
 		return { ok: true };
 	}
 
@@ -157,13 +185,18 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 					.where(
 						and(
 							inArray(schema.deviceGroup.id, ids),
-							or(isNull(schema.deviceGroup.schoolId), eq(schema.deviceGroup.schoolId, device.schoolId))
+							or(
+								isNull(schema.deviceGroup.schoolId),
+								eq(schema.deviceGroup.schoolId, device.schoolId)
+							)
 						)
 					)
 			: [];
 		if (allowed.length !== ids.length) fail(400, 'invalid_group');
 		await db.transaction(async (tx) => {
-			await tx.delete(schema.deviceGroupMember).where(eq(schema.deviceGroupMember.deviceId, device.id));
+			await tx
+				.delete(schema.deviceGroupMember)
+				.where(eq(schema.deviceGroupMember.deviceId, device.id));
 			if (allowed.length)
 				await tx
 					.insert(schema.deviceGroupMember)
@@ -177,7 +210,10 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 	if (action === 'notes') {
 		if (!can(scope, 'manage_school', device.schoolId)) fail(403, 'Forbidden');
 		const notes = text(input.notes, 4000);
-		await db.update(schema.device).set({ notes: notes || null }).where(eq(schema.device.id, device.id));
+		await db
+			.update(schema.device)
+			.set({ notes: notes || null })
+			.where(eq(schema.device.id, device.id));
 		await audit(scope, ip, 'device.notes', { type: 'device', id: device.id });
 		return { ok: true };
 	}
@@ -186,12 +222,18 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 		if (!can(scope, 'manage_school', device.schoolId)) fail(403, 'Forbidden');
 		const result = await applyEtaRoom(db as never, device.id, { overwrite: true });
 		if (!result) fail(400, 'eta_unavailable');
-		await audit(scope, ip, 'device.move', { type: 'device', id: device.id }, {
-			from: device.roomId,
-			to: result.roomId,
-			source: 'eta_kayit',
-			roomCreated: result.created
-		});
+		await audit(
+			scope,
+			ip,
+			'device.move',
+			{ type: 'device', id: device.id },
+			{
+				from: device.roomId,
+				to: result.roomId,
+				source: 'eta_kayit',
+				roomCreated: result.created
+			}
+		);
 		return { ok: true, roomId: result.roomId };
 	}
 
@@ -215,8 +257,16 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 				)
 				.returning({ id: schema.command.id, deviceId: schema.command.deviceId });
 		});
-		await Promise.all(cancelled.map((c) => control({ type: 'cancel', commandId: c.id, deviceId: c.deviceId })));
-		await audit(scope, ip, 'device.revoke', { type: 'device', id: device.id }, { cancelled: cancelled.length });
+		await Promise.all(
+			cancelled.map((c) => control({ type: 'cancel', commandId: c.id, deviceId: c.deviceId }))
+		);
+		await audit(
+			scope,
+			ip,
+			'device.revoke',
+			{ type: 'device', id: device.id },
+			{ cancelled: cancelled.length }
+		);
 		return { ok: true };
 	}
 
@@ -237,7 +287,13 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 			.returning({ id: schema.command.id, kind: schema.command.kind });
 		if (!row) fail(409, 'not_cancellable');
 		await control({ type: 'cancel', commandId: row.id, deviceId: device.id });
-		await audit(scope, ip, 'command.cancel', { type: 'command', id: row.id }, { deviceId: device.id, kind: row.kind });
+		await audit(
+			scope,
+			ip,
+			'command.cancel',
+			{ type: 'command', id: row.id },
+			{ deviceId: device.id, kind: row.kind }
+		);
 		return { ok: true };
 	}
 
@@ -248,10 +304,22 @@ async function deviceAction(scope: Scope, deviceId: string, req: Request) {
 		const [row] = await db
 			.update(schema.alert)
 			.set({ status: 'acknowledged', acknowledgedAt: new Date(), acknowledgedBy: scope.userId })
-			.where(and(eq(schema.alert.id, alertId), eq(schema.alert.deviceId, device.id), eq(schema.alert.status, 'open')))
+			.where(
+				and(
+					eq(schema.alert.id, alertId),
+					eq(schema.alert.deviceId, device.id),
+					eq(schema.alert.status, 'open')
+				)
+			)
 			.returning({ id: schema.alert.id });
 		if (!row) fail(409, 'not_open');
-		await audit(scope, ip, 'alert.acknowledge', { type: 'alert', id: row.id }, { deviceId: device.id });
+		await audit(
+			scope,
+			ip,
+			'alert.acknowledge',
+			{ type: 'alert', id: row.id },
+			{ deviceId: device.id }
+		);
 		await publishEvent({
 			type: 'alert',
 			alertId: row.id,
@@ -285,7 +353,8 @@ async function jobAction(scope: Scope, jobId: string, req: Request, kind: 'retry
 		if (!can(scope, 'command')) fail(403, 'Forbidden');
 		const commandKind = job.kind as CommandKind;
 		if (!commandKinds.includes(commandKind)) fail(400, 'kind');
-		if (privilegedKinds.includes(commandKind) && !can(scope, 'manage_software')) fail(403, 'Forbidden');
+		if (privilegedKinds.includes(commandKind) && !can(scope, 'manage_software'))
+			fail(403, 'Forbidden');
 		const failed = await db
 			.selectDistinct({ id: schema.command.deviceId })
 			.from(schema.command)
@@ -310,10 +379,16 @@ async function jobAction(scope: Scope, jobId: string, req: Request, kind: 'retry
 			target: { deviceIds: failed.map((f) => f.id) },
 			name: job.name
 		});
-		await audit(scope, clientIp(req), 'job.retry', { type: 'job', id: job.id }, {
-			kind: commandKind,
-			count: result.count
-		});
+		await audit(
+			scope,
+			clientIp(req),
+			'job.retry',
+			{ type: 'job', id: job.id },
+			{
+				kind: commandKind,
+				count: result.count
+			}
+		);
 		return result;
 	}
 
@@ -321,7 +396,10 @@ async function jobAction(scope: Scope, jobId: string, req: Request, kind: 'retry
 	const scopedDevices = scope.schoolIds
 		? inArray(
 				schema.command.deviceId,
-				db.select({ id: schema.device.id }).from(schema.device).where(schoolWhere(scope, schema.device.schoolId))
+				db
+					.select({ id: schema.device.id })
+					.from(schema.device)
+					.where(schoolWhere(scope, schema.device.schoolId))
 			)
 		: undefined;
 	const cancelled = await db
@@ -336,8 +414,16 @@ async function jobAction(scope: Scope, jobId: string, req: Request, kind: 'retry
 		)
 		.returning({ id: schema.command.id, deviceId: schema.command.deviceId });
 	if (cancelled.length === 0) fail(400, 'nothing');
-	await Promise.all(cancelled.map((c) => control({ type: 'cancel', commandId: c.id, deviceId: c.deviceId })));
-	await audit(scope, clientIp(req), 'job.cancel', { type: 'job', id: job.id }, { count: cancelled.length });
+	await Promise.all(
+		cancelled.map((c) => control({ type: 'cancel', commandId: c.id, deviceId: c.deviceId }))
+	);
+	await audit(
+		scope,
+		clientIp(req),
+		'job.cancel',
+		{ type: 'job', id: job.id },
+		{ count: cancelled.length }
+	);
 	return { cancelled: cancelled.length };
 }
 
@@ -345,7 +431,10 @@ async function jobAction(scope: Scope, jobId: string, req: Request, kind: 'retry
 // Alert rules & channels
 // ---------------------------------------------------------------------------
 
-const KINDS: Record<string, { unit: boolean; usesDuration: boolean; min: number; max: number; defaultDuration: number }> = {
+const KINDS: Record<
+	string,
+	{ unit: boolean; usesDuration: boolean; min: number; max: number; defaultDuration: number }
+> = {
 	offline: { unit: false, usesDuration: true, min: 0, max: 0, defaultDuration: 10 },
 	disk_usage: { unit: true, usesDuration: true, min: 1, max: 100, defaultDuration: 15 },
 	cpu_usage: { unit: true, usesDuration: true, min: 1, max: 100, defaultDuration: 15 },
@@ -381,10 +470,15 @@ async function alertsMeta(scope: Scope) {
 		)
 		.orderBy(asc(schema.alertRule.name));
 
-	const channels = await db.select().from(schema.notificationChannel).orderBy(asc(schema.notificationChannel.name));
+	const channels = await db
+		.select()
+		.from(schema.notificationChannel)
+		.orderBy(asc(schema.notificationChannel.name));
 	const blocked = new Set<string>();
 	if (scope.schoolIds) {
-		const all = await db.select({ schoolId: schema.alertRule.schoolId, channelIds: schema.alertRule.channelIds }).from(schema.alertRule);
+		const all = await db
+			.select({ schoolId: schema.alertRule.schoolId, channelIds: schema.alertRule.channelIds })
+			.from(schema.alertRule);
 		for (const r of all) {
 			if (!can(scope, 'manage_alerts', r.schoolId)) for (const c of r.channelIds) blocked.add(c);
 		}
@@ -439,12 +533,18 @@ async function saveRule(scope: Scope, req: Request, ruleId?: string) {
 	if (input.schoolId && !schoolId) fail(400, 'schoolId');
 	if (!can(scope, 'manage_alerts', schoolId)) fail(403, 'Forbidden');
 	const threshold = meta.unit ? Number(input.threshold) : 0;
-	if (meta.unit && (!Number.isFinite(threshold) || threshold < meta.min || threshold > meta.max)) fail(400, 'threshold');
-	const durationMin = meta.usesDuration ? Math.floor(Number(input.durationMin ?? meta.defaultDuration)) : meta.defaultDuration;
+	if (meta.unit && (!Number.isFinite(threshold) || threshold < meta.min || threshold > meta.max))
+		fail(400, 'threshold');
+	const durationMin = meta.usesDuration
+		? Math.floor(Number(input.durationMin ?? meta.defaultDuration))
+		: meta.defaultDuration;
 	if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 1440) fail(400, 'duration');
 	const channelIds = strArray(input.channelIds, 20);
 	if (channelIds.length) {
-		const found = await db.select({ id: schema.notificationChannel.id }).from(schema.notificationChannel).where(inArray(schema.notificationChannel.id, channelIds));
+		const found = await db
+			.select({ id: schema.notificationChannel.id })
+			.from(schema.notificationChannel)
+			.where(inArray(schema.notificationChannel.id, channelIds));
 		if (found.length !== channelIds.length) fail(400, 'channels');
 		await assertChannelAssignable(scope, channelIds);
 	}
@@ -459,37 +559,73 @@ async function saveRule(scope: Scope, req: Request, ruleId?: string) {
 		enabled: bool(input.enabled)
 	};
 	if (ruleId) {
-		const [existing] = await db.select().from(schema.alertRule).where(eq(schema.alertRule.id, ruleId));
+		const [existing] = await db
+			.select()
+			.from(schema.alertRule)
+			.where(eq(schema.alertRule.id, ruleId));
 		if (!existing) fail(404, 'Not found');
 		if (!can(scope, 'manage_alerts', existing.schoolId)) fail(403, 'Forbidden');
 		await db.update(schema.alertRule).set(values).where(eq(schema.alertRule.id, ruleId));
-		await audit(scope, clientIp(req), 'alert_rule.update', { type: 'alert_rule', id: ruleId }, values);
+		await audit(
+			scope,
+			clientIp(req),
+			'alert_rule.update',
+			{ type: 'alert_rule', id: ruleId },
+			values
+		);
 		return { id: ruleId, created: false };
 	}
-	const [row] = await db.insert(schema.alertRule).values(values).returning({ id: schema.alertRule.id });
-	await audit(scope, clientIp(req), 'alert_rule.create', { type: 'alert_rule', id: row.id }, values);
+	const [row] = await db
+		.insert(schema.alertRule)
+		.values(values)
+		.returning({ id: schema.alertRule.id });
+	await audit(
+		scope,
+		clientIp(req),
+		'alert_rule.create',
+		{ type: 'alert_rule', id: row.id },
+		values
+	);
 	return { id: row.id, created: true };
 }
 
 async function toggleRule(scope: Scope, ruleId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
 	const input = await body(req);
-	const [existing] = await db.select().from(schema.alertRule).where(eq(schema.alertRule.id, ruleId));
+	const [existing] = await db
+		.select()
+		.from(schema.alertRule)
+		.where(eq(schema.alertRule.id, ruleId));
 	if (!existing) fail(404, 'Not found');
 	if (!can(scope, 'manage_alerts', existing.schoolId)) fail(403, 'Forbidden');
 	const enabled = bool(input.enabled);
 	await db.update(schema.alertRule).set({ enabled }).where(eq(schema.alertRule.id, ruleId));
-	await audit(scope, clientIp(req), enabled ? 'alert_rule.enable' : 'alert_rule.disable', { type: 'alert_rule', id: ruleId }, { name: existing.name });
+	await audit(
+		scope,
+		clientIp(req),
+		enabled ? 'alert_rule.enable' : 'alert_rule.disable',
+		{ type: 'alert_rule', id: ruleId },
+		{ name: existing.name }
+	);
 	return { id: ruleId, enabled };
 }
 
 async function deleteRule(scope: Scope, ruleId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
-	const [existing] = await db.select().from(schema.alertRule).where(eq(schema.alertRule.id, ruleId));
+	const [existing] = await db
+		.select()
+		.from(schema.alertRule)
+		.where(eq(schema.alertRule.id, ruleId));
 	if (!existing) fail(404, 'Not found');
 	if (!can(scope, 'manage_alerts', existing.schoolId)) fail(403, 'Forbidden');
 	await db.delete(schema.alertRule).where(eq(schema.alertRule.id, ruleId));
-	await audit(scope, clientIp(req), 'alert_rule.delete', { type: 'alert_rule', id: ruleId }, { name: existing.name, kind: existing.kind });
+	await audit(
+		scope,
+		clientIp(req),
+		'alert_rule.delete',
+		{ type: 'alert_rule', id: ruleId },
+		{ name: existing.name, kind: existing.kind }
+	);
 	return { id: ruleId };
 }
 
@@ -523,33 +659,67 @@ async function saveChannel(scope: Scope, req: Request, channelId?: string) {
 		config = { url };
 	}
 	if (channelId) {
-		const [existing] = await db.select().from(schema.notificationChannel).where(eq(schema.notificationChannel.id, channelId));
+		const [existing] = await db
+			.select()
+			.from(schema.notificationChannel)
+			.where(eq(schema.notificationChannel.id, channelId));
 		if (!existing) fail(404, 'Not found');
 		if (scope.schoolIds) {
-			const used = await db.select({ schoolId: schema.alertRule.schoolId }).from(schema.alertRule).where(dsql`${channelId}::uuid = any(${schema.alertRule.channelIds})`);
+			const used = await db
+				.select({ schoolId: schema.alertRule.schoolId })
+				.from(schema.alertRule)
+				.where(dsql`${channelId}::uuid = any(${schema.alertRule.channelIds})`);
 			if (used.some((r) => !can(scope, 'manage_alerts', r.schoolId))) fail(403, 'Forbidden');
 		}
 		await db
 			.update(schema.notificationChannel)
-			.set({ name, kind: kind as (typeof schema.notificationChannel.kind.enumValues)[number], config, enabled: bool(input.enabled) })
+			.set({
+				name,
+				kind: kind as (typeof schema.notificationChannel.kind.enumValues)[number],
+				config,
+				enabled: bool(input.enabled)
+			})
 			.where(eq(schema.notificationChannel.id, channelId));
-		await audit(scope, clientIp(req), 'notification_channel.update', { type: 'notification_channel', id: channelId }, { name, kind });
+		await audit(
+			scope,
+			clientIp(req),
+			'notification_channel.update',
+			{ type: 'notification_channel', id: channelId },
+			{ name, kind }
+		);
 		return { id: channelId, created: false };
 	}
 	const [row] = await db
 		.insert(schema.notificationChannel)
-		.values({ name, kind: kind as (typeof schema.notificationChannel.kind.enumValues)[number], config, enabled: bool(input.enabled) })
+		.values({
+			name,
+			kind: kind as (typeof schema.notificationChannel.kind.enumValues)[number],
+			config,
+			enabled: bool(input.enabled)
+		})
 		.returning({ id: schema.notificationChannel.id });
-	await audit(scope, clientIp(req), 'notification_channel.create', { type: 'notification_channel', id: row.id }, { name, kind });
+	await audit(
+		scope,
+		clientIp(req),
+		'notification_channel.create',
+		{ type: 'notification_channel', id: row.id },
+		{ name, kind }
+	);
 	return { id: row.id, created: true };
 }
 
 async function deleteChannel(scope: Scope, channelId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
-	const [existing] = await db.select().from(schema.notificationChannel).where(eq(schema.notificationChannel.id, channelId));
+	const [existing] = await db
+		.select()
+		.from(schema.notificationChannel)
+		.where(eq(schema.notificationChannel.id, channelId));
 	if (!existing) fail(404, 'Not found');
 	if (scope.schoolIds) {
-		const used = await db.select({ schoolId: schema.alertRule.schoolId }).from(schema.alertRule).where(dsql`${channelId}::uuid = any(${schema.alertRule.channelIds})`);
+		const used = await db
+			.select({ schoolId: schema.alertRule.schoolId })
+			.from(schema.alertRule)
+			.where(dsql`${channelId}::uuid = any(${schema.alertRule.channelIds})`);
 		if (used.some((r) => !can(scope, 'manage_alerts', r.schoolId))) fail(403, 'Forbidden');
 	}
 	await db.transaction(async (tx) => {
@@ -559,7 +729,13 @@ async function deleteChannel(scope: Scope, channelId: string, req: Request) {
 			.where(dsql`${channelId}::uuid = any(${schema.alertRule.channelIds})`);
 		await tx.delete(schema.notificationChannel).where(eq(schema.notificationChannel.id, channelId));
 	});
-	await audit(scope, clientIp(req), 'notification_channel.delete', { type: 'notification_channel', id: channelId }, { name: existing.name, kind: existing.kind });
+	await audit(
+		scope,
+		clientIp(req),
+		'notification_channel.delete',
+		{ type: 'notification_channel', id: channelId },
+		{ name: existing.name, kind: existing.kind }
+	);
 	return { id: channelId };
 }
 
@@ -573,7 +749,13 @@ async function enrollment(scope: Scope) {
 	const weekAgo = new Date(now.getTime() - 7 * 86_400_000);
 	const [rooms, tokens, recent, [enrolledWeek]] = await Promise.all([
 		db
-			.select({ id: schema.room.id, schoolId: schema.room.schoolId, name: schema.room.name, block: schema.room.block, floor: schema.room.floor })
+			.select({
+				id: schema.room.id,
+				schoolId: schema.room.schoolId,
+				name: schema.room.name,
+				block: schema.room.block,
+				floor: schema.room.floor
+			})
 			.from(schema.room)
 			.where(schoolWhere(scope, schema.room.schoolId))
 			.orderBy(asc(schema.room.block), asc(schema.room.floor), asc(schema.room.name)),
@@ -622,7 +804,13 @@ async function enrollment(scope: Scope) {
 		db
 			.select({ n: count() })
 			.from(schema.device)
-			.where(and(isNull(schema.device.revokedAt), gte(schema.device.enrolledAt, weekAgo), schoolWhere(scope, schema.device.schoolId)))
+			.where(
+				and(
+					isNull(schema.device.revokedAt),
+					gte(schema.device.enrolledAt, weekAgo),
+					schoolWhere(scope, schema.device.schoolId)
+				)
+			)
 	]);
 	const [latest] = await db
 		.select({ version: schema.agentRelease.version })
@@ -680,13 +868,19 @@ async function createEnrollment(scope: Scope, req: Request) {
 			createdBy: scope.userId
 		})
 		.returning({ id: schema.enrollmentToken.id });
-	await audit(scope, clientIp(req), 'enrollment_token.create', { type: 'enrollment_token', id: row.id }, {
-		label,
-		schoolId,
-		roomId,
-		maxUses,
-		expiresAt: expiresAt.toISOString()
-	});
+	await audit(
+		scope,
+		clientIp(req),
+		'enrollment_token.create',
+		{ type: 'enrollment_token', id: row.id },
+		{
+			label,
+			schoolId,
+			roomId,
+			maxUses,
+			expiresAt: expiresAt.toISOString()
+		}
+	);
 	const origin = env.webOrigin.replace(/\/$/, '');
 	return {
 		id: row.id,
@@ -701,11 +895,23 @@ async function createEnrollment(scope: Scope, req: Request) {
 
 async function revokeEnrollment(scope: Scope, tokenId: string, req: Request) {
 	if (!can(scope, 'enroll')) fail(403, 'Forbidden');
-	const [t] = await db.select().from(schema.enrollmentToken).where(eq(schema.enrollmentToken.id, tokenId));
+	const [t] = await db
+		.select()
+		.from(schema.enrollmentToken)
+		.where(eq(schema.enrollmentToken.id, tokenId));
 	if (!t) fail(404, 'Not found');
 	if (!can(scope, 'enroll', t.schoolId)) fail(403, 'Forbidden');
-	await db.update(schema.enrollmentToken).set({ revokedAt: dsql`coalesce(${schema.enrollmentToken.revokedAt}, now())` }).where(eq(schema.enrollmentToken.id, tokenId));
-	await audit(scope, clientIp(req), 'enrollment_token.revoke', { type: 'enrollment_token', id: tokenId }, { label: t.label });
+	await db
+		.update(schema.enrollmentToken)
+		.set({ revokedAt: dsql`coalesce(${schema.enrollmentToken.revokedAt}, now())` })
+		.where(eq(schema.enrollmentToken.id, tokenId));
+	await audit(
+		scope,
+		clientIp(req),
+		'enrollment_token.revoke',
+		{ type: 'enrollment_token', id: tokenId },
+		{ label: t.label }
+	);
 	return { id: tokenId };
 }
 
@@ -723,7 +929,9 @@ function checkScript(input: Record<string, unknown>) {
 	if (!Number.isFinite(timeoutSec) || timeoutSec < 1 || timeoutSec > 3600) fail(400, 'timeout');
 	const raw = typeof input.body === 'string' ? input.body : '';
 	if (!raw.trim()) fail(400, 'body');
-	const body = raw.replace(/\r\n?/g, '\n').endsWith('\n') ? raw.replace(/\r\n?/g, '\n') : `${raw.replace(/\r\n?/g, '\n')}\n`;
+	const body = raw.replace(/\r\n?/g, '\n').endsWith('\n')
+		? raw.replace(/\r\n?/g, '\n')
+		: `${raw.replace(/\r\n?/g, '\n')}\n`;
 	if (new TextEncoder().encode(body).length > 256 * 1024) fail(400, 'body_size');
 	return { name, description, interpreter: interpreter as 'bash' | 'python3', timeoutSec, body };
 }
@@ -741,7 +949,13 @@ async function createScript(scope: Scope, req: Request) {
 		.insert(schema.script)
 		.values({ ...value, ...signed, version: 1, updatedBy: scope.userId, updatedAt: new Date() })
 		.returning({ id: schema.script.id, version: schema.script.version });
-	await audit(scope, clientIp(req), 'script.create', { type: 'script', id: row.id }, { name: value.name, version: row.version, sha256: signed.sha256 });
+	await audit(
+		scope,
+		clientIp(req),
+		'script.create',
+		{ type: 'script', id: row.id },
+		{ name: value.name, version: row.version, sha256: signed.sha256 }
+	);
 	return row;
 }
 
@@ -751,19 +965,40 @@ async function updateScript(scope: Scope, scriptId: string, req: Request) {
 	const signed = signatureFor(value.body);
 	const [row] = await db
 		.update(schema.script)
-		.set({ ...value, ...signed, version: dsql`${schema.script.version} + 1`, updatedBy: scope.userId, updatedAt: new Date() })
+		.set({
+			...value,
+			...signed,
+			version: dsql`${schema.script.version} + 1`,
+			updatedBy: scope.userId,
+			updatedAt: new Date()
+		})
 		.where(eq(schema.script.id, scriptId))
 		.returning({ id: schema.script.id, version: schema.script.version });
 	if (!row) fail(404, 'Not found');
-	await audit(scope, clientIp(req), 'script.update', { type: 'script', id: row.id }, { name: value.name, version: row.version, sha256: signed.sha256 });
+	await audit(
+		scope,
+		clientIp(req),
+		'script.update',
+		{ type: 'script', id: row.id },
+		{ name: value.name, version: row.version, sha256: signed.sha256 }
+	);
 	return row;
 }
 
 async function deleteScript(scope: Scope, scriptId: string, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
-	const [row] = await db.delete(schema.script).where(eq(schema.script.id, scriptId)).returning({ id: schema.script.id, name: schema.script.name, version: schema.script.version });
+	const [row] = await db
+		.delete(schema.script)
+		.where(eq(schema.script.id, scriptId))
+		.returning({ id: schema.script.id, name: schema.script.name, version: schema.script.version });
 	if (!row) fail(404, 'Not found');
-	await audit(scope, clientIp(req), 'script.delete', { type: 'script', id: row.id }, { name: row.name, version: row.version });
+	await audit(
+		scope,
+		clientIp(req),
+		'script.delete',
+		{ type: 'script', id: row.id },
+		{ name: row.name, version: row.version }
+	);
 	return row;
 }
 
@@ -774,7 +1009,8 @@ async function seedScripts(scope: Scope, req: Request) {
 	const examples = [
 		{
 			name: 'Tarayıcı önbelleklerini temizle',
-			description: 'Tüm öğretmen hesaplarında Firefox ve Chromium önbelleğini siler. Yer imleri ve parolalar korunur.',
+			description:
+				'Tüm öğretmen hesaplarında Firefox ve Chromium önbelleğini siler. Yer imleri ve parolalar korunur.',
 			interpreter: 'bash' as const,
 			timeoutSec: 300,
 			body: `#!/bin/bash\nset -u\nfor home in /home/*/; do\n  user=$(basename "$home")\n  id "$user" >/dev/null 2>&1 || continue\n  for dir in "$home.cache/mozilla/firefox" "$home.cache/chromium" "$home.cache/google-chrome"; do\n    [ -d "$dir" ] && find "$dir" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && echo "cleared: $dir"\n  done\ndone\n`
@@ -802,7 +1038,13 @@ async function seedScripts(scope: Scope, req: Request) {
 			.values({ ...example, ...signed, version: 1, updatedBy: scope.userId, updatedAt: new Date() })
 			.returning({ id: schema.script.id, version: schema.script.version });
 		created.push(row);
-		await audit(scope, clientIp(req), 'script.create', { type: 'script', id: row.id }, { name: example.name, version: 1, source: 'examples' });
+		await audit(
+			scope,
+			clientIp(req),
+			'script.create',
+			{ type: 'script', id: row.id },
+			{ name: example.name, version: 1, source: 'examples' }
+		);
 	}
 	return { seeded: created.length };
 }
@@ -813,20 +1055,24 @@ async function seedScripts(scope: Scope, req: Request) {
 
 async function softwareOptions(scope: Scope) {
 	const groups = await db
-		.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name, schoolId: schema.deviceGroup.schoolId, schoolName: schema.school.name })
+		.select({
+			id: schema.deviceGroup.id,
+			name: schema.deviceGroup.name,
+			schoolId: schema.deviceGroup.schoolId,
+			schoolName: schema.school.name
+		})
 		.from(schema.deviceGroup)
 		.leftJoin(schema.school, eq(schema.school.id, schema.deviceGroup.schoolId))
 		.where(
 			scope.schoolIds === null
 				? undefined
-				: or(
-						isNull(schema.deviceGroup.schoolId),
-						schoolWhere(scope, schema.deviceGroup.schoolId)
-					)
+				: or(isNull(schema.deviceGroup.schoolId), schoolWhere(scope, schema.deviceGroup.schoolId))
 		)
 		.orderBy(asc(schema.deviceGroup.name));
 	return {
-		groups: groups.filter((g) => (g.schoolId ? can(scope, 'manage_software', g.schoolId) : scope.schoolIds === null)),
+		groups: groups.filter((g) =>
+			g.schoolId ? can(scope, 'manage_software', g.schoolId) : scope.schoolIds === null
+		),
 		schools: await db
 			.select({ id: schema.school.id, name: schema.school.name })
 			.from(schema.school)
@@ -838,13 +1084,20 @@ async function softwareOptions(scope: Scope) {
 }
 
 async function assertPolicyManageable(scope: Scope, policyId: string) {
-	const [existing] = await db.select().from(schema.packagePolicy).where(eq(schema.packagePolicy.id, policyId));
+	const [existing] = await db
+		.select()
+		.from(schema.packagePolicy)
+		.where(eq(schema.packagePolicy.id, policyId));
 	if (!existing) fail(404, 'Not found');
 	const [group] = existing.groupId
-		? await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, existing.groupId))
+		? await db
+				.select({ schoolId: schema.deviceGroup.schoolId })
+				.from(schema.deviceGroup)
+				.where(eq(schema.deviceGroup.id, existing.groupId))
 		: [undefined];
 	const owner = existing.schoolId ?? group?.schoolId ?? null;
-	if (owner ? !can(scope, 'manage_software', owner) : scope.schoolIds !== null) fail(403, 'Forbidden');
+	if (owner ? !can(scope, 'manage_software', owner) : scope.schoolIds !== null)
+		fail(403, 'Forbidden');
 	return existing;
 }
 
@@ -861,33 +1114,69 @@ async function savePolicy(scope: Scope, req: Request, policyId?: string) {
 	if (scopeKind === 'group' && !groupId) fail(400, 'group');
 	if (schoolId && !can(scope, 'manage_software', schoolId)) fail(403, 'Forbidden');
 	if (groupId) {
-		const [g] = await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, groupId));
+		const [g] = await db
+			.select({ schoolId: schema.deviceGroup.schoolId })
+			.from(schema.deviceGroup)
+			.where(eq(schema.deviceGroup.id, groupId));
 		if (!g) fail(400, 'group');
-		if (g.schoolId ? !can(scope, 'manage_software', g.schoolId) : scope.schoolIds !== null) fail(403, 'Forbidden');
+		if (g.schoolId ? !can(scope, 'manage_software', g.schoolId) : scope.schoolIds !== null)
+			fail(403, 'Forbidden');
 	}
 	if (!schoolId && !groupId && scope.schoolIds !== null) fail(403, 'Forbidden');
 	const required = parsePackages(input.required);
 	const forbidden = parsePackages(input.forbidden);
-	if (!required.length && !forbidden.length && !text(input.targetEtapVersion, 40)) fail(400, 'empty_rules');
+	if (!required.length && !forbidden.length && !text(input.targetEtapVersion, 40))
+		fail(400, 'empty_rules');
 	const overlap = required.filter((p) => forbidden.includes(p));
 	if (overlap.length) fail(400, `overlap:${overlap.join(',')}`);
 	const targetEtapVersion = text(input.targetEtapVersion, 40) || null;
-	if (targetEtapVersion && !/^[0-9][0-9A-Za-z.+~-]{0,31}$/.test(targetEtapVersion)) fail(400, 'target');
-	const values = { name, schoolId, groupId, required, forbidden, targetEtapVersion, enabled: bool(input.enabled) };
+	if (targetEtapVersion && !/^[0-9][0-9A-Za-z.+~-]{0,31}$/.test(targetEtapVersion))
+		fail(400, 'target');
+	const values = {
+		name,
+		schoolId,
+		groupId,
+		required,
+		forbidden,
+		targetEtapVersion,
+		enabled: bool(input.enabled)
+	};
 	if (policyId) {
 		await assertPolicyManageable(scope, policyId);
 		await db.update(schema.packagePolicy).set(values).where(eq(schema.packagePolicy.id, policyId));
-		await audit(scope, clientIp(req), 'package_policy.update', { type: 'package_policy', id: policyId }, values);
+		await audit(
+			scope,
+			clientIp(req),
+			'package_policy.update',
+			{ type: 'package_policy', id: policyId },
+			values
+		);
 		return { id: policyId, created: false };
 	}
-	const [row] = await db.insert(schema.packagePolicy).values(values).returning({ id: schema.packagePolicy.id });
-	await audit(scope, clientIp(req), 'package_policy.create', { type: 'package_policy', id: row.id }, values);
+	const [row] = await db
+		.insert(schema.packagePolicy)
+		.values(values)
+		.returning({ id: schema.packagePolicy.id });
+	await audit(
+		scope,
+		clientIp(req),
+		'package_policy.create',
+		{ type: 'package_policy', id: row.id },
+		values
+	);
 	return { id: row.id, created: true };
 }
 
 function parsePackages(value: unknown): string[] {
 	const raw = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/) : [];
-	const out = [...new Set(raw.filter((v): v is string => typeof v === 'string').map((v) => v.trim()).filter(Boolean))];
+	const out = [
+		...new Set(
+			raw
+				.filter((v): v is string => typeof v === 'string')
+				.map((v) => v.trim())
+				.filter(Boolean)
+		)
+	];
 	if (out.some((p) => !/^[a-z0-9][a-z0-9+.-]*$/.test(p))) fail(400, 'invalid_packages');
 	return out.slice(0, 200);
 }
@@ -897,8 +1186,17 @@ async function togglePolicy(scope: Scope, policyId: string, req: Request) {
 	const input = await body(req);
 	const existing = await assertPolicyManageable(scope, policyId);
 	const enabled = bool(input.enabled);
-	await db.update(schema.packagePolicy).set({ enabled }).where(eq(schema.packagePolicy.id, policyId));
-	await audit(scope, clientIp(req), enabled ? 'package_policy.enable' : 'package_policy.disable', { type: 'package_policy', id: policyId }, { name: existing.name });
+	await db
+		.update(schema.packagePolicy)
+		.set({ enabled })
+		.where(eq(schema.packagePolicy.id, policyId));
+	await audit(
+		scope,
+		clientIp(req),
+		enabled ? 'package_policy.enable' : 'package_policy.disable',
+		{ type: 'package_policy', id: policyId },
+		{ name: existing.name }
+	);
 	return { id: policyId, enabled };
 }
 
@@ -906,7 +1204,13 @@ async function deletePolicy(scope: Scope, policyId: string, req: Request) {
 	if (!can(scope, 'manage_software')) fail(403, 'Forbidden');
 	const existing = await assertPolicyManageable(scope, policyId);
 	await db.delete(schema.packagePolicy).where(eq(schema.packagePolicy.id, policyId));
-	await audit(scope, clientIp(req), 'package_policy.delete', { type: 'package_policy', id: policyId }, { name: existing.name });
+	await audit(
+		scope,
+		clientIp(req),
+		'package_policy.delete',
+		{ type: 'package_policy', id: policyId },
+		{ name: existing.name }
+	);
 	return { id: policyId };
 }
 
@@ -961,8 +1265,12 @@ async function softwareDetail(scope: Scope, url: URL) {
 				: or(
 						and(isNull(schema.packagePolicy.schoolId), isNull(schema.packagePolicy.groupId)),
 						and(isNull(schema.deviceGroup.schoolId), isNotNullGroup(schema.packagePolicy.groupId)),
-						scope.schoolIds.length ? inArray(schema.packagePolicy.schoolId, scope.schoolIds) : undefined,
-						scope.schoolIds.length ? inArray(schema.deviceGroup.schoolId, scope.schoolIds) : undefined
+						scope.schoolIds.length
+							? inArray(schema.packagePolicy.schoolId, scope.schoolIds)
+							: undefined,
+						scope.schoolIds.length
+							? inArray(schema.deviceGroup.schoolId, scope.schoolIds)
+							: undefined
 					)
 		)
 		.orderBy(asc(schema.packagePolicy.name));
@@ -1011,7 +1319,10 @@ async function softwareDetail(scope: Scope, url: URL) {
 			.innerJoin(schema.device, eq(schema.device.id, schema.devicePackage.deviceId))
 			.where(and(base, q ? ilike(schema.devicePackage.name, `%${q}%`) : undefined))
 			.groupBy(schema.devicePackage.name)
-			.orderBy(desc(dsql`count(distinct ${schema.devicePackage.deviceId})`), asc(schema.devicePackage.name))
+			.orderBy(
+				desc(dsql`count(distinct ${schema.devicePackage.deviceId})`),
+				asc(schema.devicePackage.name)
+			)
 			.limit(100);
 		inventory = rows.map((r) => ({ ...r, boards: Number(r.boards), versions: Number(r.versions) }));
 	}
@@ -1027,18 +1338,19 @@ async function softwareDetail(scope: Scope, url: URL) {
 		},
 		policies: policies.map((p) => ({
 			...p,
-			manageable: can(scope, 'manage_software', p.schoolId ?? p.groupSchoolId ?? null) &&
+			manageable:
+				can(scope, 'manage_software', p.schoolId ?? p.groupSchoolId ?? null) &&
 				((p.schoolId ?? p.groupSchoolId) ? true : scope.schoolIds === null)
 		})),
 		updates,
 		versions,
 		inventory,
-		...await softwareOptions(scope)
+		...(await softwareOptions(scope))
 	};
 }
 
 // Drizzle does not expose an `isNotNull` import here; this tiny wrapper keeps the query readable.
-function isNotNullGroup(column: any) {
+function isNotNullGroup(column: AnyColumn) {
 	return dsql`${column} is not null`;
 }
 
@@ -1054,22 +1366,48 @@ async function automationOptions(scope: Scope) {
 			.where(schoolWhere(scope, schema.school.id))
 			.orderBy(asc(schema.school.name)),
 		db
-			.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name, schoolId: schema.deviceGroup.schoolId, schoolName: schema.school.name })
+			.select({
+				id: schema.deviceGroup.id,
+				name: schema.deviceGroup.name,
+				schoolId: schema.deviceGroup.schoolId,
+				schoolName: schema.school.name
+			})
 			.from(schema.deviceGroup)
 			.leftJoin(schema.school, eq(schema.school.id, schema.deviceGroup.schoolId))
-			.where(scope.schoolIds === null ? undefined : or(isNull(schema.deviceGroup.schoolId), schoolWhere(scope, schema.deviceGroup.schoolId)))
+			.where(
+				scope.schoolIds === null
+					? undefined
+					: or(isNull(schema.deviceGroup.schoolId), schoolWhere(scope, schema.deviceGroup.schoolId))
+			)
 			.orderBy(asc(schema.deviceGroup.name)),
-		db.select({ id: schema.script.id, name: schema.script.name, version: schema.script.version }).from(schema.script).orderBy(asc(schema.script.name)),
+		db
+			.select({ id: schema.script.id, name: schema.script.name, version: schema.script.version })
+			.from(schema.script)
+			.orderBy(asc(schema.script.name)),
 		db
 			.select({ version: schema.agentRelease.version, channel: schema.agentRelease.channel })
 			.from(schema.agentRelease)
-			.innerJoin(schema.agentReleaseFile, and(eq(schema.agentReleaseFile.version, schema.agentRelease.version), eq(schema.agentReleaseFile.kind, 'binary')))
+			.innerJoin(
+				schema.agentReleaseFile,
+				and(
+					eq(schema.agentReleaseFile.version, schema.agentRelease.version),
+					eq(schema.agentReleaseFile.kind, 'binary')
+				)
+			)
 			.orderBy(desc(schema.agentRelease.uploadedAt))
 	]);
 	const kinds = commandKinds.filter(
-		(k) => k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
+		(k) =>
+			k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
 	);
-	return { schools, groups, scripts, releases, kinds, canManageGlobal: can(scope, 'manage_alerts') && scope.schoolIds === null };
+	return {
+		schools,
+		groups,
+		scripts,
+		releases,
+		kinds,
+		canManageGlobal: can(scope, 'manage_alerts') && scope.schoolIds === null
+	};
 }
 
 function automationSchedule(value: Record<string, unknown>) {
@@ -1095,20 +1433,42 @@ async function saveAutomation(scope: Scope, req: Request, automationId?: string)
 	if (!commandKinds.includes(kind) || kind === 'set_power_schedule') fail(400, 'kind');
 	if (privilegedKinds.includes(kind) && !can(scope, 'manage_software')) fail(403, 'Forbidden');
 	const schedule = automationSchedule((input.schedule ?? {}) as Record<string, unknown>);
-	if (schedule.frequency === 'weekly' && (!Number.isInteger(schedule.weekday) || schedule.weekday! < 0 || schedule.weekday! > 6)) fail(400, 'weekday');
-	if (schedule.frequency === 'monthly' && (!Number.isInteger(schedule.dayOfMonth) || schedule.dayOfMonth! < 1 || schedule.dayOfMonth! > 28)) fail(400, 'dayOfMonth');
-	const args = (input.args && typeof input.args === 'object' ? input.args : {}) as Record<string, unknown>;
+	if (
+		schedule.frequency === 'weekly' &&
+		(!Number.isInteger(schedule.weekday) || schedule.weekday! < 0 || schedule.weekday! > 6)
+	)
+		fail(400, 'weekday');
+	if (
+		schedule.frequency === 'monthly' &&
+		(!Number.isInteger(schedule.dayOfMonth) ||
+			schedule.dayOfMonth! < 1 ||
+			schedule.dayOfMonth! > 28)
+	)
+		fail(400, 'dayOfMonth');
+	const args = (input.args && typeof input.args === 'object' ? input.args : {}) as Record<
+		string,
+		unknown
+	>;
 	if (kind === 'run_script') {
 		const scriptId = uuid(args.scriptId);
 		if (!scriptId) fail(400, 'script');
-		const [s] = await db.select({ id: schema.script.id }).from(schema.script).where(eq(schema.script.id, scriptId));
+		const [s] = await db
+			.select({ id: schema.script.id })
+			.from(schema.script)
+			.where(eq(schema.script.id, scriptId));
 		if (!s) fail(400, 'script');
 	} else if (kind === 'agent_update') {
 		const version = text(args.version, 64);
 		const [r] = await db
 			.select({ version: schema.agentRelease.version })
 			.from(schema.agentRelease)
-			.innerJoin(schema.agentReleaseFile, and(eq(schema.agentReleaseFile.version, schema.agentRelease.version), eq(schema.agentReleaseFile.kind, 'binary')))
+			.innerJoin(
+				schema.agentReleaseFile,
+				and(
+					eq(schema.agentReleaseFile.version, schema.agentRelease.version),
+					eq(schema.agentReleaseFile.kind, 'binary')
+				)
+			)
 			.where(eq(schema.agentRelease.version, version));
 		if (!r) fail(400, 'version');
 	} else {
@@ -1131,7 +1491,10 @@ async function saveAutomation(scope: Scope, req: Request, automationId?: string)
 	} else if (targetKind === 'group') {
 		const groupId = uuid(targetInput.groupId);
 		if (!groupId) fail(400, 'groupId');
-		const [g] = await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, groupId));
+		const [g] = await db
+			.select({ schoolId: schema.deviceGroup.schoolId })
+			.from(schema.deviceGroup)
+			.where(eq(schema.deviceGroup.id, groupId));
 		if (!g) fail(400, 'groupId');
 		if (!can(scope, 'manage_alerts', g.schoolId)) fail(403, 'Forbidden');
 		owner = g.schoolId;
@@ -1155,57 +1518,109 @@ async function saveAutomation(scope: Scope, req: Request, automationId?: string)
 		nextRunAt: nextRun(schedule)
 	};
 	if (automationId) {
-		const [existing] = await db.select().from(schema.automation).where(eq(schema.automation.id, automationId));
+		const [existing] = await db
+			.select()
+			.from(schema.automation)
+			.where(eq(schema.automation.id, automationId));
 		if (!existing) fail(404, 'Not found');
 		if (!can(scope, 'manage_alerts', existing.schoolId)) fail(403, 'Forbidden');
 		await db.update(schema.automation).set(values).where(eq(schema.automation.id, automationId));
-		await audit(scope, clientIp(req), 'automation.update', { type: 'automation', id: automationId }, values);
+		await audit(
+			scope,
+			clientIp(req),
+			'automation.update',
+			{ type: 'automation', id: automationId },
+			values
+		);
 		return { id: automationId, created: false };
 	}
-	const [row] = await db.insert(schema.automation).values({ ...values, createdBy: scope.userId }).returning({ id: schema.automation.id });
-	await audit(scope, clientIp(req), 'automation.create', { type: 'automation', id: row.id }, values);
+	const [row] = await db
+		.insert(schema.automation)
+		.values({ ...values, createdBy: scope.userId })
+		.returning({ id: schema.automation.id });
+	await audit(
+		scope,
+		clientIp(req),
+		'automation.create',
+		{ type: 'automation', id: row.id },
+		values
+	);
 	return { id: row.id, created: true };
 }
 
 async function runAutomation(scope: Scope, automationId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
-	const [row] = await db.select().from(schema.automation).where(eq(schema.automation.id, automationId));
+	const [row] = await db
+		.select()
+		.from(schema.automation)
+		.where(eq(schema.automation.id, automationId));
 	if (!row) fail(404, 'Not found');
 	if (!can(scope, 'manage_alerts', row.schoolId)) fail(403, 'Forbidden');
 	const kind = row.kind as CommandKind;
 	if (!commandKinds.includes(kind)) fail(400, 'kind');
 	if (privilegedKinds.includes(kind) && !can(scope, 'manage_software')) fail(403, 'Forbidden');
 	let target = row.target;
-	const empty = !target.schoolIds?.length && !target.roomIds?.length && !target.groupIds?.length && !target.deviceIds?.length;
+	const empty =
+		!target.schoolIds?.length &&
+		!target.roomIds?.length &&
+		!target.groupIds?.length &&
+		!target.deviceIds?.length;
 	if (empty) {
-		const schools = await db.select({ id: schema.school.id }).from(schema.school).where(schoolWhere(scope, schema.school.id));
+		const schools = await db
+			.select({ id: schema.school.id })
+			.from(schema.school)
+			.where(schoolWhere(scope, schema.school.id));
 		if (!schools.length) fail(400, 'no_boards');
 		target = { schoolIds: schools.map((s) => s.id) };
 	}
 	try {
 		const result = await createCommands(scope, {
 			kind,
-			args: kind === 'agent_update' ? { ...(row.args as Record<string, unknown>), origin: env.webOrigin } : (row.args as Record<string, unknown>),
+			args:
+				kind === 'agent_update'
+					? { ...(row.args as Record<string, unknown>), origin: env.webOrigin }
+					: (row.args as Record<string, unknown>),
 			target,
 			name: `auto:${row.name}`
 		});
-		await db.update(schema.automation).set({ lastRunAt: new Date(), lastJobId: result.jobId, lastError: null }).where(eq(schema.automation.id, row.id));
-		await audit(scope, clientIp(req), 'automation.run', { type: 'automation', id: row.id }, { name: row.name, kind, jobId: result.jobId, count: result.count });
+		await db
+			.update(schema.automation)
+			.set({ lastRunAt: new Date(), lastJobId: result.jobId, lastError: null })
+			.where(eq(schema.automation.id, row.id));
+		await audit(
+			scope,
+			clientIp(req),
+			'automation.run',
+			{ type: 'automation', id: row.id },
+			{ name: row.name, kind, jobId: result.jobId, count: result.count }
+		);
 		return result;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		await db.update(schema.automation).set({ lastRunAt: new Date(), lastError: message.slice(0, 1000) }).where(eq(schema.automation.id, row.id));
+		await db
+			.update(schema.automation)
+			.set({ lastRunAt: new Date(), lastError: message.slice(0, 1000) })
+			.where(eq(schema.automation.id, row.id));
 		throw error;
 	}
 }
 
 async function deleteAutomation(scope: Scope, automationId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
-	const [row] = await db.select().from(schema.automation).where(eq(schema.automation.id, automationId));
+	const [row] = await db
+		.select()
+		.from(schema.automation)
+		.where(eq(schema.automation.id, automationId));
 	if (!row) fail(404, 'Not found');
 	if (!can(scope, 'manage_alerts', row.schoolId)) fail(403, 'Forbidden');
 	await db.delete(schema.automation).where(eq(schema.automation.id, automationId));
-	await audit(scope, clientIp(req), 'automation.delete', { type: 'automation', id: automationId }, { name: row.name, kind: row.kind });
+	await audit(
+		scope,
+		clientIp(req),
+		'automation.delete',
+		{ type: 'automation', id: automationId },
+		{ name: row.name, kind: row.kind }
+	);
 	return { id: automationId };
 }
 
@@ -1221,7 +1636,8 @@ function schedulePayload(value: unknown) {
 		if ((d.on && !TIME.test(d.on)) || (d.off && !TIME.test(d.off))) fail(400, 'days');
 		if (d.on && d.off && d.on >= d.off) fail(400, 'days');
 	}
-	if (s.holidays.length > 400 || s.holidays.some((h) => !/^\d{4}-\d{2}-\d{2}$/.test(h))) fail(400, 'holidays');
+	if (s.holidays.length > 400 || s.holidays.some((h) => !/^\d{4}-\d{2}-\d{2}$/.test(h)))
+		fail(400, 'holidays');
 	return { ...s, holidays: [...new Set(s.holidays)].sort() };
 }
 
@@ -1242,7 +1658,10 @@ async function saveSchedule(scope: Scope, req: Request, scheduleId?: string) {
 	} else if (kind === 'group') {
 		groupId = uuid(scopeInput.groupId);
 		if (!groupId) fail(400, 'groupId');
-		const [g] = await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, groupId));
+		const [g] = await db
+			.select({ schoolId: schema.deviceGroup.schoolId })
+			.from(schema.deviceGroup)
+			.where(eq(schema.deviceGroup.id, groupId));
 		if (!g) fail(400, 'groupId');
 		if (!can(scope, 'manage_alerts', g.schoolId)) fail(403, 'Forbidden');
 	} else if (kind === 'global') {
@@ -1251,46 +1670,100 @@ async function saveSchedule(scope: Scope, req: Request, scheduleId?: string) {
 	const enabled = bool(input.enabled);
 	const values = { name, enabled, schoolId, groupId, schedule: { ...schedule, enabled } };
 	if (scheduleId) {
-		const [existing] = await db.select().from(schema.powerScheduleTable).where(eq(schema.powerScheduleTable.id, scheduleId));
+		const [existing] = await db
+			.select()
+			.from(schema.powerScheduleTable)
+			.where(eq(schema.powerScheduleTable.id, scheduleId));
 		if (!existing) fail(404, 'Not found');
 		const owner = existing.groupId
-			? (await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, existing.groupId)))[0]?.schoolId ?? null
+			? ((
+					await db
+						.select({ schoolId: schema.deviceGroup.schoolId })
+						.from(schema.deviceGroup)
+						.where(eq(schema.deviceGroup.id, existing.groupId))
+				)[0]?.schoolId ?? null)
 			: existing.schoolId;
 		if (!can(scope, 'manage_alerts', owner)) fail(403, 'Forbidden');
-		await db.update(schema.powerScheduleTable).set(values).where(eq(schema.powerScheduleTable.id, scheduleId));
-		await audit(scope, clientIp(req), 'power_schedule.update', { type: 'power_schedule', id: scheduleId }, values);
+		await db
+			.update(schema.powerScheduleTable)
+			.set(values)
+			.where(eq(schema.powerScheduleTable.id, scheduleId));
+		await audit(
+			scope,
+			clientIp(req),
+			'power_schedule.update',
+			{ type: 'power_schedule', id: scheduleId },
+			values
+		);
 		await pushConfig();
 		return { id: scheduleId, created: false };
 	}
-	const [row] = await db.insert(schema.powerScheduleTable).values(values).returning({ id: schema.powerScheduleTable.id });
-	await audit(scope, clientIp(req), 'power_schedule.create', { type: 'power_schedule', id: row.id }, values);
+	const [row] = await db
+		.insert(schema.powerScheduleTable)
+		.values(values)
+		.returning({ id: schema.powerScheduleTable.id });
+	await audit(
+		scope,
+		clientIp(req),
+		'power_schedule.create',
+		{ type: 'power_schedule', id: row.id },
+		values
+	);
 	await pushConfig();
 	return { id: row.id, created: true };
 }
 
 async function deleteSchedule(scope: Scope, scheduleId: string, req: Request) {
 	if (!can(scope, 'manage_alerts')) fail(403, 'Forbidden');
-	const [row] = await db.select().from(schema.powerScheduleTable).where(eq(schema.powerScheduleTable.id, scheduleId));
+	const [row] = await db
+		.select()
+		.from(schema.powerScheduleTable)
+		.where(eq(schema.powerScheduleTable.id, scheduleId));
 	if (!row) fail(404, 'Not found');
 	const owner = row.groupId
-		? (await db.select({ schoolId: schema.deviceGroup.schoolId }).from(schema.deviceGroup).where(eq(schema.deviceGroup.id, row.groupId)))[0]?.schoolId ?? null
+		? ((
+				await db
+					.select({ schoolId: schema.deviceGroup.schoolId })
+					.from(schema.deviceGroup)
+					.where(eq(schema.deviceGroup.id, row.groupId))
+			)[0]?.schoolId ?? null)
 		: row.schoolId;
 	if (!can(scope, 'manage_alerts', owner)) fail(403, 'Forbidden');
 	await db.delete(schema.powerScheduleTable).where(eq(schema.powerScheduleTable.id, scheduleId));
-	await audit(scope, clientIp(req), 'power_schedule.delete', { type: 'power_schedule', id: scheduleId }, { name: row.name });
+	await audit(
+		scope,
+		clientIp(req),
+		'power_schedule.delete',
+		{ type: 'power_schedule', id: scheduleId },
+		{ name: row.name }
+	);
 	await pushConfig();
 	return { id: scheduleId };
 }
 
 async function scheduleOptions(scope: Scope) {
 	const groups = await db
-		.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name, schoolId: schema.deviceGroup.schoolId, schoolName: schema.school.name })
+		.select({
+			id: schema.deviceGroup.id,
+			name: schema.deviceGroup.name,
+			schoolId: schema.deviceGroup.schoolId,
+			schoolName: schema.school.name
+		})
 		.from(schema.deviceGroup)
 		.leftJoin(schema.school, eq(schema.school.id, schema.deviceGroup.schoolId))
-		.where(scope.schoolIds === null ? undefined : or(isNull(schema.deviceGroup.schoolId), schoolWhere(scope, schema.deviceGroup.schoolId)))
+		.where(
+			scope.schoolIds === null
+				? undefined
+				: or(isNull(schema.deviceGroup.schoolId), schoolWhere(scope, schema.deviceGroup.schoolId))
+		)
 		.orderBy(asc(schema.deviceGroup.name));
 	const boards = await db
-		.select({ id: schema.device.id, name: schema.device.name, schoolName: schema.school.name, roomName: schema.room.name })
+		.select({
+			id: schema.device.id,
+			name: schema.device.name,
+			schoolName: schema.school.name,
+			roomName: schema.room.name
+		})
 		.from(schema.device)
 		.innerJoin(schema.school, eq(schema.school.id, schema.device.schoolId))
 		.leftJoin(schema.room, eq(schema.room.id, schema.device.roomId))
@@ -1305,7 +1778,12 @@ async function scheduleOptions(scope: Scope) {
 			.from(schema.school)
 			.where(schoolWhere(scope, schema.school.id))
 			.orderBy(asc(schema.school.name)),
-		manageableSchoolIds: (await db.select({ id: schema.school.id }).from(schema.school).where(schoolWhere(scope, schema.school.id)))
+		manageableSchoolIds: (
+			await db
+				.select({ id: schema.school.id })
+				.from(schema.school)
+				.where(schoolWhere(scope, schema.school.id))
+		)
 			.map((s) => s.id)
 			.filter((id) => can(scope, 'manage_alerts', id)),
 		canManageGlobal: can(scope, 'manage_alerts', null) && scope.schoolIds === null
@@ -1315,11 +1793,24 @@ async function scheduleOptions(scope: Scope) {
 async function effectiveSchedule(scope: Scope, deviceId: string) {
 	if (!UUID.test(deviceId)) fail(404, 'Not found');
 	const [device] = await db
-		.select({ id: schema.device.id, name: schema.device.name, schoolId: schema.device.schoolId, schoolName: schema.school.name, roomName: schema.room.name, status: schema.device.status })
+		.select({
+			id: schema.device.id,
+			name: schema.device.name,
+			schoolId: schema.device.schoolId,
+			schoolName: schema.school.name,
+			roomName: schema.room.name,
+			status: schema.device.status
+		})
 		.from(schema.device)
 		.innerJoin(schema.school, eq(schema.school.id, schema.device.schoolId))
 		.leftJoin(schema.room, eq(schema.room.id, schema.device.roomId))
-		.where(and(eq(schema.device.id, deviceId), isNull(schema.device.revokedAt), schoolWhere(scope, schema.device.schoolId)));
+		.where(
+			and(
+				eq(schema.device.id, deviceId),
+				isNull(schema.device.revokedAt),
+				schoolWhere(scope, schema.device.schoolId)
+			)
+		);
 	if (!device) fail(404, 'Not found');
 	const groups = await db
 		.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name })
@@ -1327,19 +1818,37 @@ async function effectiveSchedule(scope: Scope, deviceId: string) {
 		.innerJoin(schema.deviceGroup, eq(schema.deviceGroup.id, schema.deviceGroupMember.groupId))
 		.where(eq(schema.deviceGroupMember.deviceId, device.id));
 	const groupIds = groups.map((g) => g.id);
-	const rows = await db.select().from(schema.powerScheduleTable).where(eq(schema.powerScheduleTable.enabled, true));
+	const rows = await db
+		.select()
+		.from(schema.powerScheduleTable)
+		.where(eq(schema.powerScheduleTable.enabled, true));
 	const applicable = rows.filter(
-		(r) => (r.groupId && groupIds.includes(r.groupId)) || (!r.groupId && r.schoolId === device.schoolId) || (!r.groupId && !r.schoolId)
+		(r) =>
+			(r.groupId && groupIds.includes(r.groupId)) ||
+			(!r.groupId && r.schoolId === device.schoolId) ||
+			(!r.groupId && !r.schoolId)
 	);
 	const tier = (r: (typeof applicable)[number]) => (r.groupId ? 3 : r.schoolId ? 2 : 1);
-	const winner = applicable.sort((a, b) => tier(b) - tier(a) || +b.createdAt - +a.createdAt)[0] ?? null;
+	const winner =
+		applicable.sort((a, b) => tier(b) - tier(a) || +b.createdAt - +a.createdAt)[0] ?? null;
 	return {
 		device: { ...device, schoolId: device.schoolId },
 		groups,
 		winner: winner
-			? { id: winner.id, name: winner.name, tier: winner.groupId ? 'group' : winner.schoolId ? 'school' : 'global', schedule: winner.schedule }
+			? {
+					id: winner.id,
+					name: winner.name,
+					tier: winner.groupId ? 'group' : winner.schoolId ? 'school' : 'global',
+					schedule: winner.schedule
+				}
 			: null,
-		shadowed: applicable.filter((r) => r.id !== winner?.id).map((r) => ({ id: r.id, name: r.name, tier: r.groupId ? 'group' : r.schoolId ? 'school' : 'global' }))
+		shadowed: applicable
+			.filter((r) => r.id !== winner?.id)
+			.map((r) => ({
+				id: r.id,
+				name: r.name,
+				tier: r.groupId ? 'group' : r.schoolId ? 'school' : 'global'
+			}))
 	};
 }
 
@@ -1349,7 +1858,12 @@ async function effectiveSchedule(scope: Scope, deviceId: string) {
 
 async function settings(scope: Scope) {
 	const [me] = await db
-		.select({ name: schema.user.name, email: schema.user.email, locale: schema.user.locale, role: schema.user.role })
+		.select({
+			name: schema.user.name,
+			email: schema.user.email,
+			locale: schema.user.locale,
+			role: schema.user.role
+		})
 		.from(schema.user)
 		.where(eq(schema.user.id, scope.userId));
 	const admin = can(scope, 'manage_users');
@@ -1395,11 +1909,22 @@ async function usersList() {
 	const now = new Date();
 	const [users, links, sessions] = await Promise.all([
 		db
-			.select({ id: schema.user.id, name: schema.user.name, email: schema.user.email, role: schema.user.role, locale: schema.user.locale, createdAt: schema.user.createdAt })
+			.select({
+				id: schema.user.id,
+				name: schema.user.name,
+				email: schema.user.email,
+				role: schema.user.role,
+				locale: schema.user.locale,
+				createdAt: schema.user.createdAt
+			})
 			.from(schema.user)
 			.orderBy(asc(schema.user.name)),
 		db
-			.select({ userId: schema.userSchool.userId, schoolId: schema.school.id, schoolName: schema.school.name })
+			.select({
+				userId: schema.userSchool.userId,
+				schoolId: schema.school.id,
+				schoolName: schema.school.name
+			})
 			.from(schema.userSchool)
 			.innerJoin(schema.school, eq(schema.school.id, schema.userSchool.schoolId))
 			.orderBy(asc(schema.school.name)),
@@ -1417,7 +1942,9 @@ async function usersList() {
 		const s = sessions.find((x) => x.userId === u.id);
 		return {
 			...u,
-			schools: links.filter((l) => l.userId === u.id).map((l) => ({ id: l.schoolId, name: l.schoolName })),
+			schools: links
+				.filter((l) => l.userId === u.id)
+				.map((l) => ({ id: l.schoolId, name: l.schoolName })),
 			activeSessions: Number(s?.active ?? 0),
 			lastSeenAt: s?.lastSeen ?? null
 		};
@@ -1452,7 +1979,13 @@ async function updateProfile(scope: Scope, req: Request) {
 	if (name.length < 2) fail(400, 'invalid_name');
 	const locale = text(input.locale, 5) === 'en' ? 'en' : 'tr';
 	await db.update(schema.user).set({ name, locale }).where(eq(schema.user.id, scope.userId));
-	await audit(scope, clientIp(req), 'user.profile_update', { type: 'user', id: scope.userId }, { locale });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.profile_update',
+		{ type: 'user', id: scope.userId },
+		{ locale }
+	);
 	return { ok: true };
 }
 
@@ -1465,7 +1998,9 @@ async function changePassword(scope: Scope, req: Request) {
 	const [account] = await db
 		.select()
 		.from(schema.account)
-		.where(and(eq(schema.account.userId, scope.userId), eq(schema.account.providerId, 'credential')));
+		.where(
+			and(eq(schema.account.userId, scope.userId), eq(schema.account.providerId, 'credential'))
+		);
 	if (!account?.password) fail(400, 'wrong_password');
 	const { verifyPassword } = await import('better-auth/crypto');
 	const valid = await verifyPassword({ hash: account.password, password: current });
@@ -1487,48 +2022,94 @@ async function createUser(scope: Scope, req: Request) {
 	const schoolIds = role === 'superadmin' ? [] : strArray(input.schoolIds);
 	if (role !== 'superadmin' && schoolIds.length === 0) fail(400, 'invalid_schools');
 	if (schoolIds.length) {
-		const found = await db.select({ id: schema.school.id }).from(schema.school).where(inArray(schema.school.id, schoolIds));
+		const found = await db
+			.select({ id: schema.school.id })
+			.from(schema.school)
+			.where(inArray(schema.school.id, schoolIds));
 		if (found.length !== schoolIds.length) fail(400, 'invalid_schools');
 	}
 	const password = text(input.password, 128);
 	if (password.length < 8) fail(400, 'invalid_password');
-	if (await db.select({ id: schema.user.id }).from(schema.user).where(eq(schema.user.email, email)).limit(1).then((r) => r.length > 0)) fail(409, 'email_taken');
+	if (
+		await db
+			.select({ id: schema.user.id })
+			.from(schema.user)
+			.where(eq(schema.user.email, email))
+			.limit(1)
+			.then((r) => r.length > 0)
+	)
+		fail(409, 'email_taken');
 	const id = crypto.randomUUID();
 	const hash = await hashPassword(password);
 	const now = new Date();
 	await db.transaction(async (tx) => {
 		await tx.insert(schema.user).values({ id, name, email, emailVerified: true, role });
-		await tx.insert(schema.account).values({ id: crypto.randomUUID(), userId: id, accountId: id, providerId: 'credential', password: hash, createdAt: now, updatedAt: now });
-		if (schoolIds.length) await tx.insert(schema.userSchool).values(schoolIds.map((schoolId) => ({ userId: id, schoolId })));
+		await tx.insert(schema.account).values({
+			id: crypto.randomUUID(),
+			userId: id,
+			accountId: id,
+			providerId: 'credential',
+			password: hash,
+			createdAt: now,
+			updatedAt: now
+		});
+		if (schoolIds.length)
+			await tx
+				.insert(schema.userSchool)
+				.values(schoolIds.map((schoolId) => ({ userId: id, schoolId })));
 	});
-	await audit(scope, clientIp(req), 'user.create', { type: 'user', id }, { email, role, schoolIds });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.create',
+		{ type: 'user', id },
+		{ email, role, schoolIds }
+	);
 	return { id };
 }
 
 async function updateUser(scope: Scope, userId: string, req: Request) {
 	if (!can(scope, 'manage_users')) fail(403, 'Forbidden');
 	const input = await body(req);
-	const [target] = await db.select({ id: schema.user.id, role: schema.user.role, email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+	const [target] = await db
+		.select({ id: schema.user.id, role: schema.user.role, email: schema.user.email })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId));
 	if (!target) fail(404, 'Not found');
 	const role = text(input.role, 20) as Role;
 	if (!ROLES.includes(role)) fail(400, 'invalid_role');
 	const schoolIds = role === 'superadmin' ? [] : strArray(input.schoolIds);
 	if (role !== 'superadmin' && schoolIds.length === 0) fail(400, 'invalid_schools');
 	if (schoolIds.length) {
-		const found = await db.select({ id: schema.school.id }).from(schema.school).where(inArray(schema.school.id, schoolIds));
+		const found = await db
+			.select({ id: schema.school.id })
+			.from(schema.school)
+			.where(inArray(schema.school.id, schoolIds));
 		if (found.length !== schoolIds.length) fail(400, 'invalid_schools');
 	}
 	if (scope.userId === userId && role !== target.role) fail(400, 'self_change');
 	if (target.role === 'superadmin' && role !== 'superadmin') {
-		const [row] = await db.select({ n: count() }).from(schema.user).where(eq(schema.user.role, 'superadmin'));
+		const [row] = await db
+			.select({ n: count() })
+			.from(schema.user)
+			.where(eq(schema.user.role, 'superadmin'));
 		if (Number(row?.n ?? 0) <= 1) fail(400, 'last_superadmin');
 	}
 	await db.transaction(async (tx) => {
 		await tx.update(schema.user).set({ role }).where(eq(schema.user.id, userId));
 		await tx.delete(schema.userSchool).where(eq(schema.userSchool.userId, userId));
-		if (schoolIds.length) await tx.insert(schema.userSchool).values(schoolIds.map((schoolId) => ({ userId, schoolId })));
+		if (schoolIds.length)
+			await tx
+				.insert(schema.userSchool)
+				.values(schoolIds.map((schoolId) => ({ userId, schoolId })));
 	});
-	await audit(scope, clientIp(req), 'user.access_update', { type: 'user', id: userId }, { email: target.email, from: target.role, role, schoolIds });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.access_update',
+		{ type: 'user', id: userId },
+		{ email: target.email, from: target.role, role, schoolIds }
+	);
 	return { id: userId };
 }
 
@@ -1537,38 +2118,71 @@ async function resetPassword(scope: Scope, userId: string, req: Request) {
 	const input = await body(req);
 	const password = text(input.password, 128);
 	if (password.length < 8) fail(400, 'invalid_password');
-	const [target] = await db.select({ email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+	const [target] = await db
+		.select({ email: schema.user.email })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId));
 	if (!target) fail(404, 'Not found');
 	await setUserPassword(userId, password);
-	await audit(scope, clientIp(req), 'user.password_reset', { type: 'user', id: userId }, { email: target.email });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.password_reset',
+		{ type: 'user', id: userId },
+		{ email: target.email }
+	);
 	return { ok: true };
 }
 
 async function lockUser(scope: Scope, userId: string, req: Request) {
 	if (!can(scope, 'manage_users')) fail(403, 'Forbidden');
 	if (scope.userId === userId) fail(400, 'self_change');
-	const [target] = await db.select({ role: schema.user.role, email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+	const [target] = await db
+		.select({ role: schema.user.role, email: schema.user.email })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId));
 	if (!target) fail(404, 'Not found');
 	if (target.role === 'superadmin') {
-		const [row] = await db.select({ n: count() }).from(schema.user).where(eq(schema.user.role, 'superadmin'));
+		const [row] = await db
+			.select({ n: count() })
+			.from(schema.user)
+			.where(eq(schema.user.role, 'superadmin'));
 		if (Number(row?.n ?? 0) <= 1) fail(400, 'last_superadmin');
 	}
 	await setUserPassword(userId, crypto.randomUUID());
-	await audit(scope, clientIp(req), 'user.lock', { type: 'user', id: userId }, { email: target.email });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.lock',
+		{ type: 'user', id: userId },
+		{ email: target.email }
+	);
 	return { ok: true };
 }
 
 async function deleteUser(scope: Scope, userId: string, req: Request) {
 	if (!can(scope, 'manage_users')) fail(403, 'Forbidden');
 	if (scope.userId === userId) fail(400, 'self_change');
-	const [target] = await db.select({ role: schema.user.role, email: schema.user.email }).from(schema.user).where(eq(schema.user.id, userId));
+	const [target] = await db
+		.select({ role: schema.user.role, email: schema.user.email })
+		.from(schema.user)
+		.where(eq(schema.user.id, userId));
 	if (!target) fail(404, 'Not found');
 	if (target.role === 'superadmin') {
-		const [row] = await db.select({ n: count() }).from(schema.user).where(eq(schema.user.role, 'superadmin'));
+		const [row] = await db
+			.select({ n: count() })
+			.from(schema.user)
+			.where(eq(schema.user.role, 'superadmin'));
 		if (Number(row?.n ?? 0) <= 1) fail(400, 'last_superadmin');
 	}
 	await db.delete(schema.user).where(eq(schema.user.id, userId));
-	await audit(scope, clientIp(req), 'user.delete', { type: 'user', id: userId }, { email: target.email, role: target.role });
+	await audit(
+		scope,
+		clientIp(req),
+		'user.delete',
+		{ type: 'user', id: userId },
+		{ email: target.email, role: target.role }
+	);
 	return { ok: true };
 }
 
@@ -1588,7 +2202,13 @@ async function saveAgentSettings(scope: Scope, req: Request) {
 	};
 	await setAgentSettings(db as never, value);
 	await control({ type: 'config' });
-	await audit(scope, clientIp(req), 'settings.agent_update', { type: 'setting', id: 'agent' }, value);
+	await audit(
+		scope,
+		clientIp(req),
+		'settings.agent_update',
+		{ type: 'setting', id: 'agent' },
+		value
+	);
 	return { ok: true, settings: value };
 }
 
@@ -1603,10 +2223,21 @@ async function schoolDetail(scope: Scope, schoolId: string) {
 		.where(and(eq(schema.school.id, schoolId), schoolWhere(scope, schema.school.id)));
 	if (!school) fail(404, 'Not found');
 	const [rooms, groups, members, boards] = await Promise.all([
-		db.select().from(schema.room).where(eq(schema.room.schoolId, schoolId)).orderBy(asc(schema.room.block), asc(schema.room.floor), asc(schema.room.name)),
-		db.select().from(schema.deviceGroup).where(eq(schema.deviceGroup.schoolId, schoolId)).orderBy(asc(schema.deviceGroup.name)),
 		db
-			.select({ groupId: schema.deviceGroupMember.groupId, deviceId: schema.deviceGroupMember.deviceId })
+			.select()
+			.from(schema.room)
+			.where(eq(schema.room.schoolId, schoolId))
+			.orderBy(asc(schema.room.block), asc(schema.room.floor), asc(schema.room.name)),
+		db
+			.select()
+			.from(schema.deviceGroup)
+			.where(eq(schema.deviceGroup.schoolId, schoolId))
+			.orderBy(asc(schema.deviceGroup.name)),
+		db
+			.select({
+				groupId: schema.deviceGroupMember.groupId,
+				deviceId: schema.deviceGroupMember.deviceId
+			})
 			.from(schema.deviceGroupMember)
 			.innerJoin(schema.deviceGroup, eq(schema.deviceGroup.id, schema.deviceGroupMember.groupId))
 			.where(eq(schema.deviceGroup.schoolId, schoolId)),
@@ -1669,16 +2300,28 @@ async function saveRoom(scope: Scope, schoolId: string, req: Request, roomId?: s
 	const name = text(input.name, 80);
 	if (!name) fail(400, 'name');
 	const block = text(input.block, 40) || null;
-	const floorRaw = input.floor === null || input.floor === '' ? null : Math.floor(Number(input.floor));
-	if (floorRaw !== null && (!Number.isFinite(floorRaw) || floorRaw < -5 || floorRaw > 100)) fail(400, 'floor');
+	const floorRaw =
+		input.floor === null || input.floor === '' ? null : Math.floor(Number(input.floor));
+	if (floorRaw !== null && (!Number.isFinite(floorRaw) || floorRaw < -5 || floorRaw > 100))
+		fail(400, 'floor');
 	const values = { schoolId, name, block, floor: floorRaw };
 	const duplicate = await db
 		.select({ id: schema.room.id })
 		.from(schema.room)
-		.where(and(eq(schema.room.schoolId, schoolId), eq(schema.room.name, name), block === null ? isNull(schema.room.block) : eq(schema.room.block, block), roomId ? ne(schema.room.id, roomId) : undefined));
+		.where(
+			and(
+				eq(schema.room.schoolId, schoolId),
+				eq(schema.room.name, name),
+				block === null ? isNull(schema.room.block) : eq(schema.room.block, block),
+				roomId ? ne(schema.room.id, roomId) : undefined
+			)
+		);
 	if (duplicate.length) fail(409, 'name_taken');
 	if (roomId) {
-		const [existing] = await db.select({ id: schema.room.id }).from(schema.room).where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
+		const [existing] = await db
+			.select({ id: schema.room.id })
+			.from(schema.room)
+			.where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
 		if (!existing) fail(404, 'Not found');
 		await db.update(schema.room).set(values).where(eq(schema.room.id, roomId));
 		await audit(scope, clientIp(req), 'room.update', { type: 'room', id: roomId }, values);
@@ -1691,11 +2334,23 @@ async function saveRoom(scope: Scope, schoolId: string, req: Request, roomId?: s
 
 async function deleteRoom(scope: Scope, schoolId: string, roomId: string, req: Request) {
 	if (!can(scope, 'manage_school', schoolId)) fail(403, 'Forbidden');
-	const [room] = await db.select().from(schema.room).where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
+	const [room] = await db
+		.select()
+		.from(schema.room)
+		.where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
 	if (!room) fail(404, 'Not found');
-	const [{ n }] = await db.select({ n: count() }).from(schema.device).where(eq(schema.device.roomId, roomId));
+	const [{ n }] = await db
+		.select({ n: count() })
+		.from(schema.device)
+		.where(eq(schema.device.roomId, roomId));
 	await db.delete(schema.room).where(eq(schema.room.id, roomId));
-	await audit(scope, clientIp(req), 'room.delete', { type: 'room', id: roomId }, { schoolId, name: room.name, boards: Number(n) });
+	await audit(
+		scope,
+		clientIp(req),
+		'room.delete',
+		{ type: 'room', id: roomId },
+		{ schoolId, name: room.name, boards: Number(n) }
+	);
 	return { id: roomId };
 }
 
@@ -1707,39 +2362,87 @@ async function saveGroup(scope: Scope, schoolId: string, req: Request, groupId?:
 	const color = text(input.color, 20) || null;
 	const deviceIds = strArray(input.deviceIds);
 	if (deviceIds.length) {
-		const own = await db.select({ id: schema.device.id }).from(schema.device).where(and(inArray(schema.device.id, deviceIds), eq(schema.device.schoolId, schoolId)));
+		const own = await db
+			.select({ id: schema.device.id })
+			.from(schema.device)
+			.where(and(inArray(schema.device.id, deviceIds), eq(schema.device.schoolId, schoolId)));
 		if (own.length !== deviceIds.length) fail(400, 'foreign_board');
 	}
 	const duplicate = await db
 		.select({ id: schema.deviceGroup.id })
 		.from(schema.deviceGroup)
-		.where(and(eq(schema.deviceGroup.schoolId, schoolId), eq(schema.deviceGroup.name, name), groupId ? ne(schema.deviceGroup.id, groupId) : undefined));
+		.where(
+			and(
+				eq(schema.deviceGroup.schoolId, schoolId),
+				eq(schema.deviceGroup.name, name),
+				groupId ? ne(schema.deviceGroup.id, groupId) : undefined
+			)
+		);
 	if (duplicate.length) fail(409, 'name_taken');
 	if (groupId) {
-		const [existing] = await db.select().from(schema.deviceGroup).where(and(eq(schema.deviceGroup.id, groupId), eq(schema.deviceGroup.schoolId, schoolId)));
+		const [existing] = await db
+			.select()
+			.from(schema.deviceGroup)
+			.where(and(eq(schema.deviceGroup.id, groupId), eq(schema.deviceGroup.schoolId, schoolId)));
 		if (!existing) fail(404, 'Not found');
-		await db.update(schema.deviceGroup).set({ name, color }).where(eq(schema.deviceGroup.id, groupId));
+		await db
+			.update(schema.deviceGroup)
+			.set({ name, color })
+			.where(eq(schema.deviceGroup.id, groupId));
 		await db.delete(schema.deviceGroupMember).where(eq(schema.deviceGroupMember.groupId, groupId));
-		if (deviceIds.length) await db.insert(schema.deviceGroupMember).values(deviceIds.map((deviceId) => ({ groupId, deviceId })));
+		if (deviceIds.length)
+			await db
+				.insert(schema.deviceGroupMember)
+				.values(deviceIds.map((deviceId) => ({ groupId, deviceId })));
 		await pushConfig(deviceIds);
-		await audit(scope, clientIp(req), 'group.update', { type: 'group', id: groupId }, { schoolId, name, color, deviceIds });
+		await audit(
+			scope,
+			clientIp(req),
+			'group.update',
+			{ type: 'group', id: groupId },
+			{ schoolId, name, color, deviceIds }
+		);
 		return { id: groupId };
 	}
-	const [row] = await db.insert(schema.deviceGroup).values({ schoolId, name, color }).returning({ id: schema.deviceGroup.id });
-	if (deviceIds.length) await db.insert(schema.deviceGroupMember).values(deviceIds.map((deviceId) => ({ groupId: row.id, deviceId })));
+	const [row] = await db
+		.insert(schema.deviceGroup)
+		.values({ schoolId, name, color })
+		.returning({ id: schema.deviceGroup.id });
+	if (deviceIds.length)
+		await db
+			.insert(schema.deviceGroupMember)
+			.values(deviceIds.map((deviceId) => ({ groupId: row.id, deviceId })));
 	await pushConfig(deviceIds);
-	await audit(scope, clientIp(req), 'group.create', { type: 'group', id: row.id }, { schoolId, name, color, deviceIds });
+	await audit(
+		scope,
+		clientIp(req),
+		'group.create',
+		{ type: 'group', id: row.id },
+		{ schoolId, name, color, deviceIds }
+	);
 	return { id: row.id };
 }
 
 async function deleteGroup(scope: Scope, schoolId: string, groupId: string, req: Request) {
 	if (!can(scope, 'manage_school', schoolId)) fail(403, 'Forbidden');
-	const [group] = await db.select().from(schema.deviceGroup).where(and(eq(schema.deviceGroup.id, groupId), eq(schema.deviceGroup.schoolId, schoolId)));
+	const [group] = await db
+		.select()
+		.from(schema.deviceGroup)
+		.where(and(eq(schema.deviceGroup.id, groupId), eq(schema.deviceGroup.schoolId, schoolId)));
 	if (!group) fail(404, 'Not found');
-	const members = await db.select({ id: schema.deviceGroupMember.deviceId }).from(schema.deviceGroupMember).where(eq(schema.deviceGroupMember.groupId, groupId));
+	const members = await db
+		.select({ id: schema.deviceGroupMember.deviceId })
+		.from(schema.deviceGroupMember)
+		.where(eq(schema.deviceGroupMember.groupId, groupId));
 	await db.delete(schema.deviceGroup).where(eq(schema.deviceGroup.id, groupId));
 	await pushConfig(members.map((m) => m.id));
-	await audit(scope, clientIp(req), 'group.delete', { type: 'group', id: groupId }, { schoolId, name: group.name, members: members.length });
+	await audit(
+		scope,
+		clientIp(req),
+		'group.delete',
+		{ type: 'group', id: groupId },
+		{ schoolId, name: group.name, members: members.length }
+	);
 	return { id: groupId };
 }
 
@@ -1752,13 +2455,25 @@ async function assignBoards(scope: Scope, schoolId: string, req: Request) {
 	if (rawRoom !== null && rawRoom !== '' && !roomId) fail(400, 'invalid_room');
 	if (!deviceIds.length) fail(400, 'no_selection');
 	if (roomId) {
-		const [room] = await db.select({ id: schema.room.id }).from(schema.room).where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
+		const [room] = await db
+			.select({ id: schema.room.id })
+			.from(schema.room)
+			.where(and(eq(schema.room.id, roomId), eq(schema.room.schoolId, schoolId)));
 		if (!room) fail(404, 'Not found');
 	}
-	const own = await db.select({ id: schema.device.id }).from(schema.device).where(and(inArray(schema.device.id, deviceIds), eq(schema.device.schoolId, schoolId)));
+	const own = await db
+		.select({ id: schema.device.id })
+		.from(schema.device)
+		.where(and(inArray(schema.device.id, deviceIds), eq(schema.device.schoolId, schoolId)));
 	if (own.length !== deviceIds.length) fail(400, 'foreign_board');
 	await db.update(schema.device).set({ roomId }).where(inArray(schema.device.id, deviceIds));
-	await audit(scope, clientIp(req), 'device.assign_room', roomId ? { type: 'room', id: roomId } : undefined, { schoolId, roomId, deviceIds });
+	await audit(
+		scope,
+		clientIp(req),
+		'device.assign_room',
+		roomId ? { type: 'room', id: roomId } : undefined,
+		{ schoolId, roomId, deviceIds }
+	);
 	return { count: deviceIds.length };
 }
 
@@ -1766,70 +2481,98 @@ async function assignBoards(scope: Scope, schoolId: string, req: Request) {
 // Router
 // ---------------------------------------------------------------------------
 
-export async function handleExtra(req: Request, url: URL, path: string, scope: Scope): Promise<Response | null> {
+export async function handleExtra(
+	req: Request,
+	url: URL,
+	path: string,
+	scope: Scope
+): Promise<Response | null> {
 	const method = req.method;
 
 	const deviceActionMatch = path.match(/^\/api\/v1\/devices\/([^/]+)\/action$/);
-	if (deviceActionMatch && method === 'POST') return json(await deviceAction(scope, deviceActionMatch[1], req));
+	if (deviceActionMatch && method === 'POST')
+		return json(await deviceAction(scope, deviceActionMatch[1], req));
 
 	const jobActionMatch = path.match(/^\/api\/v1\/jobs\/([^/]+)\/(retry|cancel)$/);
-	if (jobActionMatch && method === 'POST') return json(await jobAction(scope, jobActionMatch[1], req, jobActionMatch[2] as 'retry' | 'cancel'));
+	if (jobActionMatch && method === 'POST')
+		return json(
+			await jobAction(scope, jobActionMatch[1], req, jobActionMatch[2] as 'retry' | 'cancel')
+		);
 
 	if (path === '/api/v1/alerts/meta' && method === 'GET') return json(await alertsMeta(scope));
 	if (path === '/api/v1/alerts/rules' && method === 'POST') return json(await saveRule(scope, req));
 	const ruleMatch = path.match(/^\/api\/v1\/alerts\/rules\/([^/]+)$/);
 	if (ruleMatch && UUID.test(ruleMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await saveRule(scope, req, ruleMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await saveRule(scope, req, ruleMatch[1]));
 		if (method === 'DELETE') return json(await deleteRule(scope, ruleMatch[1], req));
 	}
 	const ruleToggle = path.match(/^\/api\/v1\/alerts\/rules\/([^/]+)\/toggle$/);
 	if (ruleToggle && method === 'POST') return json(await toggleRule(scope, ruleToggle[1], req));
-	if (path === '/api/v1/alerts/channels' && method === 'POST') return json(await saveChannel(scope, req));
+	if (path === '/api/v1/alerts/channels' && method === 'POST')
+		return json(await saveChannel(scope, req));
 	const channelMatch = path.match(/^\/api\/v1\/alerts\/channels\/([^/]+)$/);
 	if (channelMatch && UUID.test(channelMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await saveChannel(scope, req, channelMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await saveChannel(scope, req, channelMatch[1]));
 		if (method === 'DELETE') return json(await deleteChannel(scope, channelMatch[1], req));
 	}
 
 	if (path === '/api/v1/enrollment' && method === 'GET') return json(await enrollment(scope));
-	if (path === '/api/v1/enrollment' && method === 'POST') return json(await createEnrollment(scope, req));
+	if (path === '/api/v1/enrollment' && method === 'POST')
+		return json(await createEnrollment(scope, req));
 	const enrollMatch = path.match(/^\/api\/v1\/enrollment\/([^/]+)\/revoke$/);
-	if (enrollMatch && method === 'POST') return json(await revokeEnrollment(scope, enrollMatch[1], req));
+	if (enrollMatch && method === 'POST')
+		return json(await revokeEnrollment(scope, enrollMatch[1], req));
 
 	if (path === '/api/v1/scripts' && method === 'POST') return json(await createScript(scope, req));
-	if (path === '/api/v1/scripts/seed' && method === 'POST') return json(await seedScripts(scope, req));
+	if (path === '/api/v1/scripts/seed' && method === 'POST')
+		return json(await seedScripts(scope, req));
 	const scriptMatch = path.match(/^\/api\/v1\/scripts\/([^/]+)$/);
 	if (scriptMatch && UUID.test(scriptMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await updateScript(scope, scriptMatch[1], req));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await updateScript(scope, scriptMatch[1], req));
 		if (method === 'DELETE') return json(await deleteScript(scope, scriptMatch[1], req));
 	}
 
-	if (path === '/api/v1/software/options' && method === 'GET') return json(await softwareOptions(scope));
-	if (path === '/api/v1/software/policies' && method === 'POST') return json(await savePolicy(scope, req));
+	if (path === '/api/v1/software/options' && method === 'GET')
+		return json(await softwareOptions(scope));
+	if (path === '/api/v1/software/policies' && method === 'POST')
+		return json(await savePolicy(scope, req));
 	const policyMatch = path.match(/^\/api\/v1\/software\/policies\/([^/]+)$/);
 	if (policyMatch && UUID.test(policyMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await savePolicy(scope, req, policyMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await savePolicy(scope, req, policyMatch[1]));
 		if (method === 'DELETE') return json(await deletePolicy(scope, policyMatch[1], req));
 	}
 	const policyToggle = path.match(/^\/api\/v1\/software\/policies\/([^/]+)\/toggle$/);
-	if (policyToggle && method === 'POST') return json(await togglePolicy(scope, policyToggle[1], req));
-	if (path === '/api/v1/software/detail' && method === 'GET') return json(await softwareDetail(scope, url));
+	if (policyToggle && method === 'POST')
+		return json(await togglePolicy(scope, policyToggle[1], req));
+	if (path === '/api/v1/software/detail' && method === 'GET')
+		return json(await softwareDetail(scope, url));
 
-	if (path === '/api/v1/automations/options' && method === 'GET') return json(await automationOptions(scope));
-	if (path === '/api/v1/automations' && method === 'POST') return json(await saveAutomation(scope, req));
+	if (path === '/api/v1/automations/options' && method === 'GET')
+		return json(await automationOptions(scope));
+	if (path === '/api/v1/automations' && method === 'POST')
+		return json(await saveAutomation(scope, req));
 	const automationMatch = path.match(/^\/api\/v1\/automations\/([^/]+)$/);
 	if (automationMatch && UUID.test(automationMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await saveAutomation(scope, req, automationMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await saveAutomation(scope, req, automationMatch[1]));
 		if (method === 'DELETE') return json(await deleteAutomation(scope, automationMatch[1], req));
 	}
 	const automationRun = path.match(/^\/api\/v1\/automations\/([^/]+)\/run$/);
-	if (automationRun && method === 'POST') return json(await runAutomation(scope, automationRun[1], req));
+	if (automationRun && method === 'POST')
+		return json(await runAutomation(scope, automationRun[1], req));
 
-	if (path === '/api/v1/schedules/options' && method === 'GET') return json(await scheduleOptions(scope));
-	if (path === '/api/v1/schedules' && method === 'POST') return json(await saveSchedule(scope, req));
+	if (path === '/api/v1/schedules/options' && method === 'GET')
+		return json(await scheduleOptions(scope));
+	if (path === '/api/v1/schedules' && method === 'POST')
+		return json(await saveSchedule(scope, req));
 	const scheduleMatch = path.match(/^\/api\/v1\/schedules\/([^/]+)$/);
 	if (scheduleMatch && UUID.test(scheduleMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await saveSchedule(scope, req, scheduleMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await saveSchedule(scope, req, scheduleMatch[1]));
 		if (method === 'DELETE') return json(await deleteSchedule(scope, scheduleMatch[1], req));
 	}
 	if (path === '/api/v1/schedules/effective' && method === 'GET') {
@@ -1838,13 +2581,17 @@ export async function handleExtra(req: Request, url: URL, path: string, scope: S
 	}
 
 	if (path === '/api/v1/settings' && method === 'GET') return json(await settings(scope));
-	if (path === '/api/v1/settings/profile' && method === 'PATCH') return json(await updateProfile(scope, req));
-	if (path === '/api/v1/settings/password' && method === 'POST') return json(await changePassword(scope, req));
-	if (path === '/api/v1/settings/agent' && method === 'PATCH') return json(await saveAgentSettings(scope, req));
+	if (path === '/api/v1/settings/profile' && method === 'PATCH')
+		return json(await updateProfile(scope, req));
+	if (path === '/api/v1/settings/password' && method === 'POST')
+		return json(await changePassword(scope, req));
+	if (path === '/api/v1/settings/agent' && method === 'PATCH')
+		return json(await saveAgentSettings(scope, req));
 	if (path === '/api/v1/users' && method === 'POST') return json(await createUser(scope, req));
 	const userMatch = path.match(/^\/api\/v1\/users\/([^/]+)$/);
 	if (userMatch && UUID.test(userMatch[1])) {
-		if (method === 'PATCH' || method === 'POST') return json(await updateUser(scope, userMatch[1], req));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await updateUser(scope, userMatch[1], req));
 		if (method === 'DELETE') return json(await deleteUser(scope, userMatch[1], req));
 	}
 	const userReset = path.match(/^\/api\/v1\/users\/([^/]+)\/reset-password$/);
@@ -1856,7 +2603,8 @@ export async function handleExtra(req: Request, url: URL, path: string, scope: S
 	const schoolMatch = path.match(/^\/api\/v1\/schools\/([^/]+)$/);
 	if (schoolMatch && UUID.test(schoolMatch[1])) {
 		if (method === 'GET') return json(await schoolDetail(scope, schoolMatch[1]));
-		if (method === 'PATCH' || method === 'POST') return json(await saveSchool(scope, req, schoolMatch[1]));
+		if (method === 'PATCH' || method === 'POST')
+			return json(await saveSchool(scope, req, schoolMatch[1]));
 	}
 	if (path === '/api/v1/schools/rooms' && method === 'POST') {
 		const input = await body(req);
@@ -1868,16 +2616,21 @@ export async function handleExtra(req: Request, url: URL, path: string, scope: S
 	if (roomMatch && UUID.test(roomMatch[1])) {
 		if (method === 'POST' && !roomMatch[2]) return json(await saveRoom(scope, roomMatch[1], req));
 		if (roomMatch[2] && UUID.test(roomMatch[2])) {
-			if (method === 'PATCH' || method === 'POST') return json(await saveRoom(scope, roomMatch[1], req, roomMatch[2]));
-			if (method === 'DELETE') return json(await deleteRoom(scope, roomMatch[1], roomMatch[2], req));
+			if (method === 'PATCH' || method === 'POST')
+				return json(await saveRoom(scope, roomMatch[1], req, roomMatch[2]));
+			if (method === 'DELETE')
+				return json(await deleteRoom(scope, roomMatch[1], roomMatch[2], req));
 		}
 	}
 	const groupMatch = path.match(/^\/api\/v1\/schools\/([^/]+)\/groups(?:\/([^/]+))?$/);
 	if (groupMatch && UUID.test(groupMatch[1])) {
-		if (method === 'POST' && !groupMatch[2]) return json(await saveGroup(scope, groupMatch[1], req));
+		if (method === 'POST' && !groupMatch[2])
+			return json(await saveGroup(scope, groupMatch[1], req));
 		if (groupMatch[2] && UUID.test(groupMatch[2])) {
-			if (method === 'PATCH' || method === 'POST') return json(await saveGroup(scope, groupMatch[1], req, groupMatch[2]));
-			if (method === 'DELETE') return json(await deleteGroup(scope, groupMatch[1], groupMatch[2], req));
+			if (method === 'PATCH' || method === 'POST')
+				return json(await saveGroup(scope, groupMatch[1], req, groupMatch[2]));
+			if (method === 'DELETE')
+				return json(await deleteGroup(scope, groupMatch[1], groupMatch[2], req));
 		}
 	}
 	const assignMatch = path.match(/^\/api\/v1\/schools\/([^/]+)\/assign$/);

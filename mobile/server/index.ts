@@ -14,6 +14,7 @@ import {
 	ne,
 	or,
 	sql as dsql,
+	type AnyColumn,
 	type SQL
 } from 'drizzle-orm';
 import { commandKinds, type CommandKind } from '../../src/lib/protocol';
@@ -75,7 +76,7 @@ function pageParam(url: URL): number {
 	return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
 }
 
-function schoolWhere(scope: Scope, column: SQL | ReturnType<typeof dsql> | any): SQL | undefined {
+function schoolWhere(scope: Scope, column: AnyColumn): SQL | undefined {
 	if (scope.schoolIds === null) return undefined;
 	if (scope.schoolIds.length === 0) return dsql`false`;
 	return inArray(column, scope.schoolIds);
@@ -86,11 +87,8 @@ function deviceWhere(scope: Scope): SQL | undefined {
 }
 
 const OPEN_ALERTS = dsql<number>`(select count(*) from alert a where a.device_id = ${schema.device.id} and a.status <> 'resolved')`;
-const TELEMETRY_CPU = dsql<number>`coalesce((${schema.device.telemetry}->>'cpuPct')::float8, 0)`;
-const TELEMETRY_MEM = dsql<number>`coalesce((${schema.device.telemetry}->>'memPct')::float8, 0)`;
 const TELEMETRY_DISK = dsql<number>`coalesce((${schema.device.telemetry}->>'diskPct')::float8, 0)`;
 const TELEMETRY_TEMP = dsql<number>`(${schema.device.telemetry}->>'tempC')::float8`;
-const TELEMETRY_USER = dsql<string | null>`${schema.device.telemetry}->>'activeUser'`;
 
 async function loadDevice(scope: Scope, deviceId: string) {
 	const [row] = await db
@@ -136,10 +134,7 @@ async function deviceGroups(deviceId: string) {
 	return db
 		.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name })
 		.from(schema.deviceGroupMember)
-		.innerJoin(
-			schema.deviceGroup,
-			eq(schema.deviceGroup.id, schema.deviceGroupMember.groupId)
-		)
+		.innerJoin(schema.deviceGroup, eq(schema.deviceGroup.id, schema.deviceGroupMember.groupId))
 		.where(eq(schema.deviceGroupMember.deviceId, deviceId))
 		.orderBy(asc(schema.deviceGroup.name));
 }
@@ -200,11 +195,7 @@ async function dashboard(scope: Scope) {
 		.where(
 			and(
 				where,
-				or(
-					eq(schema.device.status, 'offline'),
-					gte(TELEMETRY_DISK, 90),
-					gte(TELEMETRY_TEMP, 80)
-				)
+				or(eq(schema.device.status, 'offline'), gte(TELEMETRY_DISK, 90), gte(TELEMETRY_TEMP, 80))
 			)
 		)
 		.orderBy(
@@ -505,7 +496,9 @@ async function deviceDetail(scope: Scope, deviceId: string, url: URL) {
 				schoolId: schema.deviceGroup.schoolId
 			})
 			.from(schema.deviceGroup)
-			.where(or(isNull(schema.deviceGroup.schoolId), eq(schema.deviceGroup.schoolId, device.schoolId)))
+			.where(
+				or(isNull(schema.deviceGroup.schoolId), eq(schema.deviceGroup.schoolId, device.schoolId))
+			)
 			.orderBy(asc(schema.deviceGroup.name))
 	]);
 
@@ -551,7 +544,11 @@ async function listAlerts(scope: Scope, url: URL) {
 	);
 	const where =
 		tab === 'history'
-			? and(base, eq(schema.alert.status, 'resolved'), gte(schema.alert.resolvedAt, new Date(Date.now() - 7 * 24 * 3600_000)))
+			? and(
+					base,
+					eq(schema.alert.status, 'resolved'),
+					gte(schema.alert.resolvedAt, new Date(Date.now() - 7 * 24 * 3600_000))
+				)
 			: and(base, inArray(schema.alert.status, ['open', 'acknowledged']));
 
 	const [total] = await db
@@ -630,7 +627,9 @@ async function listAlerts(scope: Scope, url: URL) {
 async function acknowledgeAlerts(scope: Scope, req: Request) {
 	const body = (await req.json().catch(() => null)) as { ids?: unknown } | null;
 	const ids = Array.isArray(body?.ids)
-		? [...new Set(body.ids.filter((x): x is string => typeof x === 'string' && UUID.test(x)))].slice(0, 500)
+		? [
+				...new Set(body.ids.filter((x): x is string => typeof x === 'string' && UUID.test(x)))
+			].slice(0, 500)
 		: [];
 	if (ids.length === 0) throw new HttpError(400, 'ids required');
 
@@ -668,7 +667,13 @@ async function acknowledgeAlerts(scope: Scope, req: Request) {
 	const ip = clientIp(req);
 	await Promise.all(
 		rows.map(async (r) => {
-			await audit(scope, ip, 'alert.acknowledge', { type: 'alert', id: r.id }, { deviceId: r.deviceId });
+			await audit(
+				scope,
+				ip,
+				'alert.acknowledge',
+				{ type: 'alert', id: r.id },
+				{ deviceId: r.deviceId }
+			);
 			await publishEvent({
 				type: 'alert',
 				alertId: r.id,
@@ -685,7 +690,9 @@ async function acknowledgeAlerts(scope: Scope, req: Request) {
 async function deleteAlerts(scope: Scope, req: Request) {
 	const body = (await req.json().catch(() => null)) as { ids?: unknown } | null;
 	const ids = Array.isArray(body?.ids)
-		? [...new Set(body.ids.filter((x): x is string => typeof x === 'string' && UUID.test(x)))].slice(0, 500)
+		? [
+				...new Set(body.ids.filter((x): x is string => typeof x === 'string' && UUID.test(x)))
+			].slice(0, 500)
 		: [];
 	if (ids.length === 0) throw new HttpError(400, 'ids required');
 
@@ -711,11 +718,17 @@ async function deleteAlerts(scope: Scope, req: Request) {
 	const ip = clientIp(req);
 	await Promise.all(
 		rows.map(async (r) => {
-			await audit(scope, ip, 'alert.delete', { type: 'alert', id: r.id }, {
-				deviceId: r.deviceId,
-				severity: r.severity,
-				status: r.status
-			});
+			await audit(
+				scope,
+				ip,
+				'alert.delete',
+				{ type: 'alert', id: r.id },
+				{
+					deviceId: r.deviceId,
+					severity: r.severity,
+					status: r.status
+				}
+			);
 			await publishEvent({
 				type: 'alert',
 				alertId: r.id,
@@ -749,8 +762,7 @@ async function commandOptions(scope: Scope) {
 	]);
 	const kinds = commandKinds.filter(
 		(k) =>
-			k !== 'set_power_schedule' &&
-			(!privilegedKinds.includes(k) || can(scope, 'manage_software'))
+			k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
 	) as CommandKind[];
 	return { kinds, scripts, releases };
 }
@@ -796,11 +808,17 @@ async function sendCommand(scope: Scope, req: Request) {
 		target,
 		name: typeof body?.name === 'string' ? body.name : undefined
 	});
-	await audit(scope, clientIp(req), 'command.create', result.jobId ? { type: 'job', id: result.jobId } : undefined, {
-		kind,
-		target,
-		count: result.count
-	});
+	await audit(
+		scope,
+		clientIp(req),
+		'command.create',
+		result.jobId ? { type: 'job', id: result.jobId } : undefined,
+		{
+			kind,
+			target,
+			count: result.count
+		}
+	);
 	return result;
 }
 
@@ -818,10 +836,7 @@ async function jobsList(scope: Scope, url: URL) {
 	const jobIds = ids.map((j) => j.id);
 	if (jobIds.length === 0) return { items: [], page, pageSize: PAGE_SIZE };
 
-	const rows = await db
-		.select()
-		.from(schema.job)
-		.where(inArray(schema.job.id, jobIds));
+	const rows = await db.select().from(schema.job).where(inArray(schema.job.id, jobIds));
 	const counts = await db
 		.select({
 			jobId: schema.command.jobId,
@@ -907,9 +922,11 @@ async function automationsList(scope: Scope) {
 		)
 	);
 	const groups = new Map(
-		(await db.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name }).from(schema.deviceGroup)).map(
-			(g) => [g.id, g.name]
-		)
+		(
+			await db
+				.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name })
+				.from(schema.deviceGroup)
+		).map((g) => [g.id, g.name])
 	);
 	return rows.map((row) => {
 		const groupId = row.target.groupIds?.length === 1 ? row.target.groupIds[0] : null;
@@ -921,7 +938,11 @@ async function automationsList(scope: Scope) {
 			args: row.args,
 			target: row.target,
 			targetKind: groupId ? 'group' : schoolId ? 'school' : 'all',
-			targetName: groupId ? (groups.get(groupId) ?? null) : schoolId ? (schools.get(schoolId) ?? null) : null,
+			targetName: groupId
+				? (groups.get(groupId) ?? null)
+				: schoolId
+					? (schools.get(schoolId) ?? null)
+					: null,
 			frequency: row.frequency,
 			time: row.time,
 			weekday: row.weekday,
@@ -964,7 +985,10 @@ async function toggleAutomation(scope: Scope, automationId: string, req: Request
 }
 
 async function schedulesList(scope: Scope) {
-	const rows = await db.select().from(schema.powerScheduleTable).orderBy(asc(schema.powerScheduleTable.name));
+	const rows = await db
+		.select()
+		.from(schema.powerScheduleTable)
+		.orderBy(asc(schema.powerScheduleTable.name));
 	const schools = new Map(
 		(await db.select({ id: schema.school.id, name: schema.school.name }).from(schema.school)).map(
 			(s) => [s.id, s.name]
@@ -973,7 +997,11 @@ async function schedulesList(scope: Scope) {
 	const groups = new Map(
 		(
 			await db
-				.select({ id: schema.deviceGroup.id, name: schema.deviceGroup.name, schoolId: schema.deviceGroup.schoolId })
+				.select({
+					id: schema.deviceGroup.id,
+					name: schema.deviceGroup.name,
+					schoolId: schema.deviceGroup.schoolId
+				})
 				.from(schema.deviceGroup)
 		).map((g) => [g.id, g])
 	);
@@ -993,7 +1021,11 @@ async function schedulesList(scope: Scope) {
 				schoolId: r.schoolId,
 				groupId: r.groupId,
 				targetName:
-					tier === 'group' ? (groups.get(r.groupId!)?.name ?? null) : tier === 'school' ? (schools.get(r.schoolId!) ?? null) : null,
+					tier === 'group'
+						? (groups.get(r.groupId!)?.name ?? null)
+						: tier === 'school'
+							? (schools.get(r.schoolId!) ?? null)
+							: null,
 				schedule: r.schedule,
 				enabled: r.enabled,
 				createdAt: r.createdAt,
@@ -1045,7 +1077,11 @@ async function schoolsList(scope: Scope) {
 		.orderBy(asc(schema.school.name));
 	const ids = schools.map((s) => s.id);
 	const rooms = ids.length
-		? await db.select().from(schema.room).where(inArray(schema.room.schoolId, ids)).orderBy(asc(schema.room.name))
+		? await db
+				.select()
+				.from(schema.room)
+				.where(inArray(schema.room.schoolId, ids))
+				.orderBy(asc(schema.room.name))
 		: [];
 	const groups = await db
 		.select()
@@ -1053,7 +1089,13 @@ async function schoolsList(scope: Scope) {
 		.where(
 			scope.schoolIds === null
 				? undefined
-				: or(isNull(schema.deviceGroup.schoolId), inArray(schema.deviceGroup.schoolId, scope.schoolIds.length ? scope.schoolIds : ['00000000-0000-0000-0000-000000000000']))
+				: or(
+						isNull(schema.deviceGroup.schoolId),
+						inArray(
+							schema.deviceGroup.schoolId,
+							scope.schoolIds.length ? scope.schoolIds : ['00000000-0000-0000-0000-000000000000']
+						)
+					)
 		)
 		.orderBy(asc(schema.deviceGroup.name));
 	const counts = ids.length
@@ -1099,11 +1141,15 @@ async function softwareList(scope: Scope) {
 }
 
 function scriptSigned(row: { body: string; sha256: string; signature: string }) {
-	return sha256Hex(row.body) === row.sha256 && verifyEd25519(secrets.signer.publicKeyBase64, row.sha256, row.signature);
+	return (
+		sha256Hex(row.body) === row.sha256 &&
+		verifyEd25519(secrets.signer.publicKeyBase64, row.sha256, row.signature)
+	);
 }
 
 async function scriptsList(scope: Scope) {
-	if (!can(scope, 'manage_scripts') && !can(scope, 'manage_software')) throw new HttpError(403, 'Forbidden');
+	if (!can(scope, 'manage_scripts') && !can(scope, 'manage_software'))
+		throw new HttpError(403, 'Forbidden');
 	const rows = await db
 		.select({
 			id: schema.script.id,
@@ -1128,7 +1174,8 @@ async function scriptsList(scope: Scope) {
 }
 
 async function scriptDetail(scope: Scope, scriptId: string) {
-	if (!can(scope, 'manage_scripts') && !can(scope, 'manage_software')) throw new HttpError(403, 'Forbidden');
+	if (!can(scope, 'manage_scripts') && !can(scope, 'manage_software'))
+		throw new HttpError(403, 'Forbidden');
 	const [row] = await db.select().from(schema.script).where(eq(schema.script.id, scriptId));
 	if (!row) throw new HttpError(404, 'Not found');
 	return { ...row, signed: scriptSigned(row) };
@@ -1146,7 +1193,7 @@ async function auditList(scope: Scope, url: URL) {
 	return { items, total: Number(total?.n ?? 0), page, pageSize: PAGE_SIZE };
 }
 
-async function usersList(scope: Scope) {
+async function usersList() {
 	const rows = await db
 		.select({
 			id: schema.user.id,
@@ -1175,7 +1222,10 @@ async function remoteTicket(scope: Scope, deviceId: string, req: Request) {
 		depth?: unknown;
 	} | null;
 	const viewOnly = body?.viewOnly === true;
-	const scale = typeof body?.scale === 'string' && /^\d{1,5}x\d{1,5}$/.test(body.scale) ? body.scale : undefined;
+	const scale =
+		typeof body?.scale === 'string' && /^\d{1,5}x\d{1,5}$/.test(body.scale)
+			? body.scale
+			: undefined;
 	const depth = body?.depth === 16 ? 16 : undefined;
 	const sessionId = crypto.randomUUID();
 	await db.insert(schema.remoteSession).values({
@@ -1198,7 +1248,13 @@ async function remoteTicket(scope: Scope, deviceId: string, req: Request) {
 		},
 		secrets.tunnelSecret
 	);
-	await audit(scope, clientIp(req), 'remote.start', { type: 'device', id: device.id }, { sessionId, viewOnly });
+	await audit(
+		scope,
+		clientIp(req),
+		'remote.start',
+		{ type: 'device', id: device.id },
+		{ sessionId, viewOnly }
+	);
 	return {
 		sessionId,
 		viewOnly,
@@ -1212,8 +1268,14 @@ async function terminalTicket(scope: Scope, deviceId: string, req: Request) {
 	if (device.status !== 'online') throw new HttpError(409, 'offline');
 	if (!device.capabilities.includes('pty')) throw new HttpError(409, 'no_pty');
 	const body = (await req.json().catch(() => null)) as { cols?: unknown; rows?: unknown } | null;
-	const cols = typeof body?.cols === 'number' && body.cols > 0 && body.cols <= 1000 ? Math.floor(body.cols) : 80;
-	const rows = typeof body?.rows === 'number' && body.rows > 0 && body.rows <= 1000 ? Math.floor(body.rows) : 24;
+	const cols =
+		typeof body?.cols === 'number' && body.cols > 0 && body.cols <= 1000
+			? Math.floor(body.cols)
+			: 80;
+	const rows =
+		typeof body?.rows === 'number' && body.rows > 0 && body.rows <= 1000
+			? Math.floor(body.rows)
+			: 24;
 	const sessionId = crypto.randomUUID();
 	await db.insert(schema.remoteSession).values({
 		id: sessionId,
@@ -1235,7 +1297,13 @@ async function terminalTicket(scope: Scope, deviceId: string, req: Request) {
 		},
 		secrets.tunnelSecret
 	);
-	await audit(scope, clientIp(req), 'terminal.start', { type: 'device', id: device.id }, { sessionId });
+	await audit(
+		scope,
+		clientIp(req),
+		'terminal.start',
+		{ type: 'device', id: device.id },
+		{ sessionId }
+	);
 	return {
 		sessionId,
 		url: `${env.devTunnel ?? env.gateway}/tunnel?kind=pty&ticket=${encodeURIComponent(ticket)}`,
@@ -1294,7 +1362,10 @@ async function route(req: Request): Promise<Response> {
 	if (path === '/health') return json({ ok: true });
 
 	if (path === '/api/v1/login' && req.method === 'POST') {
-		const body = (await req.json().catch(() => null)) as { email?: unknown; password?: unknown } | null;
+		const body = (await req.json().catch(() => null)) as {
+			email?: unknown;
+			password?: unknown;
+		} | null;
 		if (typeof body?.email !== 'string' || typeof body?.password !== 'string') {
 			throw new HttpError(400, 'email and password required');
 		}
@@ -1337,7 +1408,8 @@ async function route(req: Request): Promise<Response> {
 
 	if (path === '/api/v1/overview') return json(await dashboard(scope));
 
-	if (path === '/api/v1/devices' && req.method === 'GET') return json(await listDevices(scope, url));
+	if (path === '/api/v1/devices' && req.method === 'GET')
+		return json(await listDevices(scope, url));
 
 	const deviceMatch = path.match(/^\/api\/v1\/devices\/([^/]+)$/);
 	if (deviceMatch && req.method === 'GET') {
@@ -1419,7 +1491,8 @@ async function route(req: Request): Promise<Response> {
 	if (path === '/api/v1/software' && req.method === 'GET') return json(await softwareList(scope));
 	if (path === '/api/v1/scripts' && req.method === 'GET') return json(await scriptsList(scope));
 	const scriptMatch = path.match(/^\/api\/v1\/scripts\/([^/]+)$/);
-	if (scriptMatch && req.method === 'GET') return json(await scriptDetail(scope, id(scriptMatch[1])));
+	if (scriptMatch && req.method === 'GET')
+		return json(await scriptDetail(scope, id(scriptMatch[1])));
 
 	if (path === '/api/v1/audit' && req.method === 'GET') {
 		if (!can(scope, 'audit')) throw new HttpError(403, 'Forbidden');
@@ -1427,7 +1500,7 @@ async function route(req: Request): Promise<Response> {
 	}
 	if (path === '/api/v1/users' && req.method === 'GET') {
 		if (!can(scope, 'manage_users')) throw new HttpError(403, 'Forbidden');
-		return json(await usersList(scope));
+		return json(await usersList());
 	}
 
 	if (path === '/api/v1/stream' && req.method === 'GET') return stream(scope, req);
@@ -1450,7 +1523,10 @@ const server = Bun.serve({
 			if (err && typeof err === 'object' && 'status' in err) {
 				const status = Number((err as { status?: number }).status);
 				if (status >= 400 && status < 600) {
-					return json({ error: (err as { body?: { message?: string } }).body?.message ?? 'error' }, status);
+					return json(
+						{ error: (err as { body?: { message?: string } }).body?.message ?? 'error' },
+						status
+					);
 				}
 			}
 			console.error('mobile api error', err);
@@ -1460,4 +1536,6 @@ const server = Bun.serve({
 });
 
 console.log(`Tebeşir mobile API listening on http://${server.hostname}:${server.port}`);
-console.log(`web: ${env.webOrigin} · gateway: ${env.gateway}${env.devTunnel ? ` · mock tunnel: ${env.devTunnel}` : ''}`);
+console.log(
+	`web: ${env.webOrigin} · gateway: ${env.gateway}${env.devTunnel ? ` · mock tunnel: ${env.devTunnel}` : ''}`
+);

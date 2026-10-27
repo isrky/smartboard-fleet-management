@@ -35,14 +35,21 @@ const overview = (await get('/api/v1/overview')) as {
 	counts: Record<string, number>;
 	attention: unknown[];
 } | null;
-if (overview) console.log('overview counts:', overview.counts, 'attention', overview.attention.length);
+if (overview)
+	console.log('overview counts:', overview.counts, 'attention', overview.attention.length);
 
 const devices = (await get('/api/v1/devices?status=online')) as {
 	items: { id: string; name: string; status: string }[];
 	total: number;
 } | null;
 if (devices) {
-	console.log('devices:', devices.total, 'first:', devices.items[0]?.name, devices.items[0]?.status);
+	console.log(
+		'devices:',
+		devices.total,
+		'first:',
+		devices.items[0]?.name,
+		devices.items[0]?.status
+	);
 	const first = devices.items[0];
 	if (first) {
 		const detail = (await get(`/api/v1/devices/${first.id}?range=6h`)) as {
@@ -50,7 +57,15 @@ if (devices) {
 			commands: unknown[];
 			can: Record<string, boolean>;
 		} | null;
-		if (detail) console.log('device detail: metrics', detail.metrics.length, 'commands', detail.commands.length, 'can', detail.can);
+		if (detail)
+			console.log(
+				'device detail: metrics',
+				detail.metrics.length,
+				'commands',
+				detail.commands.length,
+				'can',
+				detail.can
+			);
 	}
 }
 
@@ -74,7 +89,13 @@ const schedules = (await get('/api/v1/schedules')) as unknown[] | null;
 if (schedules) console.log('schedules:', schedules.length);
 
 const schools = (await get('/api/v1/schools')) as { schools: { devices: number }[] } | null;
-if (schools) console.log('schools:', schools.schools.length, 'devices', schools.schools.reduce((n, s) => n + s.devices, 0));
+if (schools)
+	console.log(
+		'schools:',
+		schools.schools.length,
+		'devices',
+		schools.schools.reduce((n, s) => n + s.devices, 0)
+	);
 
 const software = (await get('/api/v1/software')) as Record<string, unknown> | null;
 if (software) console.log('software:', software);
@@ -112,7 +133,14 @@ if (firstDevice) {
 		can?: Record<string, boolean>;
 	} | null;
 	if (detail) {
-		console.log('device options:', detail.options?.rooms?.length, 'groups', detail.options?.groups?.length, 'can', detail.can);
+		console.log(
+			'device options:',
+			detail.options?.rooms?.length,
+			'groups',
+			detail.options?.groups?.length,
+			'can',
+			detail.can
+		);
 	}
 }
 
@@ -123,7 +151,16 @@ if (schoolList?.schools[0]) {
 		groups?: unknown[];
 		boards?: unknown[];
 	} | null;
-	if (detail) console.log('school detail:', detail.rooms?.length, 'rooms', detail.groups?.length, 'groups', detail.boards?.length, 'boards');
+	if (detail)
+		console.log(
+			'school detail:',
+			detail.rooms?.length,
+			'rooms',
+			detail.groups?.length,
+			'groups',
+			detail.boards?.length,
+			'boards'
+		);
 }
 
 const scheduleList = (await get('/api/v1/schedules')) as { id: string }[] | null;

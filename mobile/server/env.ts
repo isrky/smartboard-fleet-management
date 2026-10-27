@@ -10,10 +10,8 @@ export const env = {
 	gateway: (process.env.GATEWAY_PUBLIC_URL ?? 'ws://127.0.0.1:8787').replace(/\/$/, ''),
 	/** Dev-only: point remote/terminal tickets at `mobile/scripts/mock-tunnel.ts`. */
 	devTunnel: process.env.MOBILE_DEV_TUNNEL?.replace(/\/$/, ''),
-	databaseUrl:
-		process.env.DATABASE_URL ?? 'postgres://arif@127.0.0.1:5434/local',
-	authSecret:
-		process.env.BETTER_AUTH_SECRET ?? 'dev-placeholder-secret-dev-placeholder',
+	databaseUrl: process.env.DATABASE_URL ?? 'postgres://arif@127.0.0.1:5434/local',
+	authSecret: process.env.BETTER_AUTH_SECRET ?? 'dev-placeholder-secret-dev-placeholder',
 	tunnelSecret: process.env.TUNNEL_TICKET_SECRET,
 	signingSeed: process.env.SIGNING_KEY_SEED
 };

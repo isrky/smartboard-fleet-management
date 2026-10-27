@@ -10,27 +10,27 @@ RFB and the PTY framing directly over the gateway tunnel, with no WebView.
 
 ## What is included
 
-| Area | Android | iOS |
-|---|---|---|
-| Login / session / sign-out | ✅ | ✅ |
-| Overview, fleet health, versions | ✅ | ✅ |
-| Boards (search, status, live telemetry) | ✅ | ✅ |
-| Board detail (charts, software, commands, events) | ✅ | ✅ |
-| Board actions (rename, room, groups, notes, ETA, revoke, cancel, ack) | ✅ | ✅ |
-| Alerts (active/history, acknowledge, delete) | ✅ | ✅ |
-| Alert rules + notification channels | ✅ | ✅ |
-| Automations (create/edit/run/delete) | ✅ | ✅ |
-| Power schedules (weekly grid, holidays, effective schedule) | ✅ | ✅ |
-| Jobs (detail, retry failed, cancel pending) | ✅ | ✅ |
-| Schools, rooms, groups, board assignment | ✅ | ✅ |
-| Software (updates, versions, inventory, policies) | ✅ | ✅ |
-| Scripts (create/edit/delete, signed preview, seed examples) | ✅ | ✅ |
-| Enrollment tokens + install command | ✅ | ✅ |
-| Settings (profile, password, users, agent intervals, releases) | ✅ | ✅ |
-| Audit log | ✅ | ✅ |
-| Live updates over SSE | ✅ | ✅ |
-| Remote desktop (native RFB 3.3/3.8) | ✅ | ✅ |
-| Terminal (native PTY + xterm-256) | ✅ | ✅ |
+| Area                                                                  | Android | iOS |
+| --------------------------------------------------------------------- | ------- | --- |
+| Login / session / sign-out                                            | ✅      | ✅  |
+| Overview, fleet health, versions                                      | ✅      | ✅  |
+| Boards (search, status, live telemetry)                               | ✅      | ✅  |
+| Board detail (charts, software, commands, events)                     | ✅      | ✅  |
+| Board actions (rename, room, groups, notes, ETA, revoke, cancel, ack) | ✅      | ✅  |
+| Alerts (active/history, acknowledge, delete)                          | ✅      | ✅  |
+| Alert rules + notification channels                                   | ✅      | ✅  |
+| Automations (create/edit/run/delete)                                  | ✅      | ✅  |
+| Power schedules (weekly grid, holidays, effective schedule)           | ✅      | ✅  |
+| Jobs (detail, retry failed, cancel pending)                           | ✅      | ✅  |
+| Schools, rooms, groups, board assignment                              | ✅      | ✅  |
+| Software (updates, versions, inventory, policies)                     | ✅      | ✅  |
+| Scripts (create/edit/delete, signed preview, seed examples)           | ✅      | ✅  |
+| Enrollment tokens + install command                                   | ✅      | ✅  |
+| Settings (profile, password, users, agent intervals, releases)        | ✅      | ✅  |
+| Audit log                                                             | ✅      | ✅  |
+| Live updates over SSE                                                 | ✅      | ✅  |
+| Remote desktop (native RFB 3.3/3.8)                                   | ✅      | ✅  |
+| Terminal (native PTY + xterm-256)                                     | ✅      | ✅  |
 
 The two clients deliberately use the **same palette** as the web console (`tebesir` and
 `karatahta`), generated from `src/routes/layout.css` by `mobile/scripts/theme.ts` into
@@ -41,13 +41,13 @@ The two clients deliberately use the **same palette** as the web console (`tebes
 Both platforms talk to the same gateway tunnel as the web console, but implement the client side
 natively:
 
-| Piece | Android | iOS |
-|---|---|---|
-| Transport | OkHttp WebSocket (`Sec-WebSocket-Protocol: binary`) | `URLSessionWebSocketTask` |
-| RFB | `remote/VncSession.kt` — 3.3/3.8, 32bpp true colour, Raw + CopyRect + DesktopSize | `VNCClient.swift` — same subset |
-| Terminal | `remote/TerminalSession.kt` + xterm parser (CSI/SGR/alternate screen/scrollback) | `TerminalClient.swift` + Swift port of the same parser |
-| Rendering | Compose `Canvas` | SwiftUI `Canvas` |
-| Input | touch → RFB pointer events; hidden text field → key events | `DragGesture` → RFB pointer; `TextField` → key events |
+| Piece     | Android                                                                           | iOS                                                    |
+| --------- | --------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Transport | OkHttp WebSocket (`Sec-WebSocket-Protocol: binary`)                               | `URLSessionWebSocketTask`                              |
+| RFB       | `remote/VncSession.kt` — 3.3/3.8, 32bpp true colour, Raw + CopyRect + DesktopSize | `VNCClient.swift` — same subset                        |
+| Terminal  | `remote/TerminalSession.kt` + xterm parser (CSI/SGR/alternate screen/scrollback)  | `TerminalClient.swift` + Swift port of the same parser |
+| Rendering | Compose `Canvas`                                                                  | SwiftUI `Canvas`                                       |
+| Input     | touch → RFB pointer events; hidden text field → key events                        | `DragGesture` → RFB pointer; `TextField` → key events  |
 
 ### Design source: the web markup, not a new theme
 
@@ -74,17 +74,17 @@ The device page is a port of `src/routes/(app)/devices/[id]/+page.svelte`:
 Remote desktop and terminal reuse the web toolbar markup (bordered strip, status dot, daisy-style
 badges, flat 32 dp buttons) and the web labels:
 
-| Web console | Android | iOS |
-|---|---|---|
-| `Bağlı değil` / `Bağlanıyor…` / `Bağlı` / `Oturum sona erdi` / `Bağlantı kurulamadı` | same | same |
-| Quality `<select>`: `Otomatik / Hız / Dengeli / Kalite` | same | same |
-| `Yalnızca izle` | same | same |
-| `Ctrl+Alt+Del`, `Tam ekran`, `Bağlantıyı kes` | same icons and order | same icons and order |
-| `Uzak bağlantıyı başlat` / `Yeniden bağlan` | same | same |
-| `Bağlandığınızda tahtada bir uyarı görünür; ayarlıysa öğretmenden onay istenir.` | same | same |
-| `Her oturum denetim kaydına yazılır (tahta …).` | same | same |
-| `root kabuğu`, `Terminali aç`, terminal notice | same | same |
-| 16:9 `border-4` screen with the chalk tray, 65vh dark terminal pane | same | same |
+| Web console                                                                          | Android              | iOS                  |
+| ------------------------------------------------------------------------------------ | -------------------- | -------------------- |
+| `Bağlı değil` / `Bağlanıyor…` / `Bağlı` / `Oturum sona erdi` / `Bağlantı kurulamadı` | same                 | same                 |
+| Quality `<select>`: `Otomatik / Hız / Dengeli / Kalite`                              | same                 | same                 |
+| `Yalnızca izle`                                                                      | same                 | same                 |
+| `Ctrl+Alt+Del`, `Tam ekran`, `Bağlantıyı kes`                                        | same icons and order | same icons and order |
+| `Uzak bağlantıyı başlat` / `Yeniden bağlan`                                          | same                 | same                 |
+| `Bağlandığınızda tahtada bir uyarı görünür; ayarlıysa öğretmenden onay istenir.`     | same                 | same                 |
+| `Her oturum denetim kaydına yazılır (tahta …).`                                      | same                 | same                 |
+| `root kabuğu`, `Terminali aç`, terminal notice                                       | same                 | same                 |
+| 16:9 `border-4` screen with the chalk tray, 65vh dark terminal pane                  | same                 | same                 |
 
 The custom key chips (`Ctrl`, `Esc`, `Tab`, arrows, `Ctrl+C/D/L`) were removed: the web terminal
 does not show them either. Tapping the remote screen or the terminal pane focuses a hidden text
