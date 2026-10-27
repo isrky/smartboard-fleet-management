@@ -83,6 +83,25 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Mobile HTTP API for the experimental Android/iOS clients. Opt-in profile: `--profile mobile`.
+  # Expose it through the same Cloudflare Tunnel, e.g. mobile-api.<domain> -> http://mobile-api:8790.
+  mobile-api:
+    profiles: [mobile]
+    build: { context: ., dockerfile: deploy/mobile.Dockerfile }
+    restart: always
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
+      MOBILE_HOST: 0.0.0.0
+      MOBILE_PORT: 8790
+      MOBILE_ORIGIN: ${MOBILE_ORIGIN:-https://mobile-api.isrky.dev}
+      WEB_ORIGIN: ${ORIGIN:-https://tebesir.isrky.dev}
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-wss://tebesir.isrky.dev}
+    ports:
+      - 127.0.0.1:${MOBILE_API_PORT:-8791}:8790
+    depends_on:
+      db: { condition: service_healthy }
+
   # Cloudflare Tunnel: outbound-only connection to Cloudflare's edge, no open ports or ACME.
   cloudflared:
     profiles: [tunnel]

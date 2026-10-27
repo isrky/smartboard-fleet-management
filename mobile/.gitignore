@@ -1,0 +1,32 @@
+# Android build output / local SDK config
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/release.keystore
+*.apk
+*.aab
+*.ipa
+
+# Release artifacts (built locally, never committed)
+dist/
+
+# XcodeGen / Xcode output
+ios/TebesirMobile.xcodeproj/
+ios/*.xcodeproj/
+ios/Tebesir/Info.plist
+ios/build/
+ios/DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Generated comparison artifacts (run mobile/scripts/compare.sh)
+compare/*.png
+compare/index.html
+compare/*.log
+compare/emulator.log
+
+# Local scratch
+tmp-*.png

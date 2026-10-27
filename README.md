@@ -119,8 +119,47 @@ docker compose run --rm tools bun run seed -- --email <first-admin-email> --pass
 1. In Zero Trust → Networks → Tunnels, create a cloudflared tunnel and put its token in `.env` as `TUNNEL_TOKEN`.
 2. Add the public hostnames in this order (the first match wins):
    - `<console>`, path `^/(agent|tunnel)` → `http://gateway:8787`
+   - `mobile-api.<domain>` → `http://mobile-api:8790`
    - `<console>`, no path → `http://web:3000`
 3. Leave "Disable Chunked Encoding" off so the SSE stream at `/api/stream` works.
+
+### Mobile API on the server
+
+The Android/iOS clients talk to the experimental JSON API, not to the SvelteKit HTML routes. It
+shares the same Postgres, `BETTER_AUTH_SECRET`, `TUNNEL_TICKET_SECRET` and `SIGNING_KEY_SEED` as the
+gateway, so remote-desktop tickets and RBAC stay identical.
+
+```sh
+# .env on the server
+MOBILE_ORIGIN=https://mobile-api.<domain>
+MOBILE_API_PORT=8791
+
+# full stack + the opt-in mobile API service
+docker compose --profile full --profile mobile up -d --build
+
+curl https://mobile-api.<domain>/health   # {"ok":true}
+```
+
+The tunnel hostname above is what makes the API public; the container itself only binds
+`127.0.0.1:${MOBILE_API_PORT}`. The app defaults to `https://mobile-api.isrky.dev`; the login
+screen's **Sunucu** field overrides it on the device and persists the choice.
+
+### Signed artifacts
+
+```sh
+mobile/dist/TebesirMobile-0.2.0.apk       # release APK, self-signed, install with adb
+mobile/dist/TebesirMobile-0.2.0-dev.ipa   # development-signed IPA (registered devices only)
+```
+
+- The APK is signed with `mobile/android/release.keystore` (alias `tebesir`, store/key password
+  from `TEBESIR_STORE_PASSWORD` / `TEBESIR_KEY_PASSWORD`). Keep that file for future updates; a different key makes updates impossible.
+- The IPA uses the free personal team `Q9A23RX83H`. Its provisioning profile lists the three
+  devices already registered in Xcode and expires after 7 days. Add a new iPhone UDID in Xcode,
+  then re-export; it is not a TestFlight/App Store build.
+- Rebuild the APK with a different server baked in:
+  `./gradlew :app:assembleRelease -PmobileApiUrl=https://mobile-api.example.com`.
+- Rebuild the IPA after changing the server default: update `ServerConfig.defaultBaseURL` in
+  `mobile/ios/Tebesir/API.swift` and archive again.
 
 Cloudflare limits request bodies to 100 MB on the Free plan. This covers agent release uploads, which are well under that. Idle WebSockets are closed after about 100 s: agents send a heartbeat every 30 s, and the gateway pings remote-desktop tunnels.
 
