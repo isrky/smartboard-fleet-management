@@ -71,18 +71,21 @@
 	// Live preview polled from /api/devices/[id]/thumb: a fresh capture on open, then every 5 s.
 	// Frames come straight from the gateway's memory, so polling never writes a command row.
 	let liveShot = $state<{ src: string; at: string | null } | null>(null);
+	let liveEtag = '';
 	const canPreview = $derived(can.command && device.capabilities.includes('screenshot'));
 
 	async function refreshLive() {
 		if (!canPreview) return;
 		try {
-			const res = await fetch(
-				`/api/devices/${device.id}/thumb?w=1280&q=72&maxAge=5000&t=${Date.now()}`
-			);
+			const res = await fetch(`/api/devices/${device.id}/thumb?w=1280&q=72&maxAge=5000`, {
+				cache: 'no-store',
+				headers: liveEtag ? { 'if-none-match': liveEtag } : {}
+			});
 			if (res.status !== 200) return;
 			const url = URL.createObjectURL(await res.blob());
 			const previous = liveShot?.src;
 			liveShot = { src: url, at: res.headers.get('x-captured-at') };
+			liveEtag = res.headers.get('etag') ?? '';
 			if (previous) URL.revokeObjectURL(previous);
 		} catch {
 			// Offline board or a gateway hiccup: keep showing the frame we already have.

@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
 	import { startThumbClock, thumbClock } from '$lib/thumbs.svelte';
@@ -38,26 +38,44 @@
 	);
 	const online = $derived(current === 'online');
 
-	// The last frame that loaded. Kept while the next one is in flight so a slow or empty
-	// capture never blanks the tile.
+	// The last frame that loaded, as an object URL. Kept while the next one is in flight so a
+	// slow or empty capture never blanks the tile.
 	let frame = $state<string | null>(null);
+	let etag = '';
+	let inflight = false;
+
+	// Poll once a second. The frame only costs bytes when it changed: an unchanged capture is
+	// answered with 304, which matters for older agents whose frames are a few hundred KB.
+	async function refresh() {
+		if (inflight) return;
+		inflight = true;
+		try {
+			const res = await fetch(`/api/devices/${id}/thumb?w=480&q=55&maxAge=1000`, {
+				cache: 'no-store',
+				headers: etag ? { 'if-none-match': etag } : {}
+			});
+			if (res.status !== 200) return;
+			const url = URL.createObjectURL(await res.blob());
+			const previous = frame;
+			frame = url;
+			etag = res.headers.get('etag') ?? '';
+			if (previous) URL.revokeObjectURL(previous);
+		} catch {
+			// Gateway hiccup or a 204 while the first frame is captured: try again next tick.
+		} finally {
+			inflight = false;
+		}
+	}
 
 	onMount(startThumbClock);
+	onDestroy(() => {
+		if (frame) URL.revokeObjectURL(frame);
+	});
 
 	$effect(() => {
-		const t = thumbClock.tick;
-		if (!thumb || !online) return;
-		const src = `/api/devices/${id}/thumb?w=480&q=55&maxAge=1000&t=${t}`;
-		let alive = true;
-		const img = new Image();
-		img.onload = () => {
-			if (alive) frame = src;
-		};
-		img.src = src;
-		return () => {
-			alive = false;
-			img.onload = null;
-		};
+		const tick = thumbClock.tick;
+		if (!thumb || !online || tick === 0) return;
+		void refresh();
 	});
 </script>
 
