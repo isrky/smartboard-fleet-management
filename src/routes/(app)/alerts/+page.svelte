@@ -30,16 +30,14 @@
 		if (kept.length !== selected.length) selected = kept;
 	});
 
-	// Live: any alert transition refreshes this page (debounced) and the sidebar badge.
+	// Live: any alert transition refreshes this page (debounced). The app shell refreshes the
+	// sidebar badge globally (see +layout.svelte).
 	$effect(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const off = live.on((e) => {
 			if (e.type !== 'alert') return;
 			clearTimeout(timer);
-			timer = setTimeout(() => {
-				invalidate('app:alerts');
-				invalidate('app:shell');
-			}, 800);
+			timer = setTimeout(() => invalidate('app:alerts'), 800);
 		});
 		return () => {
 			clearTimeout(timer);

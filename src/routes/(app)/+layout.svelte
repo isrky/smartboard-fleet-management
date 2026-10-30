@@ -19,7 +19,7 @@
 		Sun
 	} from '@lucide/svelte';
 	import { onMount, type Component } from 'svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { roleLabel, label } from '$lib/labels';
@@ -129,6 +129,21 @@
 	onMount(() => {
 		live.connect();
 		return () => live.disconnect();
+	});
+
+	// Keep the sidebar alert badge current on every page, not only on /alerts: alerts are opened
+	// and resolved by the gateway, and acknowledged from the device page too.
+	$effect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const off = live.on((e) => {
+			if (e.type !== 'alert') return;
+			clearTimeout(timer);
+			timer = setTimeout(() => invalidate('app:shell'), 800);
+		});
+		return () => {
+			clearTimeout(timer);
+			off();
+		};
 	});
 </script>
 

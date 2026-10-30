@@ -5,8 +5,7 @@ import { parseChannelForm, parseRuleForm, readChannelConfig } from '$lib/server/
 import { notifyCapabilities, sendTest } from '$lib/server/alerts/notify';
 import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
-import { EVENTS_CHANNEL, type FleetEvent } from '$lib/server/core/bus';
-import { db, sql } from '$lib/server/db';
+import { db } from '$lib/server/db';
 import {
 	alert,
 	alertRule,
@@ -19,6 +18,7 @@ import {
 	type Severity
 } from '$lib/server/db/schema';
 import { authorize, can, schoolFilter, type Scope } from '$lib/server/rbac';
+import { publish } from '$lib/server/realtime';
 import type { Actions, PageServerLoad } from './$types';
 
 const tabs = ['active', 'history', 'rules', 'channels'] as const;
@@ -181,14 +181,6 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 // Actions
 // ---------------------------------------------------------------------------
 
-async function publishEvent(e: FleetEvent) {
-	try {
-		await sql.notify(EVENTS_CHANNEL, JSON.stringify(e));
-	} catch {
-		// Live fan-out is best effort.
-	}
-}
-
 function formId(fd: FormData): string | null {
 	const id = String(fd.get('id') ?? '');
 	return UUID.test(id) ? id : null;
@@ -249,7 +241,7 @@ export const actions: Actions = {
 						{ type: 'alert', id: r.id },
 						{ deviceId: r.deviceId }
 					);
-					await publishEvent({
+					await publish({
 						type: 'alert',
 						alertId: r.id,
 						deviceId: r.deviceId,
@@ -305,7 +297,7 @@ export const actions: Actions = {
 						status: r.status
 					}
 				);
-				await publishEvent({
+				await publish({
 					type: 'alert',
 					alertId: r.id,
 					deviceId: r.deviceId,

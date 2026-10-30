@@ -25,7 +25,7 @@ import {
 } from '$lib/server/db/schema';
 import { loadScopedDevice } from '$lib/server/devices/fleet';
 import { authorize, can } from '$lib/server/rbac';
-import { control } from '$lib/server/realtime';
+import { control, publish } from '$lib/server/realtime';
 import { gatewayUrl, secrets } from '$lib/server/secrets';
 import type { EtaRegistration } from '$lib/protocol';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
@@ -323,9 +323,18 @@ export const actions: Actions = {
 			.update(alert)
 			.set({ status: 'acknowledged', acknowledgedAt: new Date(), acknowledgedBy: scope.userId })
 			.where(and(eq(alert.id, alertId.data), eq(alert.deviceId, d.id), eq(alert.status, 'open')))
-			.returning({ id: alert.id });
+			.returning({ id: alert.id, severity: alert.severity });
 		if (!row) return fail(409, { action: 'ack', message: 'not_open' });
 		await audit(event, 'alert.acknowledge', { type: 'alert', id: row.id }, { deviceId: d.id });
+		// Acknowledge from this page must clear the sidebar badge on every open tab, not only here.
+		await publish({
+			type: 'alert',
+			alertId: row.id,
+			deviceId: d.id,
+			schoolId: d.schoolId,
+			status: 'acknowledged',
+			severity: row.severity
+		});
 		return { action: 'ack', ok: true };
 	},
 

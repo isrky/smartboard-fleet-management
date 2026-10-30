@@ -9,6 +9,7 @@ import type { LayoutServerLoad } from './$types';
 export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 	depends('app:shell');
 	const scope = authorize(locals, 'view');
+	const selected = selectedSchoolId(cookies, scope);
 	const [schools, [openAlerts]] = await Promise.all([
 		db
 			.select({ id: school.id, name: school.name })
@@ -20,12 +21,20 @@ export const load: LayoutServerLoad = async ({ locals, cookies, depends }) => {
 			.from(alert)
 			.innerJoin(device, eq(device.id, alert.deviceId))
 			// Only unacknowledged alerts: acknowledging one clears it from the sidebar badge.
-			.where(and(eq(alert.status, 'open'), schoolFilter(scope, device.schoolId)))
+			// Match the top-bar school filter too, so the badge agrees with /alerts and the
+			// dashboard when the console is scoped to one school.
+			.where(
+				and(
+					eq(alert.status, 'open'),
+					schoolFilter(scope, device.schoolId),
+					selected ? eq(device.schoolId, selected) : undefined
+				)
+			)
 	]);
 	return {
 		user: { name: locals.user!.name, email: scope.email, role: scope.role },
 		schools,
-		selectedSchoolId: selectedSchoolId(cookies, scope),
+		selectedSchoolId: selected,
 		openAlerts: openAlerts?.n ?? 0,
 		theme: themeFromCookie(cookies.get('theme')),
 		permissions: {

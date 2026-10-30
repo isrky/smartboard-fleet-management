@@ -34,3 +34,12 @@ export async function subscribe(listener: Listener): Promise<() => void> {
 export async function control(msg: ControlMessage) {
 	await sql.notify(CONTROL_CHANNEL, JSON.stringify(msg));
 }
+
+/** Fan out a fleet event to every SSE subscriber. Best effort: a failed NOTIFY must not fail the action. */
+export async function publish(e: FleetEvent) {
+	try {
+		await sql.notify(EVENTS_CHANNEL, JSON.stringify(e));
+	} catch {
+		// Live fan-out is best effort.
+	}
+}
