@@ -13,7 +13,7 @@ Source of truth for shapes: `src/lib/protocol/index.ts` (zod). Golden examples: 
 ## Live screen previews
 
 `cmd` with `kind: "screenshot"` and `args.thumb = { width, quality }` asks for a small JPEG
-rather than the full PNG. The gateway uses these as *ephemeral* commands: no `command` row is
+rather than the full PNG. The gateway uses these as _ephemeral_ commands: no `command` row is
 written, the result is kept in gateway memory only, and it is served to the console through
 `GET /internal/thumb` (web → gateway, internal token). An agent that does not know `thumb`
 ignores it and answers with the usual PNG.
