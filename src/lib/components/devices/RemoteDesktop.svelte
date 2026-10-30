@@ -13,6 +13,7 @@
 		MonitorOff,
 		MonitorPlay,
 		PlugZap,
+		PointerOff,
 		ShieldAlert,
 		Unplug
 	} from '@lucide/svelte';
@@ -21,6 +22,7 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
+	import { toasts } from '$lib/toast.svelte';
 	import {
 		createQualityController,
 		DEFAULT_LEVEL,
@@ -90,6 +92,11 @@
 	// Resolution the current session transmits at (null = native); "1280x720" on slow links.
 	let sessionScale = $state<string | null>(null);
 	let switching = false;
+	// Touch lock: the board's own touch panel stops producing pointer events while it is on, so a
+	// student standing at the screen cannot fight the remote control. Sent as a regular command
+	// (audited) and turned back on when the session ends.
+	let touchLocked = $state(false);
+	let touchBusy = $state(false);
 	// Set when the retry budget runs out, so a returning network can revive the session.
 	let revive: { viewOnly: boolean; lost: string } | null = null;
 
@@ -208,6 +215,7 @@
 		if (retries >= RETRY_DELAYS_MS.length) {
 			retries = 0;
 			phase = { name: 'ended', reason: lost, problem: true };
+			releaseTouch();
 			// Keep the intent around so a returning network can revive the session by itself.
 			revive = { viewOnly, lost };
 			return;
@@ -336,6 +344,7 @@
 				} else {
 					cancelRetry();
 					revive = null;
+					releaseTouch();
 					phase = { name: 'ended', reason: text, problem };
 				}
 			}, 50);
@@ -347,7 +356,82 @@
 		cancelRetry();
 		revive = null;
 		closeSession();
+		releaseTouch();
 		phase = { name: 'ended', reason: m.devices_rd_ended(), problem: false };
+	}
+
+	/** Disable or re-enable the board's touch panel through a regular (audited) command. */
+	async function setTouchLock(next: boolean) {
+		if (touchBusy) return;
+		touchBusy = true;
+		try {
+			const res = await fetch('/api/commands', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					kind: next ? 'touch_lock' : 'touch_unlock',
+					args: {},
+					target: { deviceIds: [deviceId] }
+				})
+			});
+			if (!res.ok) {
+				toasts.push('error', m.cmd_error_toast({ error: await res.text() }));
+				return;
+			}
+			const { commandIds } = (await res.json()) as { commandIds: string[] };
+			// Show the new state right away, then undo it if the board says it could not.
+			touchLocked = next;
+			const outcome = await commandOutcome(commandIds[0]);
+			if (!outcome.ok) {
+				touchLocked = !next;
+				toasts.push('error', m.cmd_error_toast({ error: outcome.error ?? 'failed' }));
+			}
+		} catch {
+			toasts.push('error', m.cmd_error_toast({ error: 'network' }));
+		} finally {
+			touchBusy = false;
+		}
+	}
+
+	/** Poll a command briefly: the board answers in well under a second when it is online. */
+	async function commandOutcome(commandId: string): Promise<{ ok: boolean; error?: string }> {
+		for (let attempt = 0; attempt < 5; attempt++) {
+			await new Promise((r) => setTimeout(r, 600));
+			try {
+				const res = await fetch(`/api/devices/${deviceId}/commands/${commandId}`);
+				if (!res.ok) continue;
+				const c = (await res.json()) as {
+					status: string;
+					result?: { error?: string | null } | null;
+				};
+				if (c.status === 'succeeded') return { ok: true };
+				if (['failed', 'expired', 'cancelled'].includes(c.status))
+					return { ok: false, error: c.result?.error ?? c.status };
+			} catch {
+				// transient: try again
+			}
+		}
+		// Offline board: the command is queued and will apply when it connects.
+		return { ok: true };
+	}
+
+	/**
+	 * Give the panel back when the session ends. `keepalive` lets the request survive the
+	 * navigation that is tearing this component down.
+	 */
+	function releaseTouch() {
+		if (!touchLocked) return;
+		touchLocked = false;
+		void fetch('/api/commands', {
+			method: 'POST',
+			keepalive: true,
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({
+				kind: 'touch_unlock',
+				args: {},
+				target: { deviceIds: [deviceId] }
+			})
+		}).catch(() => {});
 	}
 
 	function fullscreen() {
@@ -416,6 +500,7 @@
 	$effect(() => () => {
 		cancelRetry();
 		closeSession();
+		releaseTouch();
 	});
 </script>
 
@@ -438,6 +523,9 @@
 					<span class="status status-success" aria-hidden="true"></span>{m.devices_rd_connected()}
 					{#if sessionViewOnly}<span class="badge gap-1 badge-ghost badge-sm"
 							><Eye class="size-3" aria-hidden="true" />{m.devices_rd_view_only()}</span
+						>{/if}
+					{#if touchLocked}<span class="badge gap-1 badge-sm badge-warning"
+							><PointerOff class="size-3" aria-hidden="true" />{m.devices_rd_touch_locked()}</span
 						>{/if}
 					{#if sessionScale}<span
 							class="badge badge-ghost font-mono badge-sm tabular-nums"
@@ -492,6 +580,17 @@
 							disabled={sessionViewOnly}
 						/>
 						{m.devices_rd_view_only()}
+					</label>
+					<label class="label text-sm text-base-content" title={m.devices_rd_touch_hint()}>
+						<input
+							type="checkbox"
+							class="toggle toggle-sm"
+							checked={touchLocked}
+							disabled={touchBusy || phase.name !== 'connected'}
+							onchange={(e) => void setTouchLock(e.currentTarget.checked)}
+						/>
+						<PointerOff class="size-4" aria-hidden="true" />
+						{m.devices_rd_touch_lock()}
 					</label>
 					<button
 						type="button"

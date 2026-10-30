@@ -14,6 +14,8 @@ const (
 	KindShutdown         = "shutdown"
 	KindLockScreen       = "lock_screen"
 	KindUnlockScreen     = "unlock_screen"
+	KindTouchLock        = "touch_lock"
+	KindTouchUnlock      = "touch_unlock"
 	KindMessage          = "message"
 	KindScreenshot       = "screenshot"
 	KindSetVolume        = "set_volume"
@@ -30,7 +32,8 @@ const (
 
 // CommandKinds lists the catalog in the same order as the TS source.
 var CommandKinds = []string{
-	KindReboot, KindShutdown, KindLockScreen, KindUnlockScreen, KindMessage, KindScreenshot,
+	KindReboot, KindShutdown, KindLockScreen, KindUnlockScreen, KindTouchLock, KindTouchUnlock,
+	KindMessage, KindScreenshot,
 	KindSetVolume, KindSetBrightness, KindAptInstall, KindAptRemove, KindAptUpgrade,
 	KindRunScript, KindCollectLogs, KindWakeNeighbor, KindAgentUpdate, KindSetPowerSchedule,
 }
@@ -227,7 +230,7 @@ func NewArgs(kind string) (any, bool) {
 	switch kind {
 	case KindReboot, KindShutdown:
 		return &PowerArgs{}, true
-	case KindLockScreen, KindUnlockScreen:
+	case KindLockScreen, KindUnlockScreen, KindTouchLock, KindTouchUnlock:
 		return &EmptyArgs{}, true
 	case KindScreenshot:
 		return &ScreenshotArgs{}, true

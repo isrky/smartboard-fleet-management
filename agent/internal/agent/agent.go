@@ -231,6 +231,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(func(ctx context.Context) { _ = a.client.Run(ctx) })
 	start(a.telemetryLoop)
 	start(a.inventoryLoop)
+	start(a.touchLoop)
 	start(a.sched.Run)
 	if !a.hooks.DisableWatchers {
 		start(events.NewWatcher(a.log.With("component", "events"), a.emit).Run)
@@ -306,6 +307,14 @@ func (a *Agent) handleCmd(ctx context.Context, c *proto.Cmd) {
 	go func() {
 		start := time.Now()
 		res := a.exec.Execute(a.ctx, c)
+		if res.OK {
+			// Remember the touch state so a reboot or a new login cannot silently undo it.
+			if locked, isTouch := exec.TouchKind(c.Kind); isTouch {
+				if err := a.store.Update(func(st *state.State) { st.TouchLocked = locked }); err != nil {
+					log.Warn("could not persist touch state", "err", err)
+				}
+			}
+		}
 		log.Info("command finished", "ok", res.OK, "error", res.Error, "duration", time.Since(start).Round(time.Millisecond).String())
 		if err := a.client.Send(a.ctx, &res.CmdResult); err != nil {
 			log.Warn("result not delivered", "err", err)
@@ -404,6 +413,31 @@ func (a *Agent) hello() *proto.Hello {
 		DisplayServer: session.DisplayServer(ctx),
 		Capabilities:  Capabilities(),
 		BootTime:      boot.UnixMilli(),
+	}
+}
+
+// touchLoop re-applies a persisted touch lock: after a reboot, or when the next lesson logs in.
+// It only does work while a lock is armed, so an unlocked board pays nothing.
+func (a *Agent) touchLoop(ctx context.Context) {
+	applied := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(20 * time.Second):
+		}
+		if !a.store.Get().TouchLocked {
+			applied = ""
+			continue
+		}
+		sess, err := a.exec.Session(ctx)
+		if err != nil || sess.ID == applied {
+			continue
+		}
+		if res := a.exec.SetTouch(ctx, sess, true); res.OK {
+			applied = sess.ID
+			a.log.Info("touch lock re-applied", "session", sess.ID)
+		}
 	}
 }
 

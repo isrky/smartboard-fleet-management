@@ -31,6 +31,9 @@ type State struct {
 	// RecentCommands holds the last MaxRecentCommands command ids, oldest first.
 	RecentCommands []string           `json:"recentCommands"`
 	Config         *proto.AgentConfig `json:"config"`
+	// TouchLocked is the desired touch state, kept so a reboot or a fresh login does not
+	// silently hand the panel back to whoever walks up to it.
+	TouchLocked bool `json:"touchLocked"`
 	// LastBootTime (epoch ms) is used to emit the boot event once per boot.
 	LastBootTime int64 `json:"lastBootTime"`
 }

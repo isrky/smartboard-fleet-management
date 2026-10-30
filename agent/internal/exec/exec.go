@@ -179,6 +179,8 @@ func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
 		return e.power(ctx, cmd.Kind, args.(*proto.PowerArgs))
 	case proto.KindLockScreen, proto.KindUnlockScreen:
 		return e.lock(ctx, cmd.Kind == proto.KindLockScreen)
+	case proto.KindTouchLock, proto.KindTouchUnlock:
+		return e.touch(ctx, cmd.Kind == proto.KindTouchLock)
 	case proto.KindMessage:
 		return e.message(ctx, args.(*proto.MessageArgs))
 	case proto.KindScreenshot:

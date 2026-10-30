@@ -7,6 +7,8 @@ export const commandKindLabel: Record<CommandKind, () => string> = {
 	shutdown: m.cmd_kind_shutdown,
 	lock_screen: m.cmd_kind_lock_screen,
 	unlock_screen: m.cmd_kind_unlock_screen,
+	touch_lock: m.cmd_kind_touch_lock,
+	touch_unlock: m.cmd_kind_touch_unlock,
 	message: m.cmd_kind_message,
 	screenshot: m.cmd_kind_screenshot,
 	set_volume: m.cmd_kind_set_volume,

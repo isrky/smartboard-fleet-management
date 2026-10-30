@@ -65,6 +65,9 @@ export const commandArgs = {
 	shutdown: z.object({ delaySec: z.number().int().min(0).default(0) }),
 	lock_screen: z.object({}),
 	unlock_screen: z.object({}),
+	/** Disables every touch device (the panel and any USB touch overlay) on the board. */
+	touch_lock: z.object({}),
+	touch_unlock: z.object({}),
 	message: z.object({
 		title: z.string().max(120),
 		body: z.string().max(2000),

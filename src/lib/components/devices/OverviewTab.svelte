@@ -1,9 +1,11 @@
 <script lang="ts">
 	import {
 		Camera,
+		Hand,
 		Lock,
 		LockOpen,
 		MessageSquare,
+		PointerOff,
 		Power,
 		RotateCw,
 		Sun,
@@ -264,6 +266,8 @@
 			{ kind: 'message', label: m.cmd_kind_message(), icon: MessageSquare },
 			{ kind: 'lock_screen', label: m.cmd_kind_lock_screen(), icon: Lock },
 			{ kind: 'unlock_screen', label: m.cmd_kind_unlock_screen(), icon: LockOpen },
+			{ kind: 'touch_lock', label: m.cmd_kind_touch_lock(), icon: PointerOff },
+			{ kind: 'touch_unlock', label: m.cmd_kind_touch_unlock(), icon: Hand },
 			{ kind: 'set_volume', label: m.cmd_kind_set_volume(), icon: Volume2 },
 			{
 				kind: 'set_brightness',

@@ -48,6 +48,8 @@
 	"cmd_kind_shutdown": "Shut down",
 	"cmd_kind_lock_screen": "Lock screen",
 	"cmd_kind_unlock_screen": "Unlock screen",
+	"cmd_kind_touch_lock": "Lock touch input",
+	"cmd_kind_touch_unlock": "Unlock touch input",
 	"cmd_kind_message": "Message on screen",
 	"cmd_kind_screenshot": "Screenshot",
 	"cmd_kind_set_volume": "Volume",
