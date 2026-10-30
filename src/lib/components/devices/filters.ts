@@ -43,7 +43,7 @@ export const defaultFilters: DeviceFilters = {
 	etap: null,
 	agent: null,
 	updates: false,
-	sort: 'name',
+	sort: 'status',
 	dir: 'asc',
 	page: 1
 };
@@ -76,7 +76,7 @@ export function parseFilters(params: URLSearchParams): DeviceFilters {
 		etap: textOrNull(params.get('etap')),
 		agent: textOrNull(params.get('agent')),
 		updates: params.get('updates') === '1',
-		sort: sortKeys.includes(sort as SortKey) ? (sort as SortKey) : 'name',
+		sort: sortKeys.includes(sort as SortKey) ? (sort as SortKey) : 'status',
 		dir: params.get('dir') === 'desc' ? 'desc' : 'asc',
 		page: Number.isFinite(page) && page > 0 ? Math.min(page, 10_000) : 1
 	};
@@ -94,7 +94,7 @@ export function filtersToSearch(f: DeviceFilters): string {
 	if (f.etap) p.set('etap', f.etap);
 	if (f.agent) p.set('agent', f.agent);
 	if (f.updates) p.set('updates', '1');
-	if (f.sort !== 'name') p.set('sort', f.sort);
+	if (f.sort !== 'status') p.set('sort', f.sort);
 	if (f.dir !== 'asc') p.set('dir', f.dir);
 	if (f.page > 1) p.set('page', String(f.page));
 	return p.toString();

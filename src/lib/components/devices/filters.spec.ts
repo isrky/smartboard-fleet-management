@@ -30,7 +30,7 @@ describe('parseFilters', () => {
 	it('rejects unknown enums, bad ids and bad pages', () => {
 		const f = p('status=broken&sort=evil&dir=sideways&room=x&page=-3');
 		expect(f.status).toBeNull();
-		expect(f.sort).toBe('name');
+		expect(f.sort).toBe('status');
 		expect(f.dir).toBe('asc');
 		expect(f.room).toBeNull();
 		expect(f.page).toBe(1);
@@ -70,7 +70,8 @@ describe('withFilters / toggleSort', () => {
 	});
 
 	it('flips direction on the same column and starts metrics descending', () => {
-		expect(toggleSort(defaultFilters, 'name').dir).toBe('desc');
+		expect(toggleSort(defaultFilters, 'status').dir).toBe('desc');
+		expect(toggleSort(defaultFilters, 'name')).toMatchObject({ sort: 'name', dir: 'asc' });
 		expect(toggleSort(defaultFilters, 'disk')).toMatchObject({ sort: 'disk', dir: 'desc' });
 		expect(toggleSort({ ...defaultFilters, sort: 'disk', dir: 'desc' }, 'status')).toMatchObject({
 			sort: 'status',

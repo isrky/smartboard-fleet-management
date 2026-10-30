@@ -3,11 +3,12 @@ import { PAGE_SIZE, parseFilters } from '$lib/components/devices/filters';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
 import { alert, device, deviceGroup, room, school } from '$lib/server/db/schema';
-import { effectiveSchool, fleetOrder, fleetWhere } from '$lib/server/devices/fleet';
+import { effectiveSchool, classRankFor, fleetOrder, fleetWhere } from '$lib/server/devices/fleet';
 import { authorize, schoolFilter } from '$lib/server/rbac';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, cookies, url }) => {
+export const load: PageServerLoad = async ({ locals, cookies, url, depends }) => {
+	depends('app:devices');
 	const scope = authorize(locals, 'view');
 	const filters = parseFilters(url.searchParams);
 	const schoolId = effectiveSchool(filters, scope, selectedSchoolId(cookies, scope));
@@ -80,7 +81,7 @@ export const load: PageServerLoad = async ({ locals, cookies, url }) => {
 						schoolId ? eq(room.schoolId, schoolId) : undefined
 					)
 				)
-				.orderBy(asc(school.name), asc(room.block), asc(room.name)),
+				.orderBy(asc(school.name), asc(room.block), asc(classRankFor(room.name)), asc(room.name)),
 			db
 				.select({ id: deviceGroup.id, name: deviceGroup.name })
 				.from(deviceGroup)

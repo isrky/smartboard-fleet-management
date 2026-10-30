@@ -16,7 +16,7 @@ import {
 } from 'drizzle-orm';
 import type { DeviceFilters, SortKey } from '$lib/components/devices/filters';
 import { db } from '$lib/server/db';
-import { device, deviceGroupMember } from '$lib/server/db/schema';
+import { device, deviceGroupMember, room } from '$lib/server/db/schema';
 import { can, schoolFilter, type Scope } from '$lib/server/rbac';
 
 /** The school the list is narrowed to: explicit filter, else the top-bar school, if in scope. */
@@ -77,9 +77,26 @@ export function fleetWhere(f: DeviceFilters, scope: Scope, school: string | null
 
 const tel = (key: string) => sql`(${device.telemetry}->>${key})::float8`;
 
-const sortExpr: Record<SortKey, SQL | AnyColumn> = {
-	name: device.name,
-	status: device.status,
+/**
+ * Room/class label used for the natural order: the room when the board has one, otherwise the
+ * board name (some boards are enrolled before they are placed in a room).
+ */
+const classLabel = sql`coalesce(${room.name}, ${device.name})`;
+
+/** 9..12 in numeric order, everything else after them (labs, offices, unplaced boards). */
+export function classRankFor(column: AnyColumn | SQL): SQL {
+	const n = sql<number>`coalesce((regexp_match(${column}, '^([0-9]{1,3})'))[1]::int, 0)`;
+	return sql<number>`case when ${n} between 9 and 12 then ${n} else 100 end`;
+}
+
+const classRank = classRankFor(classLabel);
+const statusRank = sql<number>`case
+	when ${device.revokedAt} is not null then 2
+	when ${device.status} = 'online' then 0
+	else 1
+end`;
+
+const sortExpr: Record<Exclude<SortKey, 'name' | 'status'>, SQL | AnyColumn> = {
 	etap: device.etapVersion,
 	cpu: tel('cpuPct'),
 	mem: sql`${tel('memUsedMb')} / nullif(${tel('memTotalMb')}, 0)`,
@@ -90,9 +107,18 @@ const sortExpr: Record<SortKey, SQL | AnyColumn> = {
 };
 
 export function fleetOrder(f: DeviceFilters): SQL[] {
-	const expr = sortExpr[f.sort];
+	// Natural order: 9, 10, 11, 12, then the remaining rooms/labels. This is the secondary
+	// order for every sort key, and the primary order when the user sorts by board name.
+	const natural = [
+		sql`${classRank} asc`,
+		sql`${classLabel} asc`,
+		sql`${device.name} asc`,
+		sql`${device.id} asc`
+	];
+	if (f.sort === 'name') return natural;
+	const expr = f.sort === 'status' ? statusRank : sortExpr[f.sort];
 	const primary = f.dir === 'asc' ? sql`${expr} asc nulls last` : sql`${expr} desc nulls last`;
-	return [primary, sql`${device.name} asc`, sql`${device.id} asc`];
+	return [primary, ...natural];
 }
 
 /** Every matching id (for "all N matching filters" bulk actions). Capped for safety. */

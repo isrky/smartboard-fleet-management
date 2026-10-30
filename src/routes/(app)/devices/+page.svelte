@@ -17,7 +17,7 @@
 		CirclePlus
 	} from '@lucide/svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import CommandDialog from '$lib/components/CommandDialog.svelte';
 	import DeviceStatus from '$lib/components/DeviceStatus.svelte';
@@ -57,13 +57,26 @@
 		goto(devicesHref(next), { keepFocus: true, noScroll: true });
 	}
 
+	// A live status/filter change can shrink the result below the current page. Land on the last
+	// valid page instead of leaving the table empty while the pagination says there are rows.
+	$effect(() => {
+		if (data.filters.page > pages) {
+			goto(devicesHref(withFilters(data.filters, { page: pages })), {
+				keepFocus: true,
+				noScroll: true,
+				replaceState: true
+			});
+		}
+	});
+
 	// ---- live patches (telemetry/inventory) keyed by device id --------------------------
 	const liveMetrics = $state<Record<string, Metrics>>({});
 	const liveUpdates = $state<Record<string, number>>({});
 	let now = $state(Date.now());
 
-	$effect(() =>
-		live.on((e) => {
+	$effect(() => {
+		let statusTimer: ReturnType<typeof setTimeout> | undefined;
+		const off = live.on((e) => {
 			if (e.type === 'device.telemetry') {
 				liveMetrics[e.deviceId] = {
 					cpuPct: e.cpuPct,
@@ -74,9 +87,19 @@
 				};
 			} else if (e.type === 'device.inventory') {
 				liveUpdates[e.deviceId] = e.upgradableCount;
+			} else if (e.type === 'device.status') {
+				// The badge is patched by live.statusOf immediately; re-run the server sort so the
+				// board actually moves between the online and offline groups and the strip counts
+				// and pagination follow. Debounced for a fleet-wide reconnect burst.
+				clearTimeout(statusTimer);
+				statusTimer = setTimeout(() => invalidate('app:devices'), 400);
 			}
-		})
-	);
+		});
+		return () => {
+			clearTimeout(statusTimer);
+			off();
+		};
+	});
 
 	$effect(() => {
 		const t = setInterval(() => (now = Date.now()), 30_000);
