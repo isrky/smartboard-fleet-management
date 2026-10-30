@@ -63,12 +63,17 @@ export function cachedFrame(deviceId: string): Frame | null {
  * Resolve a frame for a device, capturing one when the cache is too old. Returns the previous
  * frame when a capture is already running (or when the per-device budget says "not yet"), so
  * the caller always has something to show.
+ *
+ * A caller that asks for a deliberately slow refresh (the board page polls every 5 s) is not
+ * held back by the byte budget: one open board page is a single stream, and it is the caller
+ * that promised the user a fresh picture.
  */
 export async function thumbFrame(deviceId: string, opts: ThumbOptions): Promise<Frame | null> {
 	const now = Date.now();
 	const cached = frames.get(deviceId) ?? null;
 	if (cached && now - cached.at <= opts.maxAgeMs) return cached;
-	if (now < (nextAt.get(deviceId) ?? 0)) return cached;
+	const patient = opts.maxAgeMs >= 4000;
+	if (!patient && now < (nextAt.get(deviceId) ?? 0)) return cached;
 	if (inflight.has(deviceId) || inflight.size >= MAX_INFLIGHT) return cached;
 	const ws = agents.get(deviceId);
 	if (!ws) return cached;
