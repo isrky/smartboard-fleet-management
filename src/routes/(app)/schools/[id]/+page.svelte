@@ -12,7 +12,7 @@
 		Wifi,
 		X
 	} from '@lucide/svelte';
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import BoardTile from '$lib/components/BoardTile.svelte';
@@ -111,6 +111,28 @@
 	let blockFilter = $state<string>('all');
 	let query = $state('');
 	let highlightedGroup = $state<string | null>(null);
+
+	// Live preview: two frames a second instead of one a minute. Remembered per browser so the
+	// wall display comes back the way it was left.
+	const LIVE_KEY = 'schools.live-preview';
+	let livePreview = $state(false);
+
+	onMount(() => {
+		try {
+			livePreview = localStorage.getItem(LIVE_KEY) === '1';
+		} catch {
+			// storage blocked: stay on the snapshot rate
+		}
+	});
+
+	function setLivePreview(on: boolean) {
+		livePreview = on;
+		try {
+			localStorage.setItem(LIVE_KEY, on ? '1' : '0');
+		} catch {
+			// storage blocked: the choice just won't survive a reload
+		}
+	}
 
 	const highlight = $derived.by(() => {
 		const g = data.groups.find((x) => x.id === highlightedGroup);
@@ -330,26 +352,22 @@
 						</button>
 					</span>
 				{/if}
-				<!-- Legend for the board miniatures -->
-				<ul
-					class="ms-auto flex flex-wrap items-center gap-3 text-xs text-base-content/70"
-					aria-label={m.schools_legend()}
+				<!-- Live preview: swap the legend for the switch that makes the tiles stream. -->
+				<label
+					class="ms-auto flex cursor-pointer items-center gap-2 text-xs text-base-content/80"
+					title={m.schools_live_hint()}
 				>
-					<li class="flex items-center gap-1.5">
-						<span class="h-2.5 w-4 rounded-[2px] bg-primary" aria-hidden="true"
-						></span>{m.schools_state_in_use()}
-					</li>
-					<li class="flex items-center gap-1.5">
-						<span class="h-2.5 w-4 rounded-[2px] bg-neutral" aria-hidden="true"
-						></span>{m.schools_state_idle()}
-					</li>
-					<li class="flex items-center gap-1.5">
-						<span
-							class="h-2.5 w-4 rounded-[2px] border border-base-content/30 bg-base-200 bg-[repeating-linear-gradient(135deg,transparent_0_3px,color-mix(in_oklch,var(--color-base-content)_20%,transparent)_3px_4px)]"
-							aria-hidden="true"
-						></span>{m.status_offline()}
-					</li>
-				</ul>
+					<input
+						type="checkbox"
+						class="toggle toggle-primary toggle-sm"
+						checked={livePreview}
+						onchange={(e) => setLivePreview(e.currentTarget.checked)}
+					/>
+					{#if livePreview}
+						<span class="status status-success status-xs" aria-hidden="true"></span>
+					{/if}
+					{m.schools_live_toggle()}
+				</label>
 			</div>
 
 			{#if data.rooms.length === 0}
@@ -463,6 +481,7 @@
 												{highlight}
 												canManage={can.manageSchool}
 												canCommand={can.command}
+												live={livePreview}
 												oncommand={(room) =>
 													sendCommand({ roomIds: [room.id] }, (boardsByRoom[room.id] ?? []).length)}
 												onedit={(room) => openRoom(room)}
@@ -517,6 +536,7 @@
 									activeUser={b.activeUser}
 									alerts={b.alerts}
 									thumb={can.command}
+									live={livePreview}
 								/>
 								{#if can.manageSchool}
 									<label class="flex items-center justify-center gap-1.5 text-xs">

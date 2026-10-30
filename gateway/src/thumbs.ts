@@ -33,14 +33,20 @@ const RETRY_MS = 10_000;
 /** Captures in flight across the fleet; the rest get a stale/empty answer and retry on the next tick. */
 const MAX_INFLIGHT = 8;
 /**
- * Per-device capture budget. Full-size PNGs (older agents, or Wayland boards without ffmpeg)
- * are several hundred KB, so the interval is derived from the last frame size: ~48 KB/s per
- * board, never slower than every 20 s. Tiles ask for a frame once a minute, so the budget
- * only bites when several people watch the same page or when the board page polls every 5 s.
+ * Per-device capture budget, derived from the last frame size.
+ *
+ * A snapshot tile (one frame a minute) can afford full-resolution JPEGs; the live view asks
+ * twice a second, so it gets a much higher byte budget and a floor of 400 ms (~2.5 fps). Full
+ * PNGs from an older agent are several hundred KB and end up throttled either way.
  */
 const BYTES_PER_SECOND = 48_000;
 const MIN_INTERVAL_MS = 250;
 const MAX_INTERVAL_MS = 20_000;
+const LIVE_BYTES_PER_SECOND = 150_000;
+const LIVE_MIN_INTERVAL_MS = 400;
+const LIVE_MAX_INTERVAL_MS = 2_000;
+/** A caller asking for a frame younger than this is the live view, not the once-a-minute tile. */
+const LIVE_MAX_AGE_MS = 1500;
 
 const frames = new Map<string, Frame>();
 /** Earliest time the next capture may start for a device. */
@@ -65,15 +71,21 @@ export function cachedFrame(deviceId: string): Frame | null {
  * frame when a capture is already running (or when the per-device budget says "not yet"), so
  * the caller always has something to show.
  *
- * A caller that asks for a deliberately slow refresh (the board page polls every 5 s) is not
- * held back by the byte budget: one open board page is a single stream, and it is the caller
- * that promised the user a fresh picture.
+ * The board page polling every 5 s is "patient": one open board page is a single stream and it
+ * already promised the user a fresh picture, so the byte budget does not hold it back.
  */
 export async function thumbFrame(deviceId: string, opts: ThumbOptions): Promise<Frame | null> {
 	const now = Date.now();
 	const cached = frames.get(deviceId) ?? null;
 	if (cached && now - cached.at <= opts.maxAgeMs) return cached;
+
+	const live = opts.maxAgeMs > 0 && opts.maxAgeMs <= LIVE_MAX_AGE_MS;
 	const patient = opts.maxAgeMs >= 4000;
+	// The byte budget is derived from the last frame, so the same board is throttled harder
+	// when an older agent (or a Wayland board) sends a full-size PNG instead of a small JPEG.
+	if (!patient && cached && now - cached.at < minInterval(live, cached.body.length)) {
+		return cached;
+	}
 	if (!patient && now < (nextAt.get(deviceId) ?? 0)) return cached;
 	if (inflight.has(deviceId) || inflight.size >= MAX_INFLIGHT) return cached;
 	const ws = agents.get(deviceId);
@@ -156,11 +168,19 @@ function remember(deviceId: string, frame: Frame) {
 		const oldest = frames.keys().next().value;
 		if (oldest) frames.delete(oldest);
 	}
-	const interval = Math.min(
-		MAX_INTERVAL_MS,
-		Math.max(MIN_INTERVAL_MS, Math.round((frame.body.length / BYTES_PER_SECOND) * 1000))
-	);
-	nextAt.set(deviceId, frame.at + interval);
+	// A frame arrived, so any failure backoff is over.
+	nextAt.delete(deviceId);
+}
+
+/**
+ * Shortest gap between two captures of one board, from the size of the last frame. A live
+ * caller gets twice the budget and a 400 ms floor; a snapshot caller is paced by its own poll.
+ */
+function minInterval(live: boolean, bytes: number): number {
+	const budget = live ? LIVE_BYTES_PER_SECOND : BYTES_PER_SECOND;
+	const min = live ? LIVE_MIN_INTERVAL_MS : MIN_INTERVAL_MS;
+	const max = live ? LIVE_MAX_INTERVAL_MS : MAX_INTERVAL_MS;
+	return Math.min(max, Math.max(min, Math.round((bytes / budget) * 1000)));
 }
 
 function toFrame(data: Record<string, unknown> | null): Frame | null {

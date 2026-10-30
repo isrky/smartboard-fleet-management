@@ -89,6 +89,8 @@
 	"schools_state_in_use": "In class",
 	"schools_state_idle": "On, idle",
 	"schools_legend": "Board states",
+	"schools_live_toggle": "Live view",
+	"schools_live_hint": "While on, boards send about 2 half-resolution frames per second. When off, one full-resolution frame per minute (sharp when you zoom in).",
 	"schools_highlighting": "Highlighting group {name}",
 	"schools_aside_label": "School details and board groups",
 	"schools_rooms_empty_title": "This school has no classrooms yet",

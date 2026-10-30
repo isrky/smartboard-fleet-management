@@ -74,6 +74,13 @@ type Executor struct {
 	aptMu   sync.Mutex
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+
+	// Short-lived memo for Display(): the live preview asks for a frame twice a second and
+	// loginctl (two subprocesses) should not be paid on every capture.
+	sessMu  sync.Mutex
+	sessAt  time.Time
+	sess    *session.Session
+	sessErr error
 }
 
 // New creates an Executor with defaults filled in.
@@ -419,6 +426,19 @@ func (e *Executor) message(ctx context.Context, a *proto.MessageArgs) Result {
 	return ok("", nil, nil)
 }
 
+// display is Display() with a short memo. A live preview asks for a frame twice a second and
+// `loginctl` (two subprocesses) would otherwise be paid on every capture.
+func (e *Executor) display(ctx context.Context) (*session.Session, error) {
+	e.sessMu.Lock()
+	defer e.sessMu.Unlock()
+	if !e.sessAt.IsZero() && time.Since(e.sessAt) < 3*time.Second {
+		return e.sess, e.sessErr
+	}
+	s, err := e.Display(ctx)
+	e.sessAt, e.sess, e.sessErr = time.Now(), s, err
+	return s, err
+}
+
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 var jpegMagic = []byte("\xff\xd8\xff")
 
@@ -435,7 +455,7 @@ func (e *Executor) screenshot(ctx context.Context, a *proto.ScreenshotArgs) Resu
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	s, err := e.Display(ctx)
+	s, err := e.display(ctx)
 	if err != nil {
 		return fail(noSessionMsg, "", nil)
 	}

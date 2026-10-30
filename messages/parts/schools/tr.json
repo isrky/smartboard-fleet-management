@@ -89,6 +89,8 @@
 	"schools_state_in_use": "Derste",
 	"schools_state_idle": "Açık, boşta",
 	"schools_legend": "Tahta durumları",
+	"schools_live_toggle": "Canlı görüntü",
+	"schools_live_hint": "Açıkken tahtalar saniyede ~2 kez yarım çözünürlükte kare gönderir. Kapalıyken dakikada 1 kez tam çözünürlükte güncellenir (sayfayı büyütünce net görünür).",
 	"schools_highlighting": "{name} grubu vurgulanıyor",
 	"schools_aside_label": "Okul bilgileri ve tahta grupları",
 	"schools_rooms_empty_title": "Bu okulda henüz sınıf yok",

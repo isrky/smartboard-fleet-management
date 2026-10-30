@@ -11,6 +11,7 @@
 		highlight = null,
 		canManage,
 		canCommand,
+		live = false,
 		oncommand,
 		onedit,
 		ondelete,
@@ -22,6 +23,8 @@
 		highlight?: Set<string> | null;
 		canManage: boolean;
 		canCommand: boolean;
+		/** Refresh the board pictures twice a second instead of once a minute. */
+		live?: boolean;
 		oncommand: (room: RoomRow) => void;
 		onedit: (room: RoomRow) => void;
 		ondelete: (room: RoomRow) => void;
@@ -105,6 +108,7 @@
 						activeUser={b.activeUser}
 						alerts={b.alerts}
 						thumb={canCommand}
+						{live}
 					/>
 				</div>
 			{/each}

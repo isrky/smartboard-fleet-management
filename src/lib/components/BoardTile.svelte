@@ -1,15 +1,15 @@
 <!--
   Signature element: each smartboard drawn as a tiny 16:9 board with a chalk tray.
-  With `thumb` the screen shows the board's latest picture (one frame a minute, captured
-  silently on the board); otherwise it encodes the state — lit (in use), dark (on, idle/screen off) or
-  hatched (offline) — always paired with a text label so color is never the only cue.
+  With `thumb` the screen shows the board's latest picture, captured silently on the board:
+  full resolution once a minute, or a half-resolution stream at ~2 fps while `live` is on.
+  Without `thumb` it encodes the state — lit (in use), dark (on, idle/screen off) or hatched
+  (offline) — always paired with a text label so color is never the only cue.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
-	import { startThumbClock, thumbClock } from '$lib/thumbs.svelte';
 
 	let {
 		id,
@@ -19,7 +19,8 @@
 		screenOn = null,
 		activeUser = null,
 		alerts = 0,
-		thumb = false
+		thumb = false,
+		live: liveView = false
 	}: {
 		id: string;
 		label: string;
@@ -28,8 +29,10 @@
 		screenOn?: boolean | null;
 		activeUser?: string | null;
 		alerts?: number;
-		/** Show the live screen instead of the state text. Needs the `screenshot` capability. */
+		/** Show the board's screen instead of the state text. Needs the `screenshot` capability. */
 		thumb?: boolean;
+		/** Refresh twice a second (half resolution) instead of once a minute at full quality. */
+		live?: boolean;
 	} = $props();
 
 	const current = $derived(live.statusOf(id, status));
@@ -44,39 +47,58 @@
 	let etag = '';
 	let inflight = false;
 
-	// Refresh once a minute (see thumbs.svelte.ts). The frame only costs bytes when it changed:
-	// an unchanged capture is answered with 304, which matters for older agents whose frames
-	// are a few hundred KB.
+	function thumbUrl() {
+		// Full resolution when the tile is a snapshot (so zooming into the page stays sharp);
+		// half resolution at 2 fps, where motion matters and the bytes add up across a school.
+		return liveView
+			? `/api/devices/${id}/thumb?w=1280&q=55&maxAge=400`
+			: `/api/devices/${id}/thumb?w=1920&q=80&maxAge=0`;
+	}
+
 	async function refresh() {
 		if (inflight) return;
 		inflight = true;
 		try {
-			const res = await fetch(`/api/devices/${id}/thumb?w=480&q=55&maxAge=60000`, {
+			const res = await fetch(thumbUrl(), {
 				cache: 'no-store',
 				headers: etag ? { 'if-none-match': etag } : {}
 			});
 			if (res.status !== 200) return;
+			etag = res.headers.get('etag') ?? '';
 			const url = URL.createObjectURL(await res.blob());
 			const previous = frame;
 			frame = url;
-			etag = res.headers.get('etag') ?? '';
 			if (previous) URL.revokeObjectURL(previous);
 		} catch {
-			// Gateway hiccup or a 204 while the first frame is captured: try again next tick.
+			// Gateway hiccup or a 204 while the first frame is captured: try again on the next tick.
 		} finally {
 			inflight = false;
 		}
 	}
 
-	onMount(startThumbClock);
 	onDestroy(() => {
 		if (frame) URL.revokeObjectURL(frame);
 	});
 
+	// Each tile owns its timer, so the snapshot and live rates can differ per page without a
+	// shared clock. Hidden tabs stop asking: a classroom page left open overnight is silent.
 	$effect(() => {
-		const tick = thumbClock.tick;
-		if (!thumb || !online || tick === 0) return;
-		void refresh();
+		if (!thumb || !online) return;
+		let stopped = false;
+		const kick = () => {
+			if (!stopped && document.visibilityState === 'visible') void refresh();
+		};
+		kick();
+		const timer = setInterval(kick, liveView ? 500 : 60_000);
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') kick();
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		return () => {
+			stopped = true;
+			clearInterval(timer);
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 </script>
 
@@ -87,7 +109,9 @@
 		? ` · ${activeUser}`
 		: ''}"
 >
-	<div class="relative rounded-sm border-2 border-base-content/60 bg-base-content/60 p-0.5">
+	<div
+		class="relative rounded-sm border-2 border-base-content/60 bg-base-content/60 p-0.5 transition-shadow group-hover:shadow-md"
+	>
 		<div
 			class={[
 				'relative grid aspect-video place-items-center overflow-hidden rounded-[2px] px-1 text-center',
@@ -98,7 +122,11 @@
 			]}
 		>
 			{#if frame && online}
-				<img src={frame} alt="" class="absolute inset-0 h-full w-full object-cover" />
+				<img
+					src={frame}
+					alt=""
+					class="absolute inset-0 h-full w-full transform-gpu object-cover transition-transform duration-300 ease-out group-hover:scale-110"
+				/>
 			{:else}
 				<span class="line-clamp-1 font-mono text-[0.7rem] leading-tight">
 					{#if screen === 'offline'}

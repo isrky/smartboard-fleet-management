@@ -79,7 +79,7 @@
 	async function refreshLive() {
 		if (!canPreview) return;
 		try {
-			const res = await fetch(`/api/devices/${device.id}/thumb?w=1280&q=72&maxAge=5000`, {
+			const res = await fetch(`/api/devices/${device.id}/thumb?w=1920&q=80&maxAge=5000`, {
 				cache: 'no-store',
 				headers: liveEtag ? { 'if-none-match': liveEtag } : {}
 			});

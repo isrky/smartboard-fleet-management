@@ -52,7 +52,8 @@ function empty() {
 }
 
 function clamp(raw: string | null, fallback: number, lo: number, hi: number) {
+	if (raw === null || raw === '') return fallback;
 	const n = Number(raw);
-	const v = Number.isFinite(n) && n > 0 ? n : fallback;
+	const v = Number.isFinite(n) ? n : fallback;
 	return Math.min(hi, Math.max(lo, Math.round(v)));
 }
