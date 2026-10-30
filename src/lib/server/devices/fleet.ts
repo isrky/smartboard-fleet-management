@@ -78,10 +78,15 @@ export function fleetWhere(f: DeviceFilters, scope: Scope, school: string | null
 const tel = (key: string) => sql`(${device.telemetry}->>${key})::float8`;
 
 /**
- * Room/class label used for the natural order: the room when the board has one, otherwise the
- * board name (some boards are enrolled before they are placed in a room).
+ * The visible board name is the natural label ("10-B"); the class number comes from the board
+ * name when it starts with one, otherwise from the room (a board named "etap" in room 10-A still
+ * belongs to class 10). This ignores room names that carry a block prefix ("A Blok 10-A").
  */
-const classLabel = sql`coalesce(${room.name}, ${device.name})`;
+const classLabel = device.name;
+const classSource = sql`case
+	when ${device.name} ~ '^[0-9]' then ${device.name}
+	else coalesce(${room.name}, ${device.name})
+end`;
 
 /** 9..12 in numeric order, everything else after them (labs, offices, unplaced boards). */
 export function classRankFor(column: AnyColumn | SQL): SQL {
@@ -89,7 +94,7 @@ export function classRankFor(column: AnyColumn | SQL): SQL {
 	return sql<number>`case when ${n} between 9 and 12 then ${n} else 100 end`;
 }
 
-const classRank = classRankFor(classLabel);
+const classRank = classRankFor(classSource);
 const statusRank = sql<number>`case
 	when ${device.revokedAt} is not null then 2
 	when ${device.status} = 'online' then 0
