@@ -27,6 +27,10 @@ import (
 	"github.com/smartboard-fleet/agent/internal/update"
 )
 
+// noSessionMsg is what every session-dependent command reports when the board sits at the
+// login screen: the old "no_active_session" code told the user nothing.
+const noSessionMsg = "no active user session on this board: nobody is logged in"
+
 // Result is a cmd.result payload plus an optional action to run after the
 // result has been delivered (reboot, shutdown, agent restart).
 type Result struct {
@@ -233,26 +237,147 @@ func (e *Executor) power(ctx context.Context, kind string, a *proto.PowerArgs) R
 	return res
 }
 
+// lock locks or unlocks the screen.
+//
+// `loginctl lock-session` only works when the desktop's locker listens for the logind signal,
+// and `loginctl unlock-session` is a no-op on several desktops (the locker stays on top).
+// Pardus ETAP runs Cinnamon next to light-locker, so drive the lockers directly and check the
+// resulting LockedHint instead of trusting an exit code.
 func (e *Executor) lock(ctx context.Context, lock bool) Result {
 	s, err := e.Session(ctx)
 	if err != nil {
-		return fail(session.ErrNoSession.Error(), "", nil)
+		return fail(noSessionMsg, "", nil)
 	}
-	verb := "unlock-session"
+	var log strings.Builder
+	fmt.Fprintf(&log, "session %s (%s, %s)\n", s.ID, s.User, s.Type)
+
+	steps := [][]string{
+		{"cinnamon-screensaver-command", "-l"},
+		{"light-locker-command", "-l"},
+		{"xdg-screensaver", "lock"},
+		{"gnome-screensaver-command", "-l"},
+		{"xflock4"},
+		{"loginctl", "lock-session", s.ID},
+	}
+	if !lock {
+		steps = [][]string{
+			{"loginctl", "unlock-session", s.ID},
+			{"cinnamon-screensaver-command", "-d"},
+			{"gnome-screensaver-command", "-d"},
+			{"xdg-screensaver", "reset"},
+		}
+	}
+
+	ran := false
+	knownAny := false
+	for _, step := range steps {
+		if _, err := osexec.LookPath(step[0]); err != nil {
+			fmt.Fprintf(&log, "%s: not installed\n", step[0])
+			continue
+		}
+		out, code, err := Run(ctx, screenCommand(ctx, s, step), nil)
+		fmt.Fprintf(&log, "%s: exit=%s err=%v %s\n", strings.Join(step, " "), exitText(code), err, strings.TrimSpace(out))
+		if err != nil {
+			continue
+		}
+		ran = true
+		locked, known := waitLocked(ctx, s, lock, 2*time.Second)
+		knownAny = knownAny || known
+		if known && locked == lock {
+			return lockResult(log.String(), lock)
+		}
+	}
+
+	if !lock {
+		// Last resort: stop the locker itself. Some lockers ignore both logind and their own
+		// deactivate switch; the process going away releases the X grab. The idle timeout arms
+		// itself again, so the screen does not stay unprotected.
+		for _, name := range []string{
+			"cinnamon-screensaver", "light-locker", "xfce4-screensaver", "xscreensaver", "gnome-screensaver",
+		} {
+			if _, _, err := Run(ctx, osexec.CommandContext(ctx, "pkill", "-u", s.User, "-x", name), nil); err != nil {
+				fmt.Fprintf(&log, "pkill %s: %v\n", name, err)
+			}
+		}
+		locked, known := waitLocked(ctx, s, false, 3*time.Second)
+		// Wake the monitor too: some setups only blanked the screen.
+		_, _, _ = Run(ctx, s.Command(ctx, "xset", "dpms", "force", "on"), nil)
+		if !known || !locked {
+			return lockResult(log.String(), false)
+		}
+	}
+
+	// The desktop never reported a lock state to logind: a locker accepted the command, so
+	// trust it rather than report a failure the user cannot act on.
+	if !knownAny && ran {
+		fmt.Fprintf(&log, "lockedHint unavailable; reporting the locker's exit code\n")
+		return lockResult(log.String(), lock)
+	}
 	if lock {
-		verb = "lock-session"
+		return fail("could not lock the screen", log.String(), nil)
 	}
-	out, code, err := Run(ctx, osexec.CommandContext(ctx, "loginctl", verb, s.ID), nil)
+	return fail("could not unlock the screen", log.String(), nil)
+}
+
+func lockResult(log string, locked bool) Result {
+	state := "unlocked"
+	if locked {
+		state = "locked"
+	}
+	return ok(log, nil, map[string]any{"locked": locked, "state": state})
+}
+
+func exitText(code *int) string {
+	if code == nil {
+		return "?"
+	}
+	return strconv.Itoa(*code)
+}
+
+// screenCommand runs as the logged-in user (DISPLAY, XAUTHORITY) except for the two utilities
+// that talk to logind or signal other users' processes, which must run as root.
+func screenCommand(ctx context.Context, s *session.Session, argv []string) *osexec.Cmd {
+	if argv[0] == "loginctl" || argv[0] == "pkill" {
+		return osexec.CommandContext(ctx, argv[0], argv[1:]...)
+	}
+	return s.Command(ctx, argv[0], argv[1:]...)
+}
+
+// lockState reads logind's LockedHint for the session. ok=false means the desktop never
+// reported a lock state, so callers must not treat the answer as authoritative.
+func lockState(ctx context.Context, s *session.Session) (locked bool, ok bool) {
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := osexec.CommandContext(c, "loginctl", "show-session", s.ID, "-p", "LockedHint", "--value").Output()
 	if err != nil {
-		return fail(err.Error(), out, code)
+		return false, false
 	}
-	return ok(out, code, nil)
+	v := strings.TrimSpace(string(out))
+	if v != "yes" && v != "no" {
+		return false, false
+	}
+	return v == "yes", true
+}
+
+// waitLocked polls the lock state until it matches want or the timeout expires.
+func waitLocked(ctx context.Context, s *session.Session, want bool, timeout time.Duration) (bool, bool) {
+	deadline := time.Now().Add(timeout)
+	for {
+		locked, known := lockState(ctx, s)
+		if known && locked == want {
+			return locked, true
+		}
+		if time.Now().After(deadline) {
+			return locked, known
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 
 func (e *Executor) message(ctx context.Context, a *proto.MessageArgs) Result {
 	s, err := e.Session(ctx)
 	if err != nil {
-		return fail(session.ErrNoSession.Error(), "", nil)
+		return fail(noSessionMsg, "", nil)
 	}
 	if a.Style == "toast" {
 		if err := s.Notify(ctx, a.Title, a.Body, "normal", time.Duration(a.DurationSec)*time.Second); err != nil {
@@ -310,7 +435,7 @@ func (e *Executor) screenshot(ctx context.Context, a *proto.ScreenshotArgs) Resu
 	}
 	s, err := e.Display(ctx)
 	if err != nil {
-		return fail(session.ErrNoSession.Error(), "", nil)
+		return fail(noSessionMsg, "", nil)
 	}
 	dir, err := os.MkdirTemp("", "etap-shot-")
 	if err != nil {
@@ -428,7 +553,7 @@ func mjpegQuality(quality int) int {
 func (e *Executor) volume(ctx context.Context, pct int) Result {
 	s, err := e.Session(ctx)
 	if err != nil {
-		return fail(session.ErrNoSession.Error(), "", nil)
+		return fail(noSessionMsg, "", nil)
 	}
 	p := strconv.Itoa(pct) + "%"
 	out, err := s.Output(ctx, "pactl", "set-sink-volume", "@DEFAULT_SINK@", p)

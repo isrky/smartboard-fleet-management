@@ -1,6 +1,6 @@
 // Live screen previews ("thumbs") for the console.
 //
-// A tile showing 1 fps cannot use the regular command path: every screenshot would be a
+// Periodic tile previews cannot use the regular command path: every screenshot would be a
 // command row, a ~700 KB PNG in Postgres and a job-queue entry. Instead the console asks for
 // a frame and the gateway sends an *ephemeral* cmd straight to the agent's socket. The agent
 // never acks it to the database (no row exists) and the result lands here, in memory, keyed by
@@ -35,8 +35,8 @@ const MAX_INFLIGHT = 8;
 /**
  * Per-device capture budget. Full-size PNGs (older agents, or Wayland boards without ffmpeg)
  * are several hundred KB, so the interval is derived from the last frame size: ~48 KB/s per
- * board, never slower than every 20 s. The console polls once a second, and a capture takes a
- * moment on the board, so the effective rate settles just under 1 fps.
+ * board, never slower than every 20 s. Tiles ask for a frame once a minute, so the budget
+ * only bites when several people watch the same page or when the board page polls every 5 s.
  */
 const BYTES_PER_SECOND = 48_000;
 const MIN_INTERVAL_MS = 250;

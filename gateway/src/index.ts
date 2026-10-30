@@ -194,7 +194,7 @@ async function internalThumb(req: Request, url: URL) {
 	}
 	const width = clampInt(url.searchParams.get('w'), 480, 160, 1920);
 	const quality = clampInt(url.searchParams.get('q'), 60, 30, 90);
-	const maxAgeMs = clampInt(url.searchParams.get('maxAge'), 1000, 0, 30_000);
+	const maxAgeMs = clampInt(url.searchParams.get('maxAge'), 1000, 0, 120_000);
 	const frame = await thumbFrame(deviceId, { width, quality, maxAgeMs });
 	if (!frame) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
 	return new Response(frame.body, {

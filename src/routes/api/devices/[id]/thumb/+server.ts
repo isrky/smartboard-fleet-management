@@ -19,7 +19,7 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	const token = env.GATEWAY_INTERNAL_TOKEN || env.BETTER_AUTH_SECRET || '';
 	const width = clamp(url.searchParams.get('w'), 480, 160, 1920);
 	const quality = clamp(url.searchParams.get('q'), 60, 30, 90);
-	const maxAge = clamp(url.searchParams.get('maxAge'), 1000, 0, 30_000);
+	const maxAge = clamp(url.searchParams.get('maxAge'), 1000, 0, 120_000);
 
 	const target = `${base}/internal/thumb?device=${d.id}&w=${width}&q=${quality}&maxAge=${maxAge}`;
 	let upstream: Response;

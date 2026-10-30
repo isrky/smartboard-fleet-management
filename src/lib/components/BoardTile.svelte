@@ -1,7 +1,7 @@
 <!--
   Signature element: each smartboard drawn as a tiny 16:9 board with a chalk tray.
-  With `thumb` the screen shows the board's live picture (1 fps, captured silently on the
-  board); otherwise it encodes the state — lit (in use), dark (on, idle/screen off) or
+  With `thumb` the screen shows the board's latest picture (one frame a minute, captured
+  silently on the board); otherwise it encodes the state — lit (in use), dark (on, idle/screen off) or
   hatched (offline) — always paired with a text label so color is never the only cue.
 -->
 <script lang="ts">
@@ -44,13 +44,14 @@
 	let etag = '';
 	let inflight = false;
 
-	// Poll once a second. The frame only costs bytes when it changed: an unchanged capture is
-	// answered with 304, which matters for older agents whose frames are a few hundred KB.
+	// Refresh once a minute (see thumbs.svelte.ts). The frame only costs bytes when it changed:
+	// an unchanged capture is answered with 304, which matters for older agents whose frames
+	// are a few hundred KB.
 	async function refresh() {
 		if (inflight) return;
 		inflight = true;
 		try {
-			const res = await fetch(`/api/devices/${id}/thumb?w=480&q=55&maxAge=1000`, {
+			const res = await fetch(`/api/devices/${id}/thumb?w=480&q=55&maxAge=60000`, {
 				cache: 'no-store',
 				headers: etag ? { 'if-none-match': etag } : {}
 			});
