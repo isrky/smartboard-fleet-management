@@ -21,6 +21,9 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 	);
 	const tel = (k: string) => sql`(${device.telemetry}->>${k})::float8`;
 	const active = sql`${device.revokedAt} is null`;
+	// Room names in the wild mix separators and case ("10-B", "10B", "11-a"), so the filter
+	// groups by class first and then compares a separator/case-insensitive label.
+	const roomLabel = sql`lower(regexp_replace(${room.name}, '[^0-9A-Za-z]', '', 'g'))`;
 
 	const openAlerts = db
 		.select({ deviceId: alert.deviceId, n: count().as('n') })
@@ -81,7 +84,7 @@ export const load: PageServerLoad = async ({ locals, cookies, url, depends }) =>
 						schoolId ? eq(room.schoolId, schoolId) : undefined
 					)
 				)
-				.orderBy(asc(school.name), asc(room.block), asc(classRankFor(room.name)), asc(room.name)),
+				.orderBy(asc(school.name), asc(room.block), asc(classRankFor(room.name)), asc(roomLabel)),
 			db
 				.select({ id: deviceGroup.id, name: deviceGroup.name })
 				.from(deviceGroup)
