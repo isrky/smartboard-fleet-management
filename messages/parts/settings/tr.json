@@ -100,7 +100,7 @@
 	"settings_agent_remote_title": "Uzak masaüstü",
 	"settings_agent_consent": "Bağlanmadan önce öğretmenden onay iste",
 	"settings_agent_consent_on": "Açık: tahtada oturum açmış öğretmen bağlantıyı onaylamadan ekran paylaşılmaz.",
-	"settings_agent_consent_off": "Kapalı: yetkili kullanıcılar tahtaya doğrudan bağlanır; tahtada yalnızca bağlantı bildirimi görünür.",
+	"settings_agent_consent_off": "Kapalı: yetkili kullanıcılar tahtaya doğrudan ve sessizce bağlanır; tahtada hiçbir uyarı görünmez.",
 	"settings_agent_save": "Kaydet ve tahtalara gönder",
 	"settings_agent_saved": "Ayarlar kaydedildi ve bağlı tahtalara gönderildi",
 	"settings_agent_connection": "Bağlantı bilgileri",

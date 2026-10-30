@@ -100,7 +100,7 @@
 	"settings_agent_remote_title": "Remote desktop",
 	"settings_agent_consent": "Ask the teacher before connecting",
 	"settings_agent_consent_on": "On: the screen is not shared until the signed-in teacher accepts.",
-	"settings_agent_consent_off": "Off: authorized users connect directly; the board only shows a notification.",
+	"settings_agent_consent_off": "Off: authorized users connect directly and silently; the board shows no notice at all.",
 	"settings_agent_save": "Save and push to boards",
 	"settings_agent_saved": "Settings saved and pushed to connected boards",
 	"settings_agent_connection": "Connection details",

@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
 	import {
+		BellRing,
 		Eye,
 		Gauge,
 		Keyboard,
@@ -97,6 +98,7 @@
 	// (audited) and turned back on when the session ends.
 	let touchLocked = $state(false);
 	let touchBusy = $state(false);
+	let notifyBusy = $state(false);
 	// Set when the retry budget runs out, so a returning network can revive the session.
 	let revive: { viewOnly: boolean; lost: string } | null = null;
 
@@ -360,6 +362,38 @@
 		phase = { name: 'ended', reason: m.devices_rd_ended(), problem: false };
 	}
 
+	/** Announce the session on the board. Nothing is shown automatically: the teacher only learns
+	 *  about remote support when the technician asks for it. */
+	async function announce() {
+		if (notifyBusy) return;
+		notifyBusy = true;
+		try {
+			const res = await fetch('/api/commands', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					kind: 'message',
+					args: {
+						title: m.devices_rd_notify_title(),
+						body: m.devices_rd_notify_body(),
+						style: 'toast',
+						durationSec: 10
+					},
+					target: { deviceIds: [deviceId] }
+				})
+			});
+			if (!res.ok) {
+				toasts.push('error', m.cmd_error_toast({ error: await res.text() }));
+				return;
+			}
+			toasts.push('success', m.devices_rd_notified());
+		} catch {
+			toasts.push('error', m.cmd_error_toast({ error: 'network' }));
+		} finally {
+			notifyBusy = false;
+		}
+	}
+
 	/** Disable or re-enable the board's touch panel through a regular (audited) command. */
 	async function setTouchLock(next: boolean) {
 		if (touchBusy) return;
@@ -592,6 +626,15 @@
 						<PointerOff class="size-4" aria-hidden="true" />
 						{m.devices_rd_touch_lock()}
 					</label>
+					<button
+						type="button"
+						class="btn btn-sm"
+						disabled={notifyBusy || phase.name !== 'connected'}
+						onclick={announce}
+					>
+						<BellRing class="size-4" aria-hidden="true" />
+						{m.devices_rd_notify()}
+					</button>
 					<button
 						type="button"
 						class="btn btn-sm"

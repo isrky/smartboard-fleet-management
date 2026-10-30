@@ -63,7 +63,6 @@ func TestTunnelPipesBytes(t *testing.T) {
 		Display: func(context.Context) (*session.Session, error) {
 			return &session.Session{Type: "x11", Display: ":0", Greeter: true}, nil
 		},
-		Notify: func(context.Context, *session.Session, string) {},
 		Backend: func(context.Context, *session.Session, bool, string, int) (net.Conn, func(), error) {
 			return agentSide, func() { close(stopped) }, nil
 		},

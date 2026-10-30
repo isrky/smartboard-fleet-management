@@ -54,8 +54,8 @@ type Manager struct {
 	ConsentRequired func() bool
 	// Consent asks the user; nil uses a zenity dialog.
 	Consent func(ctx context.Context, s *session.Session) bool
-	// Notify shows an indicator to the user; nil uses notify-send.
-	Notify  func(ctx context.Context, s *session.Session, body string)
+	// The board is never told that a session started: no toast, no indicator. The console has a
+	// "Send notification" button (a message command) for when the person at the screen should know.
 	Backend Backend
 	// PTY starts the web terminal shell. Replaceable in tests.
 	PTY PTYBackend
@@ -127,9 +127,6 @@ func (m *Manager) open(ctx context.Context, o *proto.TunnelOpen) {
 
 	m.ready(ctx, id, "")
 	log.Info("tunnel open", "viewOnly", o.ViewOnly)
-	if ts.sess != nil {
-		m.notify(ctx, ts.sess, "Uzaktan destek bağlandı")
-	}
 
 	buf := make([]byte, 32<<10)
 	for {
@@ -261,9 +258,6 @@ func (m *Manager) Close(ctx context.Context, id, reason string, notifyGateway bo
 		if notifyGateway {
 			_ = m.Sender.Send(ctx, &proto.TunnelClose{SessionID: id, Reason: reason})
 		}
-		if ts.sess != nil {
-			m.notify(context.WithoutCancel(ctx), ts.sess, "Uzaktan destek sonlandı")
-		}
 	})
 }
 
@@ -285,19 +279,6 @@ func (m *Manager) Count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.sessions)
-}
-
-func (m *Manager) notify(ctx context.Context, s *session.Session, body string) {
-	if m.Notify != nil {
-		m.Notify(ctx, s, body)
-		return
-	}
-	if s == nil || s.Greeter {
-		return
-	}
-	if err := s.Notify(ctx, "Uzaktan destek", body, "normal", 5*time.Second); err != nil {
-		m.Log.Debug("tunnel notification failed", "err", err)
-	}
 }
 
 func askConsent(ctx context.Context, s *session.Session) bool {
