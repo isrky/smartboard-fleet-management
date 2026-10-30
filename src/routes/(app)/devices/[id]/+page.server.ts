@@ -55,7 +55,8 @@ async function metricSeries(deviceId: string, range: ReturnType<typeof parseRang
 	return rows.map((r) => ({ ...r, temp: r.temp == null ? null : Number(r.temp) }));
 }
 
-export const load: PageServerLoad = async ({ locals, params, url }) => {
+export const load: PageServerLoad = async ({ locals, params, url, depends }) => {
+	depends('app:device');
 	const scope = authorize(locals, 'view');
 	const d = await loadScopedDevice(scope, params.id);
 	const tab = parseTab(url.searchParams.get('tab'));

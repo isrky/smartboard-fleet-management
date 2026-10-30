@@ -129,7 +129,7 @@
 	"devices_sw_confirm_all": "{name} tahtasında bekleyen {count} paketin tümü güncellenecek (apt-get upgrade).",
 	"devices_sw_confirm_some": "{name} tahtasında seçilen {count} paket güncellenecek.",
 	"devices_sw_confirm_send": "Güncellemeyi başlat",
-	"devices_sw_update_sent": "Güncelleme komutu kuyruğa alındı",
+	"devices_sw_update_sent": "Güncelleme komutu gönderildi; sonucu Komutlar sekmesinden izleyin",
 	"devices_cmd_empty": "Bu tahtaya henüz komut gönderilmedi.",
 	"devices_cmd_details": "Ayrıntılar",
 	"devices_cmd_toggle": "{kind} ayrıntılarını göster",

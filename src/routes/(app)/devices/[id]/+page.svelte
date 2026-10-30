@@ -12,6 +12,7 @@
 		SquareTerminal
 	} from '@lucide/svelte';
 	import { enhance } from '$app/forms';
+	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import CommandDialog from '$lib/components/CommandDialog.svelte';
 	import DeviceStatus from '$lib/components/DeviceStatus.svelte';
@@ -41,14 +42,24 @@
 	// Live bits of the strip.
 	let liveUser = $state<{ id: string; user: string | null } | null>(null);
 	let liveUpdates = $state<{ id: string; n: number } | null>(null);
-	$effect(() =>
-		live.on((e) => {
+	$effect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const off = live.on((e) => {
 			if (e.type === 'device.telemetry' && e.deviceId === d.id)
 				liveUser = { id: d.id, user: e.activeUser };
-			if (e.type === 'device.inventory' && e.deviceId === d.id)
+			if (e.type === 'device.inventory' && e.deviceId === d.id) {
 				liveUpdates = { id: d.id, n: e.upgradableCount };
-		})
-	);
+				// A successful apt run reports a new inventory: refresh the Software tab so the
+				// pending list does not keep showing packages that are already updated.
+				clearTimeout(timer);
+				timer = setTimeout(() => invalidate('app:device'), 800);
+			}
+		});
+		return () => {
+			clearTimeout(timer);
+			off();
+		};
+	});
 	const activeUser = $derived(
 		liveUser?.id === d.id ? liveUser.user : (d.telemetry?.activeUser ?? null)
 	);

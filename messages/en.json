@@ -572,7 +572,7 @@
 	"devices_sw_confirm_all": "All {count} pending packages on {name} will be upgraded (apt-get upgrade).",
 	"devices_sw_confirm_some": "{count} selected packages on {name} will be upgraded.",
 	"devices_sw_confirm_send": "Start update",
-	"devices_sw_update_sent": "Update command queued",
+	"devices_sw_update_sent": "Update command sent; follow the result in the Commands tab",
 	"devices_cmd_empty": "No commands have been sent to this board yet.",
 	"devices_cmd_details": "Details",
 	"devices_cmd_toggle": "Show {kind} details",
