@@ -368,7 +368,7 @@ func Capabilities() []string {
 	if _, err := os.Stat(tunnel.Shell[0]); err == nil {
 		caps = append(caps, "pty")
 	}
-	if has("gnome-screenshot", "import", "scrot") {
+	if has("ffmpeg", "gnome-screenshot", "import", "scrot") {
 		caps = append(caps, "screenshot")
 	}
 	if bl, _ := filepath.Glob(exec.BacklightDir + "/*"); len(bl) > 0 || has("xrandr") {

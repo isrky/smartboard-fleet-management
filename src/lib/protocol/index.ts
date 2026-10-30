@@ -71,7 +71,18 @@ export const commandArgs = {
 		style: z.enum(['toast', 'fullscreen']),
 		durationSec: z.number().int().min(1).max(3600)
 	}),
-	screenshot: z.object({}),
+	screenshot: z.object({
+		/**
+		 * Ask for a downscaled JPEG instead of the full PNG. Live tiles use this: a 1080p PNG is
+		 * several hundred KB, so a 1 fps preview would swamp the school's uplink.
+		 */
+		thumb: z
+			.object({
+				width: z.number().int().min(160).max(1920).default(640),
+				quality: z.number().int().min(30).max(90).default(60)
+			})
+			.optional()
+	}),
 	set_volume: z.object({ pct: z.number().int().min(0).max(100) }),
 	set_brightness: z.object({ pct: z.number().int().min(0).max(100) }),
 	apt_install: z.object({ packages }),

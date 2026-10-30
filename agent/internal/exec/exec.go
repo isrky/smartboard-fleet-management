@@ -178,7 +178,7 @@ func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
 	case proto.KindMessage:
 		return e.message(ctx, args.(*proto.MessageArgs))
 	case proto.KindScreenshot:
-		return e.screenshot(ctx)
+		return e.screenshot(ctx, args.(*proto.ScreenshotArgs))
 	case proto.KindSetVolume:
 		return e.volume(ctx, args.(*proto.PctArgs).Pct)
 	case proto.KindSetBrightness:
@@ -293,8 +293,21 @@ func (e *Executor) message(ctx context.Context, a *proto.MessageArgs) Result {
 }
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
+var jpegMagic = []byte("\xff\xd8\xff")
 
-func (e *Executor) screenshot(ctx context.Context) Result {
+// screenshot captures the board's screen. A plain call returns the full-size PNG (what the
+// console's "take now" button stores); `thumb` returns a small JPEG for live previews.
+//
+// None of the tools show UI on the board: the X11 grabs (ffmpeg, import, scrot) are silent
+// and never raise a dialog or flash, so a teacher does not notice a background capture.
+func (e *Executor) screenshot(ctx context.Context, a *proto.ScreenshotArgs) Result {
+	if a.Thumb != nil {
+		// A preview must never pile up: the console gives up after a few seconds, so a stuck
+		// grab is not worth the full command timeout.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	s, err := e.Display(ctx)
 	if err != nil {
 		return fail(session.ErrNoSession.Error(), "", nil)
@@ -307,13 +320,22 @@ func (e *Executor) screenshot(ctx context.Context) Result {
 	if !s.Greeter && os.Geteuid() == 0 {
 		_ = os.Chown(dir, s.UID, s.GID)
 	}
+
+	var log strings.Builder
+	if a.Thumb != nil {
+		if res, ok := e.thumb(ctx, s, dir, a.Thumb, &log); ok {
+			return res
+		}
+		// No downscaling tool: fall through to a full capture. The console throttles the
+		// refresh rate for these large frames.
+	}
+
 	file := filepath.Join(dir, "shot.png")
 	tools := [][]string{
-		{"gnome-screenshot", "-f", file},
-		{"import", "-window", "root", "png:" + file},
 		{"scrot", "-o", file},
+		{"import", "-window", "root", "png:" + file},
+		{"gnome-screenshot", "-f", file},
 	}
-	var log strings.Builder
 	for _, t := range tools {
 		if _, err := osexec.LookPath(t[0]); err != nil {
 			continue
@@ -330,12 +352,77 @@ func (e *Executor) screenshot(ctx context.Context) Result {
 			fmt.Fprintf(&log, "%s: no PNG produced\n", t[0])
 			continue
 		}
-		return ok("", nil, map[string]any{"pngBase64": base64.StdEncoding.EncodeToString(b)})
+		return ok("", nil, map[string]any{
+			"pngBase64": base64.StdEncoding.EncodeToString(b),
+			"mimeType":  "image/png",
+		})
 	}
 	if log.Len() == 0 {
-		return fail("no screenshot tool installed (gnome-screenshot, imagemagick or scrot)", "", nil)
+		return fail("no screenshot tool installed (ffmpeg, gnome-screenshot, imagemagick or scrot)", "", nil)
 	}
 	return fail("screenshot failed", log.String(), nil)
+}
+
+// thumb produces a downscaled JPEG through the cheapest available tool.
+func (e *Executor) thumb(
+	ctx context.Context,
+	s *session.Session,
+	dir string,
+	t *proto.ThumbSpec,
+	log *strings.Builder,
+) (Result, bool) {
+	file := filepath.Join(dir, "thumb.jpg")
+	attempts := [][]string{
+		// ffmpeg grabs the X display directly: one frame, scaled on the way out.
+		{
+			"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+			"-f", "x11grab", "-framerate", "10", "-i", s.Display,
+			"-frames:v", "1", "-vf", fmt.Sprintf("scale=%d:-2", t.Width),
+			"-q:v", strconv.Itoa(mjpegQuality(t.Quality)), "-y", file,
+		},
+		// ImageMagick can scale and encode in one step.
+		{
+			"import", "-window", "root", "-resize", fmt.Sprintf("%dx", t.Width),
+			"-quality", strconv.Itoa(t.Quality), "jpg:" + file,
+		},
+	}
+	for _, args := range attempts {
+		if _, err := osexec.LookPath(args[0]); err != nil {
+			continue
+		}
+		if args[0] == "ffmpeg" && (s.Type != "x11" || s.Display == "") {
+			continue // x11grab cannot read a Wayland compositor
+		}
+		tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		out, err := s.Command(tctx, args[0], args[1:]...).CombinedOutput()
+		cancel()
+		if err != nil {
+			fmt.Fprintf(log, "%s: %v %s\n", args[0], err, bytes.TrimSpace(out))
+			continue
+		}
+		b, err := os.ReadFile(file)
+		if err != nil || !bytes.HasPrefix(b, jpegMagic) {
+			fmt.Fprintf(log, "%s: no JPEG produced\n", args[0])
+			continue
+		}
+		return ok("", nil, map[string]any{
+			"imageBase64": base64.StdEncoding.EncodeToString(b),
+			"mimeType":    "image/jpeg",
+		}), true
+	}
+	return Result{}, false
+}
+
+// mjpegQuality maps the 30..90 JPEG quality scale onto ffmpeg's 2..10 qscale.
+func mjpegQuality(quality int) int {
+	q := 2 + (90-quality)/8
+	if q < 2 {
+		return 2
+	}
+	if q > 10 {
+		return 10
+	}
+	return q
 }
 
 func (e *Executor) volume(ctx context.Context, pct int) Result {

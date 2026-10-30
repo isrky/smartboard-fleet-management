@@ -1,12 +1,15 @@
 <!--
   Signature element: each smartboard drawn as a tiny 16:9 board with a chalk tray.
-  The "screen" encodes live state — lit (in use), dark (on, idle/screen off),
+  With `thumb` the screen shows the board's live picture (1 fps, captured silently on the
+  board); otherwise it encodes the state — lit (in use), dark (on, idle/screen off) or
   hatched (offline) — always paired with a text label so color is never the only cue.
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { onMount } from 'svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { live } from '$lib/realtime.svelte';
+	import { startThumbClock, thumbClock } from '$lib/thumbs.svelte';
 
 	let {
 		id,
@@ -15,7 +18,8 @@
 		status,
 		screenOn = null,
 		activeUser = null,
-		alerts = 0
+		alerts = 0,
+		thumb = false
 	}: {
 		id: string;
 		label: string;
@@ -24,38 +28,69 @@
 		screenOn?: boolean | null;
 		activeUser?: string | null;
 		alerts?: number;
+		/** Show the live screen instead of the state text. Needs the `screenshot` capability. */
+		thumb?: boolean;
 	} = $props();
 
 	const current = $derived(live.statusOf(id, status));
-	const state = $derived(
+	const screen = $derived(
 		current === 'offline' ? 'offline' : activeUser || screenOn ? 'in-use' : 'idle'
 	);
+	const online = $derived(current === 'online');
+
+	// The last frame that loaded. Kept while the next one is in flight so a slow or empty
+	// capture never blanks the tile.
+	let frame = $state<string | null>(null);
+
+	onMount(startThumbClock);
+
+	$effect(() => {
+		const t = thumbClock.tick;
+		if (!thumb || !online) return;
+		const src = `/api/devices/${id}/thumb?w=480&q=55&maxAge=1000&t=${t}`;
+		let alive = true;
+		const img = new Image();
+		img.onload = () => {
+			if (alive) frame = src;
+		};
+		img.src = src;
+		return () => {
+			alive = false;
+			img.onload = null;
+		};
+	});
 </script>
 
 <a
 	href={resolve('/(app)/devices/[id]', { id })}
 	class="group flex flex-col gap-1 rounded-box p-1.5 outline-offset-2 hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-primary"
-	aria-label="{label}: {current === 'online' ? m.status_online() : m.status_offline()}"
+	aria-label="{label}: {online ? m.status_online() : m.status_offline()}{activeUser
+		? ` · ${activeUser}`
+		: ''}"
 >
 	<div class="relative rounded-sm border-2 border-base-content/60 bg-base-content/60 p-0.5">
 		<div
 			class={[
-				'grid aspect-video place-items-center rounded-[2px] px-1 text-center',
-				state === 'in-use' && 'bg-primary text-primary-content',
-				state === 'idle' && 'bg-neutral text-neutral-content',
-				state === 'offline' &&
+				'relative grid aspect-video place-items-center overflow-hidden rounded-[2px] px-1 text-center',
+				screen === 'in-use' && 'bg-primary text-primary-content',
+				screen === 'idle' && 'bg-neutral text-neutral-content',
+				screen === 'offline' &&
 					'bg-base-200 bg-[repeating-linear-gradient(135deg,transparent_0_6px,color-mix(in_oklch,var(--color-base-content)_14%,transparent)_6px_8px)] text-base-content/60'
 			]}
 		>
-			<span class="line-clamp-1 font-mono text-[0.7rem] leading-tight">
-				{#if state === 'offline'}
-					{m.status_offline()}
-				{:else if activeUser}
-					{activeUser}
-				{:else}
-					{m.status_online()}
-				{/if}
-			</span>
+			{#if frame && online}
+				<img src={frame} alt="" class="absolute inset-0 h-full w-full object-cover" />
+			{:else}
+				<span class="line-clamp-1 font-mono text-[0.7rem] leading-tight">
+					{#if screen === 'offline'}
+						{m.status_offline()}
+					{:else if activeUser}
+						{activeUser}
+					{:else}
+						{m.status_online()}
+					{/if}
+				</span>
+			{/if}
 		</div>
 		{#if alerts > 0}
 			<span

@@ -70,8 +70,10 @@ device private key — do not copy it between boards).
 
 Optional helpers (installed as recommendations): `x11vnc` (remote desktop),
 `zenity` (fullscreen messages / consent prompt), `pulseaudio-utils` (volume),
-`x11-xserver-utils` (brightness fallback, screen state). Screenshots use
-`gnome-screenshot`, ImageMagick `import` or `scrot`, whichever exists.
+`x11-xserver-utils` (brightness fallback, screen state). Screenshots use `ffmpeg`
+(single X11 frame, silent), then ImageMagick `import`, `scrot` or `gnome-screenshot`.
+A screenshot command may carry `thumb: { width, quality }`; the agent then answers
+with a small JPEG (`cmd.result.data.imageBase64`) for the console's live tiles.
 
 ## Development
 

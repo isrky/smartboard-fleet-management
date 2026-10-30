@@ -14,5 +14,10 @@ export const env = {
 	SMTP_URL: process.env.SMTP_URL,
 	SMTP_FROM: process.env.SMTP_FROM ?? 'fleet@localhost',
 	TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
+	/**
+	 * Shared secret for the web app's internal calls (`/internal/*`). Falls back to the auth
+	 * secret so an existing .env keeps working without new configuration.
+	 */
+	INTERNAL_TOKEN: process.env.GATEWAY_INTERNAL_TOKEN ?? process.env.BETTER_AUTH_SECRET ?? '',
 	PUBLIC_URL: process.env.ORIGIN ?? 'http://localhost:5173'
 };

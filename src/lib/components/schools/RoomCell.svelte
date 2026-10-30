@@ -104,6 +104,7 @@
 						screenOn={b.screenOn}
 						activeUser={b.activeUser}
 						alerts={b.alerts}
+						thumb={canCommand}
 					/>
 				</div>
 			{/each}

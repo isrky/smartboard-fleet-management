@@ -11,7 +11,7 @@
 		ImageOff,
 		X
 	} from '@lucide/svelte';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { dateTime, duration, number, relativeTime } from '$lib/format';
 	import { m } from '$lib/paraglide/messages';
 	import type { CommandKind } from '$lib/protocol';
@@ -68,13 +68,43 @@
 	let lastShot = $state<{ src: string; at: string | null } | null>(null);
 	let zoom = $state(false);
 
-	// The screenshot currently on screen (a fresh one, or the last good one while a new one loads).
+	// Live preview polled from /api/devices/[id]/thumb: a fresh capture on open, then every 5 s.
+	// Frames come straight from the gateway's memory, so polling never writes a command row.
+	let liveShot = $state<{ src: string; at: string | null } | null>(null);
+	const canPreview = $derived(can.command && device.capabilities.includes('screenshot'));
+
+	async function refreshLive() {
+		if (!canPreview) return;
+		try {
+			const res = await fetch(
+				`/api/devices/${device.id}/thumb?w=1280&q=72&maxAge=5000&t=${Date.now()}`
+			);
+			if (res.status !== 200) return;
+			const url = URL.createObjectURL(await res.blob());
+			const previous = liveShot?.src;
+			liveShot = { src: url, at: res.headers.get('x-captured-at') };
+			if (previous) URL.revokeObjectURL(previous);
+		} catch {
+			// Offline board or a gateway hiccup: keep showing the frame we already have.
+		}
+	}
+
+	onDestroy(() => {
+		if (liveShot?.src) URL.revokeObjectURL(liveShot.src);
+	});
+
+	// The screenshot currently on screen: the newest live frame, else the last stored command
+	// result, else the frame that was already loading.
 	const displaySrc = $derived(
-		shot.state === 'ready'
-			? shot.src
-			: (shot.state === 'waiting' || shot.state === 'loading') && lastShot
-				? lastShot.src
-				: null
+		(online ? liveShot?.src : null) ??
+			(shot.state === 'ready'
+				? shot.src
+				: (shot.state === 'waiting' || shot.state === 'loading') && lastShot
+					? lastShot.src
+					: null)
+	);
+	const displayAt = $derived(
+		(online ? liveShot?.at : null) ?? (shot.state === 'ready' ? shot.at : null)
 	);
 
 	async function loadShot(commandId: string) {
@@ -130,6 +160,13 @@
 
 	onMount(() => {
 		if (latestScreenshot) loadShot(latestScreenshot.id);
+		if (!canPreview) return;
+		// Opening a board takes a picture right away, then refreshes quietly.
+		void refreshLive();
+		const timer = setInterval(() => {
+			if (document.visibilityState === 'visible') void refreshLive();
+		}, 5000);
+		return () => clearInterval(timer);
 	});
 
 	// ---- charts ---------------------------------------------------------------------------
@@ -435,8 +472,8 @@
 						{:else if shot.state === 'loading'}
 							<span class="loading loading-xs loading-spinner" aria-hidden="true"
 							></span>{m.common_loading()}
-						{:else if shot.state === 'ready'}
-							{m.devices_shot_taken({ when: dateTime(shot.at) })}
+						{:else if displayAt}
+							{m.devices_shot_taken({ when: dateTime(displayAt) })}
 						{/if}
 					</p>
 				</div>

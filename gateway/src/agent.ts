@@ -27,6 +27,7 @@ import { sendPending } from './dispatch';
 import { queueMetric, touch } from './ingest';
 import { log } from './log';
 import { agents, sendTo, tunnels, type AgentSocket } from './registry';
+import { forgetThumbs, isThumbCommand, settleThumb } from './thumbs';
 import { onAgentTunnelClose, onTunnelReady } from './tunnel';
 
 const AUTH_TIMEOUT_MS = 10_000;
@@ -99,6 +100,7 @@ export async function onAgentClose(ws: AgentSocket, code: number, reason: string
 	const { deviceId, schoolId } = ws.data;
 	if (!deviceId || agents.get(deviceId) !== ws) return; // unauthenticated or replaced
 	agents.delete(deviceId);
+	forgetThumbs(deviceId);
 	log.info('agent disconnected', { deviceId, code, reason });
 	await db
 		.update(device)
@@ -226,6 +228,8 @@ async function handle(ws: AgentSocket, deviceId: string, msg: Message) {
 
 		case 'cmd.ack': {
 			const p = msg.payload as Payload<'cmd.ack'>;
+			// Live previews are ephemeral: no command row exists for them.
+			if (isThumbCommand(p.commandId)) return;
 			return updateCommand(deviceId, schoolId, p.commandId, ['queued', 'sent'], {
 				status: 'acked',
 				ackedAt: new Date()
@@ -234,6 +238,7 @@ async function handle(ws: AgentSocket, deviceId: string, msg: Message) {
 
 		case 'cmd.progress': {
 			const p = msg.payload as Payload<'cmd.progress'>;
+			if (isThumbCommand(p.commandId)) return;
 			return updateCommand(deviceId, schoolId, p.commandId, ['queued', 'sent', 'acked'], {
 				status: 'acked',
 				progress: Math.round(p.pct),
@@ -243,6 +248,7 @@ async function handle(ws: AgentSocket, deviceId: string, msg: Message) {
 
 		case 'cmd.result': {
 			const p = msg.payload as Payload<'cmd.result'>;
+			if (settleThumb(p.commandId, p.data ?? null)) return;
 			return updateCommand(
 				deviceId,
 				schoolId,

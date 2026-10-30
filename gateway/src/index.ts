@@ -13,6 +13,7 @@ import { env } from './env';
 import { ensureTimescale, flush, pruneMetrics } from './ingest';
 import { log } from './log';
 import { agents, sendTo, tunnels, type SocketData } from './registry';
+import { thumbFrame } from './thumbs';
 import { onTunnelClose, onTunnelMessage, onTunnelOpen } from './tunnel';
 
 await ensureTimescale();
@@ -33,6 +34,10 @@ const server = Bun.serve<SocketData>({
 
 		if (url.pathname === '/health') {
 			return Response.json({ ok: true, agents: agents.size });
+		}
+
+		if (url.pathname === '/internal/thumb') {
+			return internalThumb(req, url);
 		}
 
 		if (url.pathname === '/agent') {
@@ -173,3 +178,38 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+
+/**
+ * One screen preview for one board. Only the web app calls this (internal token); it enforces
+ * the user's permissions. 204 = no frame yet, the tile keeps its current picture and asks again.
+ */
+async function internalThumb(req: Request, url: URL) {
+	const token = env.INTERNAL_TOKEN;
+	if (!token || req.headers.get('authorization') !== `Bearer ${token}`) {
+		return new Response('forbidden', { status: 403 });
+	}
+	const deviceId = url.searchParams.get('device') ?? '';
+	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(deviceId)) {
+		return new Response('bad device', { status: 400 });
+	}
+	const width = clampInt(url.searchParams.get('w'), 480, 160, 1920);
+	const quality = clampInt(url.searchParams.get('q'), 60, 30, 90);
+	const maxAgeMs = clampInt(url.searchParams.get('maxAge'), 1000, 0, 30_000);
+	const frame = await thumbFrame(deviceId, { width, quality, maxAgeMs });
+	if (!frame) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+	return new Response(frame.body, {
+		headers: {
+			'content-type': frame.mime,
+			'content-length': String(frame.body.length),
+			'cache-control': 'no-store',
+			etag: `"${frame.at.toString(36)}-${frame.body.length.toString(36)}"`,
+			'x-captured-at': new Date(frame.at).toISOString()
+		}
+	});
+}
+
+function clampInt(raw: string | null, fallback: number, lo: number, hi: number) {
+	const n = Number(raw);
+	const v = Number.isFinite(n) && n > 0 ? n : fallback;
+	return Math.min(hi, Math.max(lo, Math.round(v)));
+}

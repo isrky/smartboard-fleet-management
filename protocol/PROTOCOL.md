@@ -7,7 +7,16 @@ Source of truth for shapes: `src/lib/protocol/index.ts` (zod). Golden examples: 
 - Agent dials `wss://<gateway>/agent` (outbound only; works behind NAT, honours `HTTPS_PROXY`).
 - Text frames: JSON envelope `{ "v": 1, "type": "...", "id": "<uuid>", "ts": <epoch ms>, "payload": {...} }`.
 - Binary frames: tunnel data only (remote desktop and web terminal): `[0x01][16-byte session uuid][bytes]`.
-- Max frame 16 MiB (screenshots travel as base64 in `cmd.result.data.pngBase64`).
+- Max frame 16 MiB (screenshots travel as base64 in `cmd.result.data.pngBase64`; a downscaled
+  live preview uses `data.imageBase64` + `data.mimeType` instead).
+
+## Live screen previews
+
+`cmd` with `kind: "screenshot"` and `args.thumb = { width, quality }` asks for a small JPEG
+rather than the full PNG. The gateway uses these as *ephemeral* commands: no `command` row is
+written, the result is kept in gateway memory only, and it is served to the console through
+`GET /internal/thumb` (web → gateway, internal token). An agent that does not know `thumb`
+ignores it and answers with the usual PNG.
 
 ## Enrollment (HTTP, once)
 

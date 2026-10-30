@@ -169,6 +169,15 @@ func TestParseArgs(t *testing.T) {
 		{KindRunScript, `{"scriptId":"s","version":1,"interpreter":"bash","body":"echo","sha256":"` + strings.Repeat("a", 64) + `","signature":"x"}`,
 			func(a any) bool { return a.(*RunScriptArgs).TimeoutSec == 300 }},
 		{KindAptInstall, `{"packages":["firefox-esr","g++","libc6.1"]}`, nil},
+		{KindScreenshot, `{}`, func(a any) bool { return a.(*ScreenshotArgs).Thumb == nil }},
+		{KindScreenshot, `{"thumb":{}}`, func(a any) bool {
+			t := a.(*ScreenshotArgs).Thumb
+			return t != nil && t.Width == 640 && t.Quality == 60
+		}},
+		{KindScreenshot, `{"thumb":{"width":1280,"quality":72}}`, func(a any) bool {
+			t := a.(*ScreenshotArgs).Thumb
+			return t != nil && t.Width == 1280 && t.Quality == 72
+		}},
 		{KindSetPowerSchedule, `{"schedule":null}`, func(a any) bool { return a.(*SetPowerScheduleArgs).Schedule == nil }},
 	}
 	for _, c := range ok {
@@ -189,6 +198,8 @@ func TestParseArgs(t *testing.T) {
 		{KindMessage, `{"title":"t","body":"b","style":"popup","durationSec":5}`},
 		{KindMessage, `{"title":"t","body":"b","style":"toast"}`},
 		{KindSetVolume, `{"pct":101}`},
+		{KindScreenshot, `{"thumb":{"width":20}}`},
+		{KindScreenshot, `{"thumb":{"quality":99}}`},
 		{KindSetBrightness, `{}`},
 		{KindReboot, `{"delaySec":-1}`},
 		{KindAgentUpdate, `{"version":"1","url":"not a url","sha256":"` + strings.Repeat("a", 64) + `","signature":"x"}`},

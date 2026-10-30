@@ -55,6 +55,36 @@ func (a *PowerArgs) validate() error {
 
 type EmptyArgs struct{}
 
+// ThumbSpec asks for a downscaled JPEG instead of the full-size PNG.
+type ThumbSpec struct {
+	Width   int `json:"width" proto:"optional"`
+	Quality int `json:"quality" proto:"optional"`
+}
+
+// ScreenshotArgs is empty for a plain screenshot; Thumb turns it into a small JPEG.
+type ScreenshotArgs struct {
+	Thumb *ThumbSpec `json:"thumb" proto:"optional"`
+}
+
+func (a *ScreenshotArgs) validate() error {
+	if a.Thumb == nil {
+		return nil
+	}
+	if a.Thumb.Width == 0 {
+		a.Thumb.Width = 640
+	}
+	if a.Thumb.Quality == 0 {
+		a.Thumb.Quality = 60
+	}
+	if a.Thumb.Width < 160 || a.Thumb.Width > 1920 {
+		return errors.New("thumb.width out of range")
+	}
+	if a.Thumb.Quality < 30 || a.Thumb.Quality > 90 {
+		return errors.New("thumb.quality out of range")
+	}
+	return nil
+}
+
 type MessageArgs struct {
 	Title       string `json:"title"`
 	Body        string `json:"body"`
@@ -197,8 +227,10 @@ func NewArgs(kind string) (any, bool) {
 	switch kind {
 	case KindReboot, KindShutdown:
 		return &PowerArgs{}, true
-	case KindLockScreen, KindUnlockScreen, KindScreenshot:
+	case KindLockScreen, KindUnlockScreen:
 		return &EmptyArgs{}, true
+	case KindScreenshot:
+		return &ScreenshotArgs{}, true
 	case KindMessage:
 		return &MessageArgs{}, true
 	case KindSetVolume, KindSetBrightness:

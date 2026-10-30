@@ -446,9 +446,13 @@ func (d *device) execute(c *proto.Cmd) {
 			default:
 			}
 		}
-	case *proto.EmptyArgs:
-		if c.Kind == proto.KindScreenshot {
-			res.Data = map[string]any{"pngBase64": fakePNG(d.idx)}
+	case *proto.ScreenshotArgs:
+		// The fake board has no display: thumbnails and full shots both return a tiny PNG.
+		png := fakePNG(d.idx)
+		if a.Thumb != nil {
+			res.Data = map[string]any{"imageBase64": png, "mimeType": "image/png"}
+		} else {
+			res.Data = map[string]any{"pngBase64": png, "mimeType": "image/png"}
 		}
 	case *proto.PctArgs:
 		if c.Kind == proto.KindSetVolume {

@@ -516,6 +516,7 @@
 									screenOn={b.screenOn}
 									activeUser={b.activeUser}
 									alerts={b.alerts}
+									thumb={can.command}
 								/>
 								{#if can.manageSchool}
 									<label class="flex items-center justify-center gap-1.5 text-xs">
