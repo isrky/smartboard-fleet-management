@@ -47,6 +47,48 @@
 	let etag = '';
 	let inflight = false;
 
+	// Hovering shows the frame at a readable size in a fixed overlay: scaling it inside the
+	// 140px tile only crops it behind the neighbours, which is the opposite of the point.
+	const PREVIEW_W = 640;
+	let link: HTMLAnchorElement | undefined;
+	let hover = $state(false);
+	let preview = $state<{ left: number; top: number; width: number } | null>(null);
+	let showTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function placePreview() {
+		if (!link || typeof window === 'undefined') return;
+		const r = link.getBoundingClientRect();
+		const width = Math.min(PREVIEW_W, window.innerWidth - 24);
+		const height = (width * 9) / 16;
+		const left = Math.max(
+			12,
+			Math.min(window.innerWidth - width - 12, r.left + r.width / 2 - width / 2)
+		);
+		const top = Math.max(
+			12,
+			Math.min(window.innerHeight - height - 12, r.top + r.height / 2 - height / 2)
+		);
+		preview = { left, top, width };
+	}
+
+	function enter() {
+		if (showTimer) clearTimeout(showTimer);
+		// A short delay keeps the preview from flashing while the pointer crosses the grid.
+		showTimer = setTimeout(() => {
+			showTimer = null;
+			hover = true;
+			placePreview();
+		}, 140);
+	}
+
+	function leave() {
+		if (showTimer) {
+			clearTimeout(showTimer);
+			showTimer = null;
+		}
+		hover = false;
+	}
+
 	function thumbUrl() {
 		// Full resolution when the tile is a snapshot (so zooming into the page stays sharp);
 		// half resolution at 2 fps, where motion matters and the bytes add up across a school.
@@ -77,7 +119,20 @@
 	}
 
 	onDestroy(() => {
+		if (showTimer) clearTimeout(showTimer);
 		if (frame) URL.revokeObjectURL(frame);
+	});
+
+	// Keep the overlay glued to the tile while the page scrolls or resizes.
+	$effect(() => {
+		if (!hover) return;
+		const update = () => placePreview();
+		window.addEventListener('scroll', update, { passive: true });
+		window.addEventListener('resize', update);
+		return () => {
+			window.removeEventListener('scroll', update);
+			window.removeEventListener('resize', update);
+		};
 	});
 
 	// Each tile owns its timer, so the snapshot and live rates can differ per page without a
@@ -103,8 +158,13 @@
 </script>
 
 <a
+	bind:this={link}
 	href={resolve('/(app)/devices/[id]', { id })}
 	class="group flex flex-col gap-1 rounded-box p-1.5 outline-offset-2 hover:bg-base-200 focus-visible:outline-2 focus-visible:outline-primary"
+	onmouseenter={enter}
+	onmouseleave={leave}
+	onfocus={enter}
+	onblur={leave}
 	aria-label="{label}: {online ? m.status_online() : m.status_offline()}{activeUser
 		? ` · ${activeUser}`
 		: ''}"
@@ -125,7 +185,7 @@
 				<img
 					src={frame}
 					alt=""
-					class="absolute inset-0 h-full w-full transform-gpu object-cover transition-transform duration-300 ease-out group-hover:scale-110"
+					class="absolute inset-0 h-full w-full transform-gpu object-cover transition-transform duration-300 ease-out group-hover:scale-105"
 				/>
 			{:else}
 				<span class="line-clamp-1 font-mono text-[0.7rem] leading-tight">
@@ -153,3 +213,17 @@
 		{#if sublabel}<div class="truncate font-mono text-xs text-base-content/60">{sublabel}</div>{/if}
 	</div>
 </a>
+
+{#if hover && preview && frame && online}
+	<!-- Readable preview: the tile is too small to judge what is on the board. -->
+	<div
+		class="pointer-events-none fixed z-50 overflow-hidden rounded-box border-2 border-base-content/60 bg-base-100 shadow-2xl"
+		style="left:{preview.left}px; top:{preview.top}px; width:{preview.width}px"
+		aria-hidden="true"
+	>
+		<img src={frame} alt="" class="aspect-video w-full object-cover" />
+		<div class="truncate border-t border-base-300 px-2 py-1 text-center font-mono text-xs">
+			{label}{sublabel ? ` · ${sublabel}` : ''}
+		</div>
+	</div>
+{/if}
