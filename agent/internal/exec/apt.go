@@ -157,7 +157,10 @@ func (e *Executor) apt(ctx context.Context, cmd *proto.Cmd, args any) Result {
 			return aptResult(out.String(), code, fmt.Errorf("apt-get update: %w", err))
 		}
 		if len(a.Packages) == 0 {
-			sub = []string{"upgrade"}
+			// `apt-get upgrade` keeps packages that need a dependency change ("kept back"),
+			// which is common on Pardus/ETAP boards (e.g. the greeter). A full update must be
+			// allowed to install/remove dependencies, so use dist-upgrade for the whole board.
+			sub = []string{"dist-upgrade"}
 		} else {
 			sub = append([]string{"install", "--only-upgrade"}, a.Packages...)
 		}

@@ -593,6 +593,7 @@
 	"devices_cmd_cancel_failed": "Komut iptal edilemedi; tahta çoktan almış olabilir.",
 	"devices_cmd_detail_failed": "Sonuç yüklenemedi.",
 	"devices_cmd_no_result": "Henüz sonuç yok.",
+	"devices_cmd_kept_back": "Bazı paketler apt tarafından tutuldu (kept back); tam güncelleme için dist-upgrade gerekir.",
 	"devices_cmd_no_output": "Çıktı yok.",
 	"devices_cmd_limit": "Son 100 komut gösteriliyor.",
 	"devices_alerts_title": "Açık uyarılar",

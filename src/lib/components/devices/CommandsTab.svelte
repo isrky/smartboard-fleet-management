@@ -209,6 +209,9 @@
 									{:else}
 										<p class="mt-2 text-xs text-base-content/70">{m.devices_cmd_no_output()}</p>
 									{/if}
+									{#if d.result.output && /kept back|not upgraded/i.test(d.result.output)}
+										<p class="mt-2 text-xs text-warning">{m.devices_cmd_kept_back()}</p>
+									{/if}
 								{/if}
 							</td>
 						</tr>

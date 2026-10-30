@@ -593,6 +593,7 @@
 	"devices_cmd_cancel_failed": "Could not cancel; the board may already have picked it up.",
 	"devices_cmd_detail_failed": "Could not load the result.",
 	"devices_cmd_no_result": "No result yet.",
+	"devices_cmd_kept_back": "Some packages were kept back by apt; a full dist-upgrade is required.",
 	"devices_cmd_no_output": "No output.",
 	"devices_cmd_limit": "Showing the latest 100 commands.",
 	"devices_alerts_title": "Open alerts",
