@@ -25,7 +25,14 @@ type touchDevice struct {
 	Name string
 }
 
-var xinputID = regexp.MustCompile(`id=(\d+)`)
+var (
+	// Device header lines: "⎜   ↳ Optical TouchScreen    id=9   [slave  pointer  (2)]".
+	headerID = regexp.MustCompile(`id=(\d+)`)
+	// Class lines carry the id they came from: "Class originated from: 9. Type: XITouchClass".
+	// The classes are not guaranteed to sit next to their device's header (a disabled device is
+	// listed differently), so the originating id is the only reliable link.
+	touchOrigin = regexp.MustCompile(`Class originated from: (\d+)\.\s*Type: XITouchClass`)
+)
 
 // fallbackTouchName matches boards whose driver exposes no XITouchClass (rare, but some ILITEK
 // and HID overlays only report a valuator class). Input devices with these words in their name
@@ -38,30 +45,50 @@ func touchDevices(ctx context.Context, s *session.Session) ([]touchDevice, error
 	if err != nil {
 		return nil, err
 	}
-	var devices []touchDevice
-	var candidates []touchDevice
-	var current *touchDevice
-	for _, line := range strings.Split(string(out), "\n") {
-		// Device headers are the only lines with an "id=N"; class lines say "Class originated from".
-		if m := xinputID.FindStringSubmatch(line); m != nil && strings.Contains(line, "↳") {
-			current = &touchDevice{ID: m[1], Name: deviceName(line)}
-			candidates = append(candidates, *current)
-			continue
-		}
-		if current != nil && strings.Contains(line, "XITouchClass") {
-			devices = append(devices, *current)
-			current = nil
-		}
-	}
-	if len(devices) == 0 {
-		// No touch class anywhere: fall back to the device names.
-		for _, c := range candidates {
-			if fallbackTouchName.MatchString(c.Name) {
-				devices = append(devices, c)
+	return parseTouchDevices(string(out)), nil
+}
+
+// parseTouchDevices picks the touch devices out of `xinput list --long`.
+func parseTouchDevices(out string) []touchDevice {
+	lines := strings.Split(out, "\n")
+
+	// Header pass: id -> name for every slave device.
+	names := map[string]string{}
+	var order []string
+	for _, line := range lines {
+		if m := headerID.FindStringSubmatch(line); m != nil && strings.Contains(line, "↳") {
+			id := m[1]
+			if _, seen := names[id]; !seen {
+				order = append(order, id)
 			}
+			names[id] = deviceName(line)
 		}
 	}
-	return devices, nil
+
+	// Class pass: ids that actually report a touch class.
+	var ids []string
+	for _, line := range lines {
+		if m := touchOrigin.FindStringSubmatch(line); m != nil {
+			ids = appendUnique(ids, m[1])
+		}
+	}
+	// Name pass: a disabled panel may stop reporting its touch class entirely (that is exactly
+	// the state touch_unlock has to recover from), and some drivers never report one.
+	for _, id := range order {
+		if fallbackTouchName.MatchString(names[id]) {
+			ids = appendUnique(ids, id)
+		}
+	}
+
+	devices := make([]touchDevice, 0, len(ids))
+	for _, id := range ids {
+		name := names[id]
+		if name == "" {
+			name = "touch device " + id
+		}
+		devices = append(devices, touchDevice{ID: id, Name: name})
+	}
+	return devices
 }
 
 // deviceName strips the tree drawing ("⎜   ↳ ") and the id column from an `xinput list` line.
@@ -73,6 +100,15 @@ func deviceName(line string) string {
 		line = line[i+len("↳"):]
 	}
 	return strings.TrimSpace(line)
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
 }
 
 // SetTouch disables (lock) or enables the board's touch devices in an already discovered
@@ -129,5 +165,5 @@ func TouchKind(kind string) (lock bool, ok bool) {
 	case proto.KindTouchUnlock:
 		return false, true
 	}
-	return false, false
+	return false, ok
 }
