@@ -536,6 +536,13 @@ export const auditLog = pgTable(
 	{
 		id: bigserial('id', { mode: 'number' }).primaryKey(),
 		ts: ts('ts').notNull().defaultNow(),
+		/**
+		 * The school the entry belongs to. School admins only ever see their own schools, so this
+		 * has to be recorded at write time: guessing it from the actor or the target leaks entries
+		 * between schools (a technician shared by two schools, a board that changed schools).
+		 * Null = organisation-wide (superadmin only).
+		 */
+		schoolId: uuid('school_id').references(() => school.id, { onDelete: 'set null' }),
 		userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
 		userEmail: text('user_email'),
 		action: text('action').notNull(),
@@ -544,7 +551,7 @@ export const auditLog = pgTable(
 		details: jsonb('details').$type<Record<string, unknown>>(),
 		ip: text('ip')
 	},
-	(t) => [index('audit_ts_idx').on(t.ts)]
+	(t) => [index('audit_ts_idx').on(t.ts), index('audit_school_idx').on(t.schoolId, t.ts)]
 );
 
 export const appSetting = pgTable('app_setting', {

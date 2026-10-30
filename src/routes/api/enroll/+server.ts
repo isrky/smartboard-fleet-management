@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { and, arrayOverlaps, eq, gt, isNull, lt, sql as dsql } from 'drizzle-orm';
 import { enrollRequest } from '$lib/protocol';
+import { schoolOfTarget } from '$lib/server/audit';
 import { normalizeEnrollToken, publicKeyFromRaw, sha256Hex } from '$lib/server/core/crypto';
 import { hardwareMacs, sameBoard } from '$lib/server/core/device-identity';
 import { db } from '$lib/server/db';
@@ -107,6 +108,7 @@ export const POST: RequestHandler = async ({ request, getClientAddress }) => {
 		action: result.reenrolled ? 'device.reenrolled' : 'device.enrolled',
 		targetType: 'device',
 		targetId: result.deviceId,
+		schoolId: await schoolOfTarget({ type: 'device', id: result.deviceId }, null),
 		details: { hostname: req.hostname, serial, macs, token: result.token.label },
 		ip
 	});

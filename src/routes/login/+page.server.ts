@@ -1,5 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { APIError } from 'better-auth/api';
+import { schoolForUser } from '$lib/server/audit';
 import { auth } from '$lib/server/auth';
 import { db } from '$lib/server/db';
 import { auditLog } from '$lib/server/db/schema';
@@ -40,6 +41,7 @@ export const actions: Actions = {
 				userId: res.user.id,
 				userEmail: res.user.email,
 				action: 'auth.login',
+				schoolId: await schoolForUser(res.user.id),
 				ip
 			});
 		} catch (err) {

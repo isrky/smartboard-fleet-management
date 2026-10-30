@@ -4,6 +4,7 @@ import { env } from '$env/dynamic/private';
 import { eq } from 'drizzle-orm';
 import type { CommandKind } from '$lib/protocol';
 import { commandKinds } from '$lib/protocol';
+import { schoolOfJobTarget } from '../audit';
 import { createCommands, privilegedKinds } from '../commands';
 import { db } from '../db';
 import { auditLog, school, user, type Automation } from '../db/schema';
@@ -59,12 +60,14 @@ export async function executeAutomation(row: Automation): Promise<AutomationRunR
 			target,
 			name: `auto:${row.name}`
 		});
+		const schoolId = await schoolOfJobTarget(target);
 		await db.insert(auditLog).values({
 			userId: creator.id,
 			userEmail: creator.email,
 			action: 'automation.run',
 			targetType: 'automation',
 			targetId: row.id,
+			schoolId,
 			details: { name: row.name, kind, jobId: result.jobId, count: result.count }
 		});
 		return { jobId: result.jobId, count: result.count };
@@ -76,6 +79,7 @@ export async function executeAutomation(row: Automation): Promise<AutomationRunR
 			action: 'automation.failed',
 			targetType: 'automation',
 			targetId: row.id,
+			schoolId: await schoolOfJobTarget(target),
 			details: { name: row.name, kind, error: message }
 		});
 		throw err;

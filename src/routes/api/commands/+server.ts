@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { commandKinds, type CommandKind } from '$lib/protocol';
 import { audit } from '$lib/server/audit';
 import { createCommands, privilegedKinds } from '$lib/server/commands';
+import type { JobTarget } from '$lib/server/db/schema/fleet';
 import { authorize, can } from '$lib/server/rbac';
 import type { RequestHandler } from './$types';
 
@@ -32,15 +33,20 @@ export const POST: RequestHandler = async (event) => {
 		target: req.target,
 		name: req.name
 	});
-	await audit(
-		event,
-		'command.create',
-		result.jobId ? { type: 'job', id: result.jobId } : undefined,
-		{
-			kind: req.kind,
-			target: req.target,
-			count: result.count
-		}
-	);
+	await audit(event, 'command.create', auditTargetOf(req.target, result.jobId), {
+		kind: req.kind,
+		target: req.target,
+		count: result.count
+	});
 	return json(result);
 };
+
+/** A bulk command points at its job; a single one at the board/room/group it was sent to. */
+function auditTargetOf(target: JobTarget, jobId: string | null) {
+	if (jobId) return { type: 'job', id: jobId };
+	if (target.deviceIds?.length === 1) return { type: 'device', id: target.deviceIds[0] };
+	if (target.roomIds?.length === 1) return { type: 'room', id: target.roomIds[0] };
+	if (target.groupIds?.length === 1) return { type: 'group', id: target.groupIds[0] };
+	if (target.schoolIds?.length === 1) return { type: 'school', id: target.schoolIds[0] };
+	return undefined;
+}

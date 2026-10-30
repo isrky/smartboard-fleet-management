@@ -1,7 +1,6 @@
 // Shared by the audit page and its CSV export so both honour exactly the same filters and scope.
 import { and, eq, gte, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
-import { db } from '$lib/server/db';
-import { auditLog, device, userSchool } from '$lib/server/db/schema';
+import { auditLog } from '$lib/server/db/schema';
 import type { Scope } from '$lib/server/rbac';
 
 export type AuditFilters = {
@@ -37,38 +36,14 @@ function like(value: string) {
 /**
  * Which audit entries a user may see.
  *
- * Superadmins see everything. For everyone else (school admins) the log is not tied to a
- * school directly, so we use a pragmatic rule: an entry is visible when
- *   1. it was written by a user assigned to one of the viewer's schools, OR
- *   2. it targets a board (target_type = 'device') located in one of those schools, OR
- *   3. it targets one of those schools itself (target_type = 'school').
- * Entries by users of other schools about other schools' objects stay hidden. Anonymous
- * system entries (no user, no school-bound target) are superadmin-only.
+ * Superadmins see everything. Everyone else sees only the entries recorded for one of their
+ * schools — the same rule that scopes boards and rooms. Entries with no school (organisation-
+ * wide actions such as user management or settings) stay superadmin-only.
  */
 export function auditScope(scope: Scope): SQL | undefined {
 	if (!scope.schoolIds) return undefined;
 	if (scope.schoolIds.length === 0) return sql`false`;
-	const schools = scope.schoolIds;
-	return or(
-		inArray(
-			auditLog.userId,
-			db
-				.select({ id: userSchool.userId })
-				.from(userSchool)
-				.where(inArray(userSchool.schoolId, schools))
-		),
-		and(
-			eq(auditLog.targetType, 'device'),
-			inArray(
-				auditLog.targetId,
-				db
-					.select({ id: sql<string>`${device.id}::text` })
-					.from(device)
-					.where(inArray(device.schoolId, schools))
-			)
-		),
-		and(eq(auditLog.targetType, 'school'), inArray(auditLog.targetId, schools))
-	);
+	return inArray(auditLog.schoolId, scope.schoolIds);
 }
 
 export function auditWhere(scope: Scope, f: AuditFilters): SQL | undefined {
