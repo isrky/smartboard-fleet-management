@@ -35,10 +35,11 @@ const MAX_INFLIGHT = 8;
 /**
  * Per-device capture budget. Full-size PNGs (older agents, or Wayland boards without ffmpeg)
  * are several hundred KB, so the interval is derived from the last frame size: ~48 KB/s per
- * board, never faster than 1 fps and never slower than every 20 s.
+ * board, never slower than every 20 s. The console polls once a second, and a capture takes a
+ * moment on the board, so the effective rate settles just under 1 fps.
  */
 const BYTES_PER_SECOND = 48_000;
-const MIN_INTERVAL_MS = 1000;
+const MIN_INTERVAL_MS = 250;
 const MAX_INTERVAL_MS = 20_000;
 
 const frames = new Map<string, Frame>();
