@@ -1,5 +1,5 @@
 # Dev:  `bun run db:start` starts only Postgres (TimescaleDB) on localhost:5434.
-# Prod: `docker compose --profile full --profile tunnel up -d --build` (Cloudflare Tunnel, needs
+# Prod: `docker compose --profile full --profile tunnel --profile mobile up -d --build` (Cloudflare Tunnel, needs
 #       TUNNEL_TOKEN; routes are set in the Zero Trust dashboard, see README).
 #       Behind an existing reverse proxy on the host, omit `--profile tunnel` and proxy to
 #       127.0.0.1:${WEB_PORT:-3100} (web) and 127.0.0.1:${GATEWAY_HOST_PORT:-8787} (/agent, /tunnel).
@@ -92,11 +92,13 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
-  # Mobile HTTP API for the experimental Android/iOS clients. Opt-in profile: `--profile mobile`.
-  # Expose it through the same Cloudflare Tunnel, e.g. mobile-api.<domain> -> http://mobile-api:8790.
+  # Mobile HTTP API for the experimental Android/iOS clients. Opt-in profile: `--profile mobile`
+  # (deploy/deploy.sh enables it). Expose it through the same Cloudflare Tunnel, e.g.
+  # mobile-api.<domain> -> http://mobile-api:8790.
   mobile-api:
     profiles: [mobile]
     build: { context: ., dockerfile: deploy/mobile.Dockerfile }
+    image: ghcr.io/isrky/smartboard-fleet-management/mobile:${TEBESIR_TAG:-local}
     restart: always
     env_file: ${ENV_FILE:-.env}
     environment:
@@ -110,6 +112,8 @@ services:
       - 127.0.0.1:${MOBILE_API_PORT:-8791}:8790
     depends_on:
       db: { condition: service_healthy }
+      # same schema as web/gateway; optional so `--profile mobile` alone still starts
+      migrate: { condition: service_completed_successfully, required: false }
 
   # Cloudflare Tunnel: outbound-only connection to Cloudflare's edge, no open ports or ACME.
   cloudflared:

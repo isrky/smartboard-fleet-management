@@ -104,7 +104,7 @@ cp .env.example .env
 #      BETTER_AUTH_SECRET (openssl rand -base64 32), SIGNING_KEY_SEED (head -c32 /dev/urandom | base64)
 #      POSTGRES_PASSWORD (also used for the internal DATABASE_URL)
 #      TUNNEL_TOKEN (see "Cloudflare Tunnel" below)
-docker compose --profile full --profile tunnel up -d --build
+docker compose --profile full --profile tunnel --profile mobile up -d --build
 docker compose run --rm tools bun run seed -- --email <first-admin-email> --password '<strong password>'
 ```
 
@@ -134,11 +134,14 @@ gateway, so remote-desktop tickets and RBAC stay identical.
 MOBILE_ORIGIN=https://mobile-api.<domain>
 MOBILE_API_PORT=8791
 
-# full stack + the opt-in mobile API service
-docker compose --profile full --profile mobile up -d --build
+# the mobile API is the `mobile` profile; deploy/deploy.sh always enables it
+docker compose --profile full --profile tunnel --profile mobile up -d --build
 
 curl https://mobile-api.<domain>/health   # {"ok":true}
 ```
+
+CI builds it as `ghcr.io/isrky/smartboard-fleet-management/mobile:<sha>` and deploys it with web and
+gateway; a release whose mobile API doesn't come up healthy is rolled back like the rest.
 
 The tunnel hostname above is what makes the API public; the container itself only binds
 `127.0.0.1:${MOBILE_API_PORT}`. The app defaults to `https://mobile-api.isrky.dev`; the login

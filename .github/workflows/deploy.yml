@@ -1,10 +1,10 @@
-# Test, build and deploy the console (web + gateway + migrations) to production.
+# Test, build and deploy the console (web + gateway + mobile API + migrations) to production.
 #
 #   push to main → lint/check/unit tests → images to GHCR tagged <sha> → deploy/deploy.sh on the server
 #   pull request → tests only
 #
 # deploy/deploy.sh backs up the database, pulls the images, runs the migrations and rolls the images back if
-# web or gateway don't come up healthy (the schema is not rolled back, so migrations must stay compatible with
+# web, gateway or mobile-api don't come up healthy (the schema is not rolled back, so migrations must stay compatible with
 # the previous release). The agent has its own workflow (agent.yml).
 #
 #   secret   DEPLOY_SSH_KEY      private key whose authorized_keys entry forces /opt/tebesir/deploy.sh
@@ -57,6 +57,7 @@ jobs:
           - { image: web, dockerfile: deploy/web.Dockerfile, target: '' }
           - { image: tools, dockerfile: deploy/web.Dockerfile, target: tools }
           - { image: gateway, dockerfile: deploy/gateway.Dockerfile, target: '' }
+          - { image: mobile, dockerfile: deploy/mobile.Dockerfile, target: '' }
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v3

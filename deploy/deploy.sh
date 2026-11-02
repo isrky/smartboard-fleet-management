@@ -5,9 +5,9 @@
 #   command="/opt/tebesir/deploy.sh",restrict ssh-ed25519 AAAA… github-deploy
 #
 # The commit sha comes from $SSH_ORIGINAL_COMMAND (or $1 when run by hand). Steps: pull the images built by CI,
-# back up the database, swap in that commit's compose.yaml, `up -d` (migrate runs first), wait for web and
-# gateway to report healthy. On failure the previous images and compose.yaml come back; the database is left as
-# migrated (the backup is printed for a manual restore).
+# back up the database, swap in that commit's compose.yaml, `up -d` (migrate runs first), wait for web, gateway
+# and mobile-api to report healthy. On failure the previous images and compose.yaml come back; the database is
+# left as migrated (the backup is printed for a manual restore).
 #
 # Registry access: CI sends its short-lived GITHUB_TOKEN on stdin; it is used through a throwaway docker
 # config and never stored on the server. Run by hand without stdin, the server's own docker login applies.
@@ -48,18 +48,22 @@ fi
 log "deploying $SHA (previous: ${PREV:-none})"
 
 compose() {
-	TEBESIR_TAG="$1" docker compose -p "$PROJECT" -f "$2" --profile full --profile tunnel "${@:3}"
+	TEBESIR_TAG="$1" docker compose -p "$PROJECT" -f "$2" --profile full --profile tunnel --profile mobile "${@:3}"
 }
 
+# long-running services, as compose service:image name; each must come up healthy on the new image
+SERVICES=(web:web gateway:gateway mobile-api:mobile)
+
 healthy() {
-	local svc id status
-	for svc in web gateway; do
+	local entry svc id status
+	for entry in "${SERVICES[@]}"; do
+		svc="${entry%%:*}"
 		id="$(compose "$SHA" compose.yaml ps -q "$svc")"
 		[[ -n "$id" ]] || return 1
 		status="$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null || true)"
 		[[ "$status" == healthy ]] || return 1
 		# a container from before this deploy may still be healthy; it has to run the new image
-		[[ "$(docker inspect -f '{{.Config.Image}}' "$id")" == "$REPO/$svc:$SHA" ]] || return 1
+		[[ "$(docker inspect -f '{{.Config.Image}}' "$id")" == "$REPO/${entry#*:}:$SHA" ]] || return 1
 	done
 }
 
@@ -67,7 +71,7 @@ healthy() {
 docker pull -q "$REPO/tools:$SHA" >/dev/null
 docker run --rm --entrypoint cat "$REPO/tools:$SHA" /app/compose.yaml > compose.yaml.next
 docker run --rm --entrypoint cat "$REPO/tools:$SHA" /app/deploy/deploy.sh > deploy.sh.next
-compose "$SHA" compose.yaml.next pull -q migrate web gateway
+compose "$SHA" compose.yaml.next pull -q migrate web gateway mobile-api
 
 # 2. database backup before the migrations run
 mkdir -p "$BACKUPS"
@@ -104,11 +108,18 @@ fi
 
 # 4. rollback (images and compose.yaml only; the schema stays migrated)
 log "DEPLOY FAILED for $SHA"
-compose "$SHA" compose.yaml logs --tail 40 migrate web gateway || true
+compose "$SHA" compose.yaml logs --tail 40 migrate web gateway mobile-api || true
 rm -f deploy.sh.next
 if [[ -n "$PREV" ]] && docker image inspect "$REPO/web:$PREV" "$REPO/gateway:$PREV" >/dev/null 2>&1; then
 	[[ -f compose.yaml.prev ]] && mv compose.yaml.prev compose.yaml
-	compose "$PREV" compose.yaml up -d --no-deps web gateway
+	rollback=(web gateway)
+	if docker image inspect "$REPO/mobile:$PREV" >/dev/null 2>&1; then
+		rollback+=(mobile-api)
+	else
+		# releases before the mobile image existed didn't run it
+		compose "$PREV" compose.yaml rm -sf mobile-api || true
+	fi
+	compose "$PREV" compose.yaml up -d --no-deps "${rollback[@]}"
 	log "rolled back to $PREV; database backup from before the migration: $backup"
 else
 	log "no images for the previous release ${PREV:-none}, nothing to roll back to; backup: $backup"
