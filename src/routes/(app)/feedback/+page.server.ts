@@ -137,6 +137,27 @@ export const actions: Actions = {
 		return { ok: true, delivered: result.ok, error: result.ok ? null : result.error };
 	},
 
+	/** Remove one entry. Authors may delete their own; superadmins may delete any. */
+	delete: async (event) => {
+		const scope = authorize(event.locals, 'view');
+		const form = await event.request.formData();
+		const id = Number(form.get('id'));
+		if (!Number.isSafeInteger(id) || id <= 0) return fail(400, { deleteError: 'invalid_id' });
+
+		const [row] = await db
+			.select({ userId: auditLog.userId })
+			.from(auditLog)
+			.where(and(eq(auditLog.id, id), eq(auditLog.action, ACTION)));
+		if (!row) return fail(404, { deleteError: 'not_found' });
+
+		const isAdmin = scope.role === 'superadmin';
+		if (!isAdmin && row.userId !== scope.userId) return fail(403, { deleteError: 'forbidden' });
+
+		await db.delete(auditLog).where(eq(auditLog.id, id));
+		await audit(event, 'feedback.delete', { type: 'feedback', id: String(id) });
+		return { deleted: true, id };
+	},
+
 	/** Superadmin: store the bot token/chat used for feedback delivery. */
 	saveTelegram: async (event) => {
 		const scope = authorize(event.locals, 'view');

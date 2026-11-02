@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
-	import { Bot, MessageSquare, Send } from '@lucide/svelte';
+	import { Bot, MessageSquare, Send, Trash2 } from '@lucide/svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { dateTime } from '$lib/format';
 	import PageHeader from '$lib/components/PageHeader.svelte';
@@ -224,22 +224,50 @@
 		{:else}
 			<ul class="divide-y divide-base-300">
 				{#each data.entries as e (e.id)}
-					<li class="flex flex-col gap-1 px-3 py-2">
-						<div class="flex flex-wrap items-center gap-2 text-xs text-base-content/70">
-							<span class="badge badge-ghost badge-xs">{kindLabel(e.kind)}</span>
-							<span>{dateTime(e.ts)}</span>
-							{#if data.entries.length && e.userName}
-								<span>· {e.userName}</span>
-							{/if}
-							{#if e.schoolName}<span>· {e.schoolName}</span>{/if}
-							{#if e.page}<span class="font-mono">· {e.page}</span>{/if}
-							{#if !e.delivered}
-								<span class="badge badge-xs badge-warning" title={e.error ?? ''}
-									>{m.feedback_undelivered()}</span
-								>
-							{/if}
+					<li class="flex items-start gap-2 px-3 py-2">
+						<div class="flex min-w-0 flex-1 flex-col gap-1">
+							<div class="flex flex-wrap items-center gap-2 text-xs text-base-content/70">
+								<span class="badge badge-ghost badge-xs">{kindLabel(e.kind)}</span>
+								<span>{dateTime(e.ts)}</span>
+								{#if data.entries.length && e.userName}
+									<span>· {e.userName}</span>
+								{/if}
+								{#if e.schoolName}<span>· {e.schoolName}</span>{/if}
+								{#if e.page}<span class="font-mono">· {e.page}</span>{/if}
+								{#if !e.delivered}
+									<span class="badge badge-xs badge-warning" title={e.error ?? ''}
+										>{m.feedback_undelivered()}</span
+									>
+								{/if}
+							</div>
+							<p class="text-sm whitespace-pre-wrap">{e.message}</p>
 						</div>
-						<p class="text-sm whitespace-pre-wrap">{e.message}</p>
+						<form
+							method="POST"
+							action="?/delete"
+							class="shrink-0"
+							use:enhance={() =>
+								async ({ result, update }) => {
+									toasts.push(
+										result.type === 'success' ? 'success' : 'error',
+										result.type === 'success' ? m.feedback_deleted() : m.feedback_delete_failed()
+									);
+									await update();
+								}}
+						>
+							<input type="hidden" name="id" value={e.id} />
+							<button
+								type="submit"
+								class="btn btn-ghost text-error btn-xs"
+								aria-label={m.feedback_delete()}
+								title={m.feedback_delete()}
+								onclick={(event) => {
+									if (!confirm(m.feedback_delete_confirm())) event.preventDefault();
+								}}
+							>
+								<Trash2 class="size-4" aria-hidden="true" />
+							</button>
+						</form>
 					</li>
 				{/each}
 			</ul>

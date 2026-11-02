@@ -35,5 +35,9 @@
 	"feedback_telegram_invalid": "The bot token could not be verified. Check the token from @BotFather.",
 	"feedback_telegram_token_required": "A bot token is required.",
 	"feedback_telegram_chat_invalid": "The chat ID must be numeric (negative for groups) or an @channel handle.",
-	"feedback_telegram_forbidden": "Only a superadmin can change this setting."
+	"feedback_telegram_forbidden": "Only a superadmin can change this setting.",
+	"feedback_delete": "Delete",
+	"feedback_delete_confirm": "Delete this feedback entry?",
+	"feedback_deleted": "Feedback deleted.",
+	"feedback_delete_failed": "Could not delete the feedback; try again."
 }

@@ -35,5 +35,9 @@
 	"feedback_telegram_invalid": "Bot token'ı doğrulanamadı. @BotFather'dan aldığın token'ı kontrol et.",
 	"feedback_telegram_token_required": "Bot token gerekli.",
 	"feedback_telegram_chat_invalid": "Chat ID sayısal olmalı (gruplar için eksi işaretli) ya da @kanal adı olmalı.",
-	"feedback_telegram_forbidden": "Bu ayarı yalnızca süper yönetici değiştirebilir."
+	"feedback_telegram_forbidden": "Bu ayarı yalnızca süper yönetici değiştirebilir.",
+	"feedback_delete": "Sil",
+	"feedback_delete_confirm": "Bu geri bildirimi silmek istediğine emin misin?",
+	"feedback_deleted": "Geri bildirim silindi.",
+	"feedback_delete_failed": "Geri bildirim silinemedi; tekrar dene."
 }
