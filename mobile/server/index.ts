@@ -325,6 +325,15 @@ async function listDevices(scope: Scope, url: URL) {
 		.leftJoin(schema.room, eq(schema.room.id, schema.device.roomId))
 		.where(where);
 
+	// Same natural order as the console: online boards first, classes 9-12, then the rest.
+	const classLabel = dsql`case
+		when ${schema.device.name} ~ '^[0-9]' then ${schema.device.name}
+		else coalesce(${schema.room.name}, ${schema.device.name})
+	end`;
+	const classNumber = dsql`coalesce((regexp_match(${classLabel}, '^([0-9]{1,3})'))[1]::int, 0)`;
+	const classRank = dsql`case when ${classNumber} between 9 and 12 then ${classNumber} else 100 end`;
+	const statusRank = dsql`case when ${schema.device.status} = 'online' then 0 else 1 end`;
+
 	const items = await db
 		.select({
 			id: schema.device.id,
@@ -347,7 +356,7 @@ async function listDevices(scope: Scope, url: URL) {
 		.innerJoin(schema.school, eq(schema.school.id, schema.device.schoolId))
 		.leftJoin(schema.room, eq(schema.room.id, schema.device.roomId))
 		.where(where)
-		.orderBy(asc(schema.school.name), asc(schema.device.name))
+		.orderBy(statusRank, classRank, asc(schema.device.name), asc(schema.device.id))
 		.limit(PAGE_SIZE)
 		.offset((page - 1) * PAGE_SIZE);
 

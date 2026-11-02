@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +74,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import tr.edu.tebesir.mobile.AppViewModel
 import tr.edu.tebesir.mobile.remote.VncSession
 
@@ -114,6 +117,8 @@ fun NativeRemoteDesktop(
 	var fullscreen by remember { mutableStateOf(false) }
 	var typed by remember { mutableStateOf("") }
 	var autoStarted by remember { mutableStateOf(false) }
+	// Touch lock: stops the panel at the board from fighting the remote pointer.
+	var touchLocked by remember { mutableStateOf(false) }
 	val focus = remember { FocusRequester() }
 	val keyboard = LocalSoftwareKeyboardController.current
 
@@ -178,18 +183,32 @@ fun NativeRemoteDesktop(
 		)
 	}
 
+	// The session is over: give the panel back (a forgotten switch must not lock a classroom).
+	fun releaseTouch() {
+		if (!touchLocked) return
+		touchLocked = false
+		vm.sendCommand(deviceId, "touch_unlock") { }
+	}
+
 	fun stop() {
 		session?.close()
 		session = null
 		phase = RemotePhase.Ended
 		status = "Oturum kapandı"
 		image = null
+		releaseTouch()
+	}
+
+	fun setTouchLock(on: Boolean) {
+		touchLocked = on
+		vm.sendCommand(deviceId, if (on) "touch_lock" else "touch_unlock") { }
 	}
 
 	DisposableEffect(Unit) {
 		onDispose {
 			session?.close()
 			session = null
+			releaseTouch()
 		}
 	}
 
@@ -235,6 +254,21 @@ fun NativeRemoteDesktop(
 					WebToggle("Yalnızca izle", viewOnly, !sessionViewOnly) {
 						viewOnly = it
 						session?.setViewOnly(it)
+					}
+					WebToggle("Dokunmatiği kilitle", touchLocked, phase == RemotePhase.Connected) {
+						setTouchLock(it)
+					}
+					WebButton("Bildirim gönder", Icons.Filled.Notifications) {
+						vm.sendCommand(
+							deviceId,
+							"message",
+							buildJsonObject {
+								put("title", JsonPrimitive("Uzaktan destek"))
+								put("body", JsonPrimitive("Uzaktan destek bağlandı"))
+								put("style", JsonPrimitive("toast"))
+								put("durationSec", JsonPrimitive(10))
+							}
+						) { }
 					}
 					WebButton(
 						"Ctrl+Alt+Del",

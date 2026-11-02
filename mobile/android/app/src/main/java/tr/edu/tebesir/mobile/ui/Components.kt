@@ -76,6 +76,8 @@ fun commandLabel(kind: String): String = when (kind) {
 	"shutdown" -> "Kapat"
 	"lock_screen" -> "Ekranı kilitle"
 	"unlock_screen" -> "Ekran kilidini aç"
+	"touch_lock" -> "Dokunmatiği kilitle"
+	"touch_unlock" -> "Dokunmatik kilidini aç"
 	"message" -> "Ekrana mesaj"
 	"screenshot" -> "Ekran görüntüsü"
 	"set_volume" -> "Ses düzeyi"

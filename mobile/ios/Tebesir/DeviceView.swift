@@ -343,6 +343,12 @@ struct DeviceView: View {
 				quickAction("Ekran kilidini aç", "lock.open", p) {
 					Task { await model.sendCommand(deviceId: deviceId, kind: "unlock_screen") }
 				}
+				quickAction("Dokunmatiği kilitle", "hand.tap", p) {
+					Task { await model.sendCommand(deviceId: deviceId, kind: "touch_lock") }
+				}
+				quickAction("Dokunmatik kilidini aç", "hand.tap", p) {
+					Task { await model.sendCommand(deviceId: deviceId, kind: "touch_unlock") }
+				}
 				quickAction("Ses düzeyi", "speaker.wave.2", p) {
 					percentKind = "set_volume"
 					percentValue = Double(t?.volumePct ?? 50)

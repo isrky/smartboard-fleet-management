@@ -132,6 +132,8 @@ func commandLabel(_ kind: String) -> String {
 	case "shutdown": return "Kapat"
 	case "lock_screen": return "Ekranı kilitle"
 	case "unlock_screen": return "Kilidi aç"
+	case "touch_lock": return "Dokunmatiği kilitle"
+	case "touch_unlock": return "Dokunmatik kilidini aç"
 	case "message": return "Ekran mesajı"
 	case "screenshot": return "Ekran görüntüsü"
 	case "set_volume": return "Ses düzeyi"

@@ -9,6 +9,7 @@
 		ListChecks,
 		LogOut,
 		Menu,
+		MessageSquare,
 		Monitor,
 		Moon,
 		Package,
@@ -44,6 +45,7 @@
 			| '/alerts'
 			| '/enrollment'
 			| '/audit'
+			| '/feedback'
 			| '/settings';
 		label: () => string;
 		icon: Component;
@@ -80,6 +82,7 @@
 					show: data.permissions.enroll
 				},
 				{ href: '/audit', label: m.nav_audit, icon: History, show: data.permissions.audit },
+				{ href: '/feedback', label: m.nav_feedback, icon: MessageSquare },
 				{ href: '/settings', label: m.nav_settings, icon: Settings }
 			]
 		}

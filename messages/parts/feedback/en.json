@@ -1,0 +1,22 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"feedback_title": "Feedback",
+	"feedback_subtitle": "Report a bug, a gap or an idea; it goes straight to the support group on Telegram.",
+	"feedback_form_title": "New feedback",
+	"feedback_kind": "Kind",
+	"feedback_kind_bug": "Bug",
+	"feedback_kind_idea": "Idea",
+	"feedback_kind_other": "Other",
+	"feedback_message": "Message",
+	"feedback_message_placeholder": "What happened, on which screen, and what did you expect?",
+	"feedback_note": "Your name, school and the page you are on are sent along with the message.",
+	"feedback_send": "Send",
+	"feedback_sent": "Feedback sent, thank you.",
+	"feedback_sent_stored": "Saved. Telegram is not configured, so it was not relayed; an administrator can still see it.",
+	"feedback_error_message": "The message must be between 10 and 4000 characters.",
+	"feedback_error_generic": "Could not send the feedback, please try again.",
+	"feedback_recent": "Your recent feedback",
+	"feedback_empty": "You have not sent feedback yet.",
+	"feedback_undelivered": "not delivered",
+	"feedback_telegram_missing": "Telegram is not connected: feedback is stored but not relayed. Set TELEGRAM_BOT_TOKEN (plus a Telegram notification channel or FEEDBACK_TELEGRAM_CHAT_ID) on the server."
+}

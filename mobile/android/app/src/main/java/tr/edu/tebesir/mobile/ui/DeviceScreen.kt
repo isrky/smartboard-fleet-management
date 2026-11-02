@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.DoNotTouch
+import androidx.compose.material.icons.filled.FrontHand
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -518,6 +520,8 @@ private fun QuickActionsSection(
 		add(QuickAction("Ekrana mesaj", Icons.Filled.Message, onMessage))
 		add(QuickAction("Ekranı kilitle", Icons.Filled.Lock) { onCommand("lock_screen") })
 		add(QuickAction("Ekran kilidini aç", Icons.Filled.LockOpen) { onCommand("unlock_screen") })
+		add(QuickAction("Dokunmatiği kilitle", Icons.Filled.DoNotTouch) { onCommand("touch_lock") })
+		add(QuickAction("Dokunmatik kilidini aç", Icons.Filled.FrontHand) { onCommand("touch_unlock") })
 		add(QuickAction("Ses düzeyi", Icons.Filled.VolumeUp) { onPercent("set_volume") })
 		if (device.capabilities.contains("brightness")) {
 			add(QuickAction("Parlaklık", Icons.Filled.LightMode) { onPercent("set_brightness") })

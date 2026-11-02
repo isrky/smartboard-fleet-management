@@ -141,6 +141,8 @@ struct NativeRemoteDesktopView: View {
 	@State private var fullscreen = false
 	@State private var didAutoStart = false
 	@State private var typed = ""
+	// Touch lock: keeps the panel at the board from fighting the remote pointer.
+	@State private var touchLocked = false
 	@FocusState private var typing: Bool
 
 	private let qualityOptions = [
@@ -194,7 +196,13 @@ struct NativeRemoteDesktopView: View {
 			didAutoStart = true
 			await session.start(deviceId: deviceId, model: model, viewOnly: viewOnly, quality: quality)
 		}
-		.onDisappear { session.stop() }
+		.onDisappear {
+			if touchLocked {
+				touchLocked = false
+				Task { await model.sendCommand(deviceId: deviceId, kind: "touch_unlock") }
+			}
+			session.stop()
+		}
 	}
 
 	private func toolbar(_ p: Palette) -> some View {
@@ -205,6 +213,29 @@ struct NativeRemoteDesktopView: View {
 			if session.isLive {
 				WebToggle(label: "Yalnızca izle", checked: $viewOnly, enabled: !session.serverViewOnly)
 					.onChange(of: viewOnly) { _, value in session.setViewOnly(value) }
+				WebToggle(label: "Dokunmatiği kilitle", checked: $touchLocked, enabled: session.phase == .connected)
+					.onChange(of: touchLocked) { _, value in
+						Task {
+							await model.sendCommand(
+								deviceId: deviceId,
+								kind: value ? "touch_lock" : "touch_unlock"
+							)
+						}
+					}
+				WebButton(label: "Bildirim gönder", icon: "bell.badge") {
+					Task {
+						await model.sendCommand(
+							deviceId: deviceId,
+							kind: "message",
+							args: [
+								"title": .string("Uzaktan destek"),
+								"body": .string("Uzaktan destek bağlandı"),
+								"style": .string("toast"),
+								"durationSec": .number(10)
+							]
+						)
+					}
+				}
 				WebButton(label: "Ctrl+Alt+Del", icon: "keyboard", enabled: session.phase == .connected && !viewOnly) {
 					session.ctrlAltDel()
 				}

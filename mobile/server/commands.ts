@@ -15,6 +15,8 @@ export const commandTtl: Record<CommandKind, number> = {
 	shutdown: 30 * MIN,
 	lock_screen: 10 * MIN,
 	unlock_screen: 10 * MIN,
+	touch_lock: 30 * MIN,
+	touch_unlock: 30 * MIN,
 	message: 10 * MIN,
 	screenshot: 2 * MIN,
 	set_volume: 10 * MIN,

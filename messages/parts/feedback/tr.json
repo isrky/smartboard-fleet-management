@@ -1,0 +1,22 @@
+{
+	"$schema": "https://inlang.com/schema/inlang-message-format",
+	"feedback_title": "Geri bildirim",
+	"feedback_subtitle": "Hata, eksik ya da önerinizi yazın; doğrudan Telegram'daki destek grubuna düşer.",
+	"feedback_form_title": "Yeni geri bildirim",
+	"feedback_kind": "Tür",
+	"feedback_kind_bug": "Hata",
+	"feedback_kind_idea": "Öneri",
+	"feedback_kind_other": "Diğer",
+	"feedback_message": "Mesaj",
+	"feedback_message_placeholder": "Ne oldu, hangi ekranda oldu, ne bekliyordunuz?",
+	"feedback_note": "Mesajınla birlikte adın, okulun ve bulunduğun sayfa gönderilir.",
+	"feedback_send": "Gönder",
+	"feedback_sent": "Geri bildirim gönderildi, teşekkürler.",
+	"feedback_sent_stored": "Kaydedildi. Telegram bağlı olmadığı için iletilmedi; yönetici panelden görebilir.",
+	"feedback_error_message": "Mesaj en az 10, en fazla 4000 karakter olmalı.",
+	"feedback_error_generic": "Geri bildirim gönderilemedi, tekrar deneyin.",
+	"feedback_recent": "Son geri bildirimlerin",
+	"feedback_empty": "Henüz geri bildirim göndermedin.",
+	"feedback_undelivered": "iletilmedi",
+	"feedback_telegram_missing": "Telegram bağlı değil: geri bildirimler kaydediliyor ama sohbete düşmüyor. Sunucuda TELEGRAM_BOT_TOKEN (ve bir Telegram bildirim kanalı ya da FEEDBACK_TELEGRAM_CHAT_ID) tanımlanmalı."
+}
