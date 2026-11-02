@@ -108,6 +108,15 @@
 	// The terminal docks next to the screen instead of covering it, so both stay usable at once.
 	// noVNC resizes through a ResizeObserver on its own container, so the split rescales by itself.
 	let terminalOpen = $state(false);
+	let terminalPane = $state<HTMLDivElement>();
+
+	// Below the split breakpoint the terminal stacks under the board: bring it into view.
+	$effect(() => {
+		if (!terminalOpen || !terminalPane) return;
+		if (window.matchMedia('(max-width: 1023px)').matches) {
+			terminalPane.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		}
+	});
 	// Set when the retry budget runs out, so a returning network can revive the session.
 	let revive: { viewOnly: boolean; lost: string } | null = null;
 
@@ -772,7 +781,7 @@
 			</div>
 
 			{#if terminalOpen}
-				<div class="w-full min-w-0 lg:flex-1">
+				<div bind:this={terminalPane} class="w-full min-w-0 lg:flex-1">
 					<div class="mb-2 flex items-center justify-between gap-2">
 						<h2 class="text-sm font-semibold">{m.devices_tab_terminal()} · {deviceName}</h2>
 						<button

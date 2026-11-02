@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
@@ -165,7 +166,10 @@ export const actions: Actions = {
 		const typed = String(form.get('token') ?? '').trim();
 		const chatId = String(form.get('chatId') ?? '').trim();
 		const current = await savedTelegramConnection();
-		const token = typed || current.token || '';
+		// Keep the stored token when only the chat changes. A token from the server env is used
+		// for verification but never copied into the database.
+		const stored = typed || current.token || '';
+		const token = stored || (env.TELEGRAM_BOT_TOKEN?.trim() ?? '');
 
 		if (!token) return fail(400, { telegramError: 'token_required' });
 		if (!/^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(chatId)) {
@@ -175,7 +179,7 @@ export const actions: Actions = {
 		const bot = await verifyBotToken(token);
 		if (!bot.ok) return fail(400, { telegramError: 'invalid_token', telegramDetail: bot.error });
 
-		await saveTelegramConnection({ token, chatId, bot: bot.username });
+		await saveTelegramConnection({ token: stored, chatId, bot: bot.username });
 		await audit(event, 'feedback.telegram', undefined, { chatId, bot: bot.username });
 		return { telegramSaved: true };
 	},
