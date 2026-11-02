@@ -1,6 +1,6 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
-import { audit } from '$lib/server/audit';
+
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
 import { auditLog, school } from '$lib/server/db/schema';
@@ -31,7 +31,7 @@ type Details = {
  * Feedback lives in the audit log: it is an event with a school, an author and a timestamp, and
  * reusing that table means no extra migration and the same school scoping as everything else.
  */
-export const load: PageServerLoad = async ({ locals, cookies }) => {
+export const load: PageServerLoad = async ({ locals }) => {
 	const scope = authorize(locals, 'view');
 	const isAdmin = scope.role === 'superadmin';
 	const rows = await db
@@ -58,9 +58,7 @@ export const load: PageServerLoad = async ({ locals, cookies }) => {
 			return {
 				id: r.id,
 				ts: r.ts,
-				kind: (feedbackKinds.includes(d.kind as FeedbackKind)
-					? d.kind
-					: 'other') as FeedbackKind,
+				kind: (feedbackKinds.includes(d.kind as FeedbackKind) ? d.kind : 'other') as FeedbackKind,
 				message: d.message ?? '',
 				page: d.page ?? null,
 				userName: d.userName ?? r.userName ?? null,

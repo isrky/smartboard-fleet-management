@@ -48,7 +48,11 @@
 		</div>
 	{:else if form && 'error' in form}
 		<div role="alert" class="alert alert-soft alert-error">
-			<span>{form.error === 'invalid_message' ? m.feedback_error_message() : m.feedback_error_generic()}</span>
+			<span
+				>{form.error === 'invalid_message'
+					? m.feedback_error_message()
+					: m.feedback_error_generic()}</span
+			>
 		</div>
 	{/if}
 
@@ -96,8 +100,7 @@
 					rows="6"
 					maxlength="4000"
 					bind:value={message}
-					placeholder={m.feedback_message_placeholder()}
-				></textarea>
+					placeholder={m.feedback_message_placeholder()}></textarea>
 				<span class="self-end font-mono text-xs text-base-content/60">{message.length}/4000</span>
 			</label>
 
@@ -132,12 +135,12 @@
 							{#if e.schoolName}<span>· {e.schoolName}</span>{/if}
 							{#if e.page}<span class="font-mono">· {e.page}</span>{/if}
 							{#if !e.delivered}
-								<span class="badge badge-warning badge-xs" title={e.error ?? ''}
+								<span class="badge badge-xs badge-warning" title={e.error ?? ''}
 									>{m.feedback_undelivered()}</span
 								>
 							{/if}
 						</div>
-						<p class="whitespace-pre-wrap text-sm">{e.message}</p>
+						<p class="text-sm whitespace-pre-wrap">{e.message}</p>
 					</li>
 				{/each}
 			</ul>
