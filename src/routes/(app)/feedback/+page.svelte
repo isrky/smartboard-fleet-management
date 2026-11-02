@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
-	import { MessageSquare, Send } from '@lucide/svelte';
+	import { Bot, MessageSquare, Send } from '@lucide/svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { dateTime } from '$lib/format';
 	import PageHeader from '$lib/components/PageHeader.svelte';
@@ -29,12 +29,107 @@
 				? m.feedback_kind_idea()
 				: m.feedback_kind_other();
 	}
+
+	function telegramErrorText(code: unknown) {
+		switch (code) {
+			case 'invalid_token':
+				return m.feedback_telegram_invalid();
+			case 'invalid_chat':
+				return m.feedback_telegram_chat_invalid();
+			case 'token_required':
+				return m.feedback_telegram_token_required();
+			case 'forbidden':
+				return m.feedback_telegram_forbidden();
+			default:
+				return m.feedback_error_generic();
+		}
+	}
 </script>
 
 <svelte:head><title>{m.feedback_title()} · {m.app_name()}</title></svelte:head>
 
 <div class="flex flex-col gap-4">
 	<PageHeader title={m.feedback_title()} subtitle={m.feedback_subtitle()} />
+
+	{#if data.telegram}
+		<section class="rounded-box border border-base-300" aria-labelledby="fb-telegram">
+			<h2
+				id="fb-telegram"
+				class="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm font-semibold"
+			>
+				<Bot class="size-4" aria-hidden="true" />{m.feedback_telegram_title()}
+			</h2>
+			<div class="flex flex-col gap-3 p-3">
+				{#if data.telegram.source}
+					<div class="flex flex-wrap items-center gap-2 text-sm">
+						<span class="badge badge-sm badge-success">{m.feedback_telegram_connected()}</span>
+						{#if data.telegram.bot}
+							<span class="font-mono">@{data.telegram.bot}</span>
+						{/if}
+						<span class="font-mono text-base-content/70">{data.telegram.chatId}</span>
+						<span class="badge badge-ghost badge-xs">
+							{data.telegram.source === 'settings'
+								? m.feedback_telegram_source_settings()
+								: m.feedback_telegram_source_env()}
+						</span>
+					</div>
+				{:else}
+					<p class="text-sm text-base-content/70">{m.feedback_telegram_hint()}</p>
+				{/if}
+
+				{#if form && 'telegramError' in form}
+					<div role="alert" class="alert alert-soft alert-error">
+						<span>
+							{telegramErrorText(form.telegramError)}{'telegramDetail' in form &&
+							form.telegramDetail
+								? ` (${form.telegramDetail})`
+								: ''}
+						</span>
+					</div>
+				{:else if form && 'telegramSaved' in form}
+					<div role="status" class="alert alert-soft alert-success">
+						<span>{m.feedback_telegram_saved()}</span>
+					</div>
+				{:else if form && 'telegramCleared' in form}
+					<div role="status" class="alert alert-soft alert-info">
+						<span>{m.feedback_telegram_cleared()}</span>
+					</div>
+				{/if}
+
+				<form method="POST" action="?/saveTelegram" class="flex flex-wrap items-end gap-2">
+					<label class="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+						<span class="text-xs text-base-content/70">{m.feedback_telegram_token()}</span>
+						<input
+							name="token"
+							type="password"
+							autocomplete="off"
+							class="input w-full font-mono input-sm"
+							placeholder={m.feedback_telegram_token_placeholder()}
+						/>
+					</label>
+					<label class="flex min-w-40 flex-1 flex-col gap-1 text-sm">
+						<span class="text-xs text-base-content/70">{m.feedback_telegram_chat()}</span>
+						<input
+							name="chatId"
+							class="input w-full font-mono input-sm"
+							value={data.telegram.chatId ?? ''}
+							placeholder="-1001234567890"
+						/>
+					</label>
+					<button type="submit" class="btn btn-primary btn-sm">{m.feedback_telegram_save()}</button>
+					{#if data.telegram.source === 'settings'}
+						<button
+							type="submit"
+							formaction="?/clearTelegram"
+							class="btn btn-ghost text-error btn-sm"
+						>
+							{m.feedback_telegram_clear()}
+						</button>
+					{/if}
+				</form>
+			</div>
+		</section>
+	{/if}
 
 	{#if !data.status.ready}
 		<div role="alert" class="alert alert-soft alert-warning">
@@ -66,7 +161,11 @@
 				sending = false;
 				if (result.type === 'success') {
 					message = '';
-					toasts.push('success', m.feedback_sent());
+					const delivered = (result.data as { delivered?: boolean } | undefined)?.delivered;
+					toasts.push(
+						delivered ? 'success' : 'info',
+						delivered ? m.feedback_sent() : m.feedback_sent_stored()
+					);
 				}
 				await update();
 			};

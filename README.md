@@ -144,7 +144,7 @@ CI builds it as `ghcr.io/isrky/smartboard-fleet-management/mobile:<sha>` and dep
 gateway; a release whose mobile API doesn't come up healthy is rolled back like the rest.
 
 The tunnel hostname above is what makes the API public; the container itself only binds
-`127.0.0.1:${MOBILE_API_PORT}`. The app defaults to `https://mobile-api.isrky.dev`; the login
+`127.0.0.1:${MOBILE_API_PORT}`. The app defaults to `https://tebesir-mobile.isrky.dev`; the login
 screen's **Sunucu** field overrides it on the device and persists the choice.
 
 ### Signed artifacts

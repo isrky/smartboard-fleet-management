@@ -1,13 +1,17 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { fail } from '@sveltejs/kit';
-
+import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
 import { auditLog, school } from '$lib/server/db/schema';
 import {
+	clearTelegramConnection,
 	feedbackKinds,
 	feedbackStatus,
+	saveTelegramConnection,
+	savedTelegramConnection,
 	sendFeedbackToTelegram,
+	verifyBotToken,
 	type FeedbackKind
 } from '$lib/server/feedback';
 import { authorize } from '$lib/server/rbac';
@@ -51,8 +55,11 @@ export const load: PageServerLoad = async ({ locals }) => {
 		.orderBy(desc(auditLog.ts))
 		.limit(isAdmin ? 50 : 20);
 
+	const status = await feedbackStatus();
 	return {
-		status: await feedbackStatus(),
+		status: { ready: status.ready, reason: status.reason },
+		// The token never leaves the server; only the bot handle and the chat are shown.
+		telegram: isAdmin ? { source: status.source, bot: status.bot, chatId: status.chatId } : null,
 		entries: rows.map((r) => {
 			const d = (r.details ?? {}) as Details;
 			return {
@@ -128,5 +135,37 @@ export const actions: Actions = {
 			.where(eq(auditLog.id, row.id));
 
 		return { ok: true, delivered: result.ok, error: result.ok ? null : result.error };
+	},
+
+	/** Superadmin: store the bot token/chat used for feedback delivery. */
+	saveTelegram: async (event) => {
+		const scope = authorize(event.locals, 'view');
+		if (scope.role !== 'superadmin') return fail(403, { telegramError: 'forbidden' });
+
+		const form = await event.request.formData();
+		const typed = String(form.get('token') ?? '').trim();
+		const chatId = String(form.get('chatId') ?? '').trim();
+		const current = await savedTelegramConnection();
+		const token = typed || current.token || '';
+
+		if (!token) return fail(400, { telegramError: 'token_required' });
+		if (!/^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(chatId)) {
+			return fail(400, { telegramError: 'invalid_chat' });
+		}
+
+		const bot = await verifyBotToken(token);
+		if (!bot.ok) return fail(400, { telegramError: 'invalid_token', telegramDetail: bot.error });
+
+		await saveTelegramConnection({ token, chatId, bot: bot.username });
+		await audit(event, 'feedback.telegram', undefined, { chatId, bot: bot.username });
+		return { telegramSaved: true };
+	},
+
+	clearTelegram: async (event) => {
+		const scope = authorize(event.locals, 'view');
+		if (scope.role !== 'superadmin') return fail(403, { telegramError: 'forbidden' });
+		await clearTelegramConnection();
+		await audit(event, 'feedback.telegram', undefined, { cleared: true });
+		return { telegramCleared: true };
 	}
 };

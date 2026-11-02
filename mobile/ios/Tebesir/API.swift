@@ -9,7 +9,7 @@ struct APIError: LocalizedError {
 /// API base URL. Release builds use the production mobile API host; the login screen can override
 /// it on the device and the choice is persisted in UserDefaults.
 enum ServerConfig {
-	static let defaultBaseURL = "https://mobile-api.isrky.dev"
+	static let defaultBaseURL = "https://tebesir-mobile.isrky.dev"
 	private static let key = "mobile.api.url"
 
 	static var baseURLString: String {

@@ -105,7 +105,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
       MOBILE_HOST: 0.0.0.0
       MOBILE_PORT: 8790
-      MOBILE_ORIGIN: ${MOBILE_ORIGIN:-https://mobile-api.isrky.dev}
+      MOBILE_ORIGIN: ${MOBILE_ORIGIN:-https://tebesir-mobile.isrky.dev}
       WEB_ORIGIN: ${ORIGIN:-https://tebesir.isrky.dev}
       GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-wss://tebesir.isrky.dev}
     ports:

@@ -7,7 +7,7 @@ plugins {
 
 val mobileApiUrl = (project.findProperty("mobileApiUrl") as String?)
 	?: System.getenv("MOBILE_API_URL")
-	?: "https://mobile-api.isrky.dev"
+	?: "https://tebesir-mobile.isrky.dev"
 val releaseKeystore = rootProject.file("release.keystore")
 
 android {
