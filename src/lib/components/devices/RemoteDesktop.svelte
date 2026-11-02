@@ -16,6 +16,7 @@
 		PlugZap,
 		PointerOff,
 		ShieldAlert,
+		SquareTerminal,
 		Unplug
 	} from '@lucide/svelte';
 	import type RFB from '@novnc/novnc';
@@ -34,6 +35,7 @@
 		type QualityController,
 		type QualityMode
 	} from './rdQuality';
+	import TerminalTab from './TerminalTab.svelte';
 	import { explainTunnelClose as explain, isRetryableClose } from './tunnel';
 
 	let {
@@ -41,15 +43,19 @@
 		deviceName,
 		online,
 		hasVnc,
+		hasPty,
 		displayServer,
-		canRemote
+		canRemote,
+		canTerminal
 	}: {
 		deviceId: string;
 		deviceName: string;
 		online: boolean;
 		hasVnc: boolean;
+		hasPty: boolean;
 		displayServer: string | null;
 		canRemote: boolean;
+		canTerminal: boolean;
 	} = $props();
 
 	type Phase =
@@ -99,6 +105,8 @@
 	let touchLocked = $state(false);
 	let touchBusy = $state(false);
 	let notifyBusy = $state(false);
+	// The terminal opens as a modal on top of the session, so the remote screen stays connected.
+	let terminalOpen = $state(false);
 	// Set when the retry budget runs out, so a returning network can revive the session.
 	let revive: { viewOnly: boolean; lost: string } | null = null;
 
@@ -635,6 +643,17 @@
 						<BellRing class="size-4" aria-hidden="true" />
 						{m.devices_rd_notify()}
 					</button>
+					{#if canTerminal && hasPty}
+						<button
+							type="button"
+							class="btn btn-sm"
+							disabled={!online}
+							onclick={() => (terminalOpen = true)}
+						>
+							<SquareTerminal class="size-4" aria-hidden="true" />
+							{m.devices_term_start()}
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="btn btn-sm"
@@ -746,3 +765,30 @@
 		<p class="text-xs text-base-content/70">{m.devices_rd_notice({ id: deviceId.slice(0, 8) })}</p>
 	</div>
 {/if}
+
+{#if terminalOpen}
+	<div class="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/60 p-4">
+		<div
+			class="modal-box max-w-5xl"
+			role="dialog"
+			aria-modal="true"
+			aria-label={m.devices_tab_terminal()}
+		>
+			<div class="mb-2 flex items-center justify-between gap-2">
+				<h2 class="text-sm font-semibold">
+					{m.devices_tab_terminal()} · {deviceName}
+				</h2>
+				<button type="button" class="btn btn-ghost btn-sm" onclick={() => (terminalOpen = false)}>
+					{m.common_close()}
+				</button>
+			</div>
+			<TerminalTab {deviceId} {deviceName} {online} {hasPty} {canTerminal} />
+		</div>
+	</div>
+{/if}
+
+<svelte:window
+	onkeydown={(e) => {
+		if (e.key === 'Escape' && terminalOpen) terminalOpen = false;
+	}}
+/>

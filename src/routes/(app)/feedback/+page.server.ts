@@ -38,6 +38,8 @@ type Details = {
 export const load: PageServerLoad = async ({ locals }) => {
 	const scope = authorize(locals, 'view');
 	const isAdmin = scope.role === 'superadmin';
+	// Everyone, superadmins included, only sees their own submissions: the audit log is a
+	// privileged view of other people's messages, so it must never be reused as a feed.
 	const rows = await db
 		.select({
 			id: auditLog.id,
@@ -47,13 +49,9 @@ export const load: PageServerLoad = async ({ locals }) => {
 			schoolId: auditLog.schoolId
 		})
 		.from(auditLog)
-		.where(
-			isAdmin
-				? eq(auditLog.action, ACTION)
-				: and(eq(auditLog.action, ACTION), eq(auditLog.userId, scope.userId))
-		)
+		.where(and(eq(auditLog.action, ACTION), eq(auditLog.userId, scope.userId)))
 		.orderBy(desc(auditLog.ts))
-		.limit(isAdmin ? 50 : 20);
+		.limit(20);
 
 	const status = await feedbackStatus();
 	return {

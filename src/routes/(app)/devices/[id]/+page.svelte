@@ -282,8 +282,10 @@
 				deviceName={d.name}
 				{online}
 				hasVnc={d.capabilities.includes('vnc')}
+				hasPty={d.capabilities.includes('pty')}
 				displayServer={d.displayServer}
 				canRemote={data.permissions.remote && data.can.remote}
+				canTerminal={data.permissions.terminal && data.can.terminal}
 			/>
 		{:else if data.tab === 'terminal'}
 			<TerminalTab
