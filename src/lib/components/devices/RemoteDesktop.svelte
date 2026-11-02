@@ -105,7 +105,8 @@
 	let touchLocked = $state(false);
 	let touchBusy = $state(false);
 	let notifyBusy = $state(false);
-	// The terminal opens as a modal on top of the session, so the remote screen stays connected.
+	// The terminal docks next to the screen instead of covering it, so both stay usable at once.
+	// noVNC resizes through a ResizeObserver on its own container, so the split rescales by itself.
 	let terminalOpen = $state(false);
 	// Set when the retry budget runs out, so a returning network can revive the session.
 	let revive: { viewOnly: boolean; lost: string } | null = null;
@@ -737,58 +738,54 @@
 			</div>
 		{/if}
 
-		<!-- the board: a 16:9 frame with a chalk tray, like everywhere else in the console -->
-		<div bind:this={frame} class="bg-base-100">
-			<div
-				class="relative aspect-video w-full overflow-hidden rounded-sm border-4 border-base-content/70 bg-neutral"
-				aria-label={m.devices_rd_screen({ name: deviceName })}
-				role="region"
-				id="{uid}-screen"
-			>
-				<div bind:this={screen} class="absolute inset-0"></div>
-				{#if phase.name === 'reconnecting'}
+		<!-- Split view: the board on the left, the terminal docked on the right. -->
+		<div class="flex flex-col gap-3 lg:flex-row lg:items-start">
+			<div class={['w-full min-w-0', terminalOpen && 'lg:flex-1']}>
+				<!-- the board: a 16:9 frame with a chalk tray, like everywhere else in the console -->
+				<div bind:this={frame} class="bg-base-100">
 					<div
-						class="absolute inset-0 grid place-items-center bg-neutral/60 p-4 text-center text-sm text-neutral-content/80"
+						class="relative aspect-video w-full overflow-hidden rounded-sm border-4 border-base-content/70 bg-neutral"
+						aria-label={m.devices_rd_screen({ name: deviceName })}
+						role="region"
+						id="{uid}-screen"
 					>
-						<span class="loading loading-md loading-spinner" aria-hidden="true"></span>
+						<div bind:this={screen} class="absolute inset-0"></div>
+						{#if phase.name === 'reconnecting'}
+							<div
+								class="absolute inset-0 grid place-items-center bg-neutral/60 p-4 text-center text-sm text-neutral-content/80"
+							>
+								<span class="loading loading-md loading-spinner" aria-hidden="true"></span>
+							</div>
+						{:else if !active}
+							<div
+								class="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(135deg,transparent_0_8px,color-mix(in_oklch,var(--color-neutral-content)_10%,transparent)_8px_10px)] p-4 text-center text-sm text-neutral-content/80"
+							>
+								{online ? m.devices_rd_hint() : m.devices_rd_err_offline()}
+							</div>
+						{/if}
 					</div>
-				{:else if !active}
-					<div
-						class="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(135deg,transparent_0_8px,color-mix(in_oklch,var(--color-neutral-content)_10%,transparent)_8px_10px)] p-4 text-center text-sm text-neutral-content/80"
-					>
-						{online ? m.devices_rd_hint() : m.devices_rd_err_offline()}
-					</div>
-				{/if}
+					<div class="mx-auto h-1.5 w-3/4 rounded-b bg-base-content/25" aria-hidden="true"></div>
+				</div>
+				<p class="mt-1 text-xs text-base-content/70">
+					{m.devices_rd_notice({ id: deviceId.slice(0, 8) })}
+				</p>
 			</div>
-			<div class="mx-auto h-1.5 w-3/4 rounded-b bg-base-content/25" aria-hidden="true"></div>
+
+			{#if terminalOpen}
+				<div class="w-full min-w-0 lg:flex-1">
+					<div class="mb-2 flex items-center justify-between gap-2">
+						<h2 class="text-sm font-semibold">{m.devices_tab_terminal()} · {deviceName}</h2>
+						<button
+							type="button"
+							class="btn btn-ghost btn-sm"
+							onclick={() => (terminalOpen = false)}
+						>
+							{m.common_close()}
+						</button>
+					</div>
+					<TerminalTab {deviceId} {deviceName} {online} {hasPty} {canTerminal} autoStart />
+				</div>
+			{/if}
 		</div>
-		<p class="text-xs text-base-content/70">{m.devices_rd_notice({ id: deviceId.slice(0, 8) })}</p>
 	</div>
 {/if}
-
-{#if terminalOpen}
-	<div class="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/60 p-4">
-		<div
-			class="modal-box max-w-5xl"
-			role="dialog"
-			aria-modal="true"
-			aria-label={m.devices_tab_terminal()}
-		>
-			<div class="mb-2 flex items-center justify-between gap-2">
-				<h2 class="text-sm font-semibold">
-					{m.devices_tab_terminal()} · {deviceName}
-				</h2>
-				<button type="button" class="btn btn-ghost btn-sm" onclick={() => (terminalOpen = false)}>
-					{m.common_close()}
-				</button>
-			</div>
-			<TerminalTab {deviceId} {deviceName} {online} {hasPty} {canTerminal} />
-		</div>
-	</div>
-{/if}
-
-<svelte:window
-	onkeydown={(e) => {
-		if (e.key === 'Escape' && terminalOpen) terminalOpen = false;
-	}}
-/>

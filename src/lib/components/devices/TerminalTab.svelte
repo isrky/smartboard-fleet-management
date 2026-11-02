@@ -20,13 +20,16 @@
 		deviceName,
 		online,
 		hasPty,
-		canTerminal
+		canTerminal,
+		autoStart = false
 	}: {
 		deviceId: string;
 		deviceName: string;
 		online: boolean;
 		hasPty: boolean;
 		canTerminal: boolean;
+		/** Start the shell as soon as the component can (used by the split view). */
+		autoStart?: boolean;
 	} = $props();
 
 	type Phase =
@@ -39,7 +42,9 @@
 	let phase = $state<Phase>({ name: 'idle' });
 	let frame = $state<HTMLDivElement>();
 	let host = $state<HTMLDivElement>();
-	let term: Terminal | null = null;
+	// `$state.raw`: xterm's Terminal is a class instance and must not be proxied.
+	let term = $state.raw<Terminal | null>(null);
+	let startForm = $state<HTMLFormElement>();
 	let fit: FitAddon | null = null;
 	let ws: WebSocket | null = null;
 	let closeInfo: { code: number; reason: string } | null = null;
@@ -143,6 +148,17 @@
 		ws?.close(1000, 'user');
 	}
 
+	// The remote desktop's split view opens this component with autoStart: run the normal start
+	// form once xterm exists, so one click gets the user a shell. Never restarts a failed/ended
+	// session on its own.
+	$effect(() => {
+		if (!autoStart || phase.name !== 'idle') return;
+		if (!online || !hasPty || !canTerminal) return;
+		if (!term || !startForm) return;
+		const t = setTimeout(() => startForm?.requestSubmit(), 50);
+		return () => clearTimeout(t);
+	});
+
 	function fullscreen() {
 		if (document.fullscreenElement) document.exitFullscreen();
 		else frame?.requestFullscreen().catch(() => {});
@@ -213,6 +229,7 @@
 					</button>
 				{:else}
 					<form
+						bind:this={startForm}
 						method="POST"
 						action="?/terminal"
 						use:enhance={({ formData, cancel }) => {
