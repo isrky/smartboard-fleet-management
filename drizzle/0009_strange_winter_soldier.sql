@@ -1,4 +1,4 @@
-CREATE TABLE "deployment" (
+CREATE TABLE IF NOT EXISTS "deployment" (
 	"id" bigserial PRIMARY KEY NOT NULL,
 	"sha" text NOT NULL,
 	"previous_sha" text,
@@ -15,6 +15,6 @@ CREATE TABLE "deployment" (
 	"log_excerpt" text
 );
 --> statement-breakpoint
-CREATE INDEX "deployment_started_idx" ON "deployment" USING btree ("started_at");--> statement-breakpoint
-CREATE INDEX "deployment_sha_idx" ON "deployment" USING btree ("sha");--> statement-breakpoint
-CREATE UNIQUE INDEX "deployment_run_idx" ON "deployment" USING btree ("run_id");
+CREATE INDEX IF NOT EXISTS "deployment_started_idx" ON "deployment" USING btree ("started_at");--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS "deployment_sha_idx" ON "deployment" USING btree ("sha");--> statement-breakpoint
+CREATE UNIQUE INDEX IF NOT EXISTS "deployment_run_idx" ON "deployment" USING btree ("run_id");
