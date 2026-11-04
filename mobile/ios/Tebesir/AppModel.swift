@@ -62,14 +62,15 @@ final class AppModel {
 
 	private var api: APIClient { APIClient(token: token) }
 
-	private func handle(_ err: Error) {
+	/// `quiet` is for automatic refreshes: show no alert, but still sign out on 401.
+	private func handle(_ err: Error, quiet: Bool = false) {
 		if let apiError = err as? APIError {
 			if apiError.status == 401 {
 				signOut()
 				return
 			}
-			error = apiError.message
-		} else {
+			if !quiet { error = apiError.message }
+		} else if !quiet {
 			error = "Sunucuya ulaşılamadı"
 		}
 	}
@@ -141,8 +142,8 @@ final class AppModel {
 		schoolDetail = nil
 	}
 
-	func loadOverview() async {
-		do { overview = try await api.get("/api/v1/overview") } catch { handle(error) }
+	func loadOverview(quiet: Bool = false) async {
+		do { overview = try await api.get("/api/v1/overview") } catch { handle(error, quiet: quiet) }
 	}
 
 	func loadDevices(query: String = "", status: String = "", page: Int = 1) async {
@@ -160,20 +161,20 @@ final class AppModel {
 		do { devices = try await api.get(path) } catch { handle(error) }
 	}
 
-	func loadDevice(id: String, range: String = "6h") async {
+	func loadDevice(id: String, range: String = "6h", quiet: Bool = false) async {
 		currentDeviceId = id
 		currentRange = range
 		loading = true
 		defer { loading = false }
-		do { device = try await api.get("/api/v1/devices/\(id)?range=\(range)") } catch { handle(error) }
+		do { device = try await api.get("/api/v1/devices/\(id)?range=\(range)") } catch { handle(error, quiet: quiet) }
 	}
 
-	func loadAlerts(tab: String = "active", severity: String = "") async {
+	func loadAlerts(tab: String = "active", severity: String = "", quiet: Bool = false) async {
 		loading = true
 		defer { loading = false }
 		var parts = ["tab=\(tab)"]
 		if !severity.isEmpty { parts.append("severity=\(severity)") }
-		do { alerts = try await api.get("/api/v1/alerts?\(parts.joined(separator: "&"))") } catch { handle(error) }
+		do { alerts = try await api.get("/api/v1/alerts?\(parts.joined(separator: "&"))") } catch { handle(error, quiet: quiet) }
 	}
 
 	func acknowledge(_ ids: [String]) async {
@@ -311,12 +312,12 @@ final class AppModel {
 		liveRefresh = Task { [weak self] in
 			try? await Task.sleep(for: .milliseconds(900))
 			guard let self, !Task.isCancelled else { return }
-			await self.loadOverview()
+			await self.loadOverview(quiet: true)
 			if let deviceId, deviceId == self.currentDeviceId {
-				await self.loadDevice(id: deviceId, range: self.currentRange)
+				await self.loadDevice(id: deviceId, range: self.currentRange, quiet: true)
 			}
 			if !(self.alerts?.items ?? []).isEmpty {
-				await self.loadAlerts()
+				await self.loadAlerts(quiet: true)
 			}
 			self.liveRefresh = nil
 		}

@@ -165,8 +165,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 		}
 	}
 
-	private fun fail(err: Throwable) {
-		error = if (err is ApiException) err.message ?: "İstek başarısız" else "Sunucuya ulaşılamadı"
+	private fun fail(err: Throwable, quiet: Boolean = false) {
+		if (!quiet) {
+			error = if (err is ApiException) err.message ?: "İstek başarısız" else "Sunucuya ulaşılamadı"
+		}
+		// Expired sessions still end, even when the failure came from a background refresh.
 		if (err is ApiException && err.code == 401) signOut()
 	}
 
@@ -247,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 			overviewLoading = true
 			runCatching { api.get<Overview>("/api/v1/overview") }
 				.onSuccess { overview = it }
-				.onFailure { if (!quiet) fail(it) }
+				.onFailure { fail(it, quiet) }
 			overviewLoading = false
 		}
 	}
@@ -274,7 +277,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 			deviceLoading = true
 			runCatching { api.get<DeviceDetail>("/api/v1/devices/$id?range=$range") }
 				.onSuccess { deviceDetail = it }
-				.onFailure { if (!quiet) fail(it) }
+				.onFailure { fail(it, quiet) }
 			deviceLoading = false
 		}
 	}
@@ -288,7 +291,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 			}
 			runCatching { api.get<AlertsResponse>("/api/v1/alerts?${params.joinToString("&")}") }
 				.onSuccess { alerts = it }
-				.onFailure { if (!quiet) fail(it) }
+				.onFailure { fail(it, quiet) }
 			alertsLoading = false
 		}
 	}
