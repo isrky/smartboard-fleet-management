@@ -302,9 +302,12 @@ final class AppModel {
 	}
 
 	private func scheduleLiveRefresh(_ payload: Substring) {
+		// Coalesce a burst without starving the refresh: with a busy fleet the events arrive
+		// faster than 900 ms, and cancelling/re-arming on every one meant the screen never
+		// refreshed at all.
+		guard liveRefresh == nil else { return }
 		let data = Data(payload.utf8)
 		let deviceId = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["deviceId"] as? String
-		liveRefresh?.cancel()
 		liveRefresh = Task { [weak self] in
 			try? await Task.sleep(for: .milliseconds(900))
 			guard let self, !Task.isCancelled else { return }
@@ -315,6 +318,7 @@ final class AppModel {
 			if !(self.alerts?.items ?? []).isEmpty {
 				await self.loadAlerts()
 			}
+			self.liveRefresh = nil
 		}
 	}
 

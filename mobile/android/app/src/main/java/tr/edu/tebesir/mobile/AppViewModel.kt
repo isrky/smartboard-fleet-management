@@ -527,7 +527,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 	}
 
 	private fun scheduleLiveRefresh(deviceId: String?) {
-		liveRefresh?.cancel()
+		// Coalesce a burst without starving the refresh: a busy fleet emits events faster than
+		// 900 ms, and cancelling/re-arming on each one meant the screen never refreshed.
+		if (liveRefresh?.isActive == true) return
 		liveRefresh = viewModelScope.launch {
 			delay(900)
 			loadOverview(quiet = true)
