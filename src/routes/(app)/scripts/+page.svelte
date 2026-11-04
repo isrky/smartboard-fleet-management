@@ -124,6 +124,9 @@
 								{#if s.description}
 									<p class="line-clamp-1 text-xs text-base-content/70">{s.description}</p>
 								{/if}
+								<span class="badge badge-ghost badge-xs">
+									{s.schoolName ?? m.scripts_school_global()}
+								</span>
 							</td>
 							<td><span class="badge badge-ghost font-mono badge-sm">{s.interpreter}</span></td>
 							<td class="text-right font-mono tabular-nums">v{s.version}</td>

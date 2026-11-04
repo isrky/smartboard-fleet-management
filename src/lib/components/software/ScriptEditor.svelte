@@ -9,6 +9,8 @@
 
 	type Script = {
 		id: string;
+		schoolId?: string | null;
+		schoolName?: string | null;
 		name: string;
 		description: string | null;
 		interpreter: 'bash' | 'python3';
@@ -26,12 +28,19 @@
 		script = null,
 		fingerprint,
 		canEdit,
-		onrun
+		onrun,
+		schools = [],
+		initialSchoolId = '',
+		allowGlobal = false
 	}: {
 		script?: Script | null;
 		fingerprint: string;
 		canEdit: boolean;
 		onrun?: () => void;
+		/** Create form: selectable schools and whether a shared script is allowed. */
+		schools?: { id: string; name: string }[];
+		initialSchoolId?: string;
+		allowGlobal?: boolean;
 	} = $props();
 
 	const uid = $props.id();
@@ -54,6 +63,8 @@
 	let interpreter = $state<'bash' | 'python3'>(initial.interpreter);
 	let timeoutSec = $state(initial.timeoutSec);
 	let body = $state(initial.body);
+	// svelte-ignore state_referenced_locally
+	let school = $state(initialSchoolId || script?.schoolId || '');
 	let saving = $state(false);
 	let errorText = $state<string | null>(null);
 	let form = $state<HTMLFormElement>();
@@ -87,6 +98,10 @@
 				return m.scripts_err_body();
 			case 'body_size':
 				return m.scripts_err_body_size();
+			case 'school':
+				return m.scripts_err_school();
+			case 'forbidden':
+				return m.scripts_err_forbidden();
 			default:
 				return m.scripts_err_interpreter();
 		}
@@ -157,6 +172,25 @@
 	<aside class="flex min-w-0 flex-col gap-3">
 		<fieldset class="fieldset" disabled={!canEdit}>
 			<legend class="fieldset-legend">{m.scripts_details()}</legend>
+			{#if !script && schools.length > 0}
+				<label class="label" for="{uid}-school">{m.scripts_school()}</label>
+				<select
+					id="{uid}-school"
+					name="schoolId"
+					class="select w-full select-sm"
+					bind:value={school}
+				>
+					{#if allowGlobal}<option value="">{m.scripts_school_global()}</option>{/if}
+					{#each schools as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+				</select>
+			{:else if script}
+				<p class="mb-2 flex items-center gap-2 text-xs text-base-content/70">
+					<span>{m.scripts_school()}:</span>
+					<span class="badge badge-ghost badge-sm"
+						>{script.schoolName ?? m.scripts_school_global()}</span
+					>
+				</p>
+			{/if}
 			<label class="label" for="{uid}-name">{m.scripts_name()}</label>
 			<input
 				id="{uid}-name"

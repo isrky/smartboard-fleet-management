@@ -1183,9 +1183,15 @@ function scriptSigned(row: { body: string; sha256: string; signature: string }) 
 async function scriptsList(scope: Scope) {
 	if (!can(scope, 'manage_scripts') && !can(scope, 'manage_software'))
 		throw new HttpError(403, 'Forbidden');
+	const visible =
+		scope.schoolIds === null
+			? undefined
+			: or(isNull(schema.script.schoolId), inArray(schema.script.schoolId, scope.schoolIds));
 	const rows = await db
 		.select({
 			id: schema.script.id,
+			schoolId: schema.script.schoolId,
+			schoolName: schema.school.name,
 			name: schema.script.name,
 			description: schema.script.description,
 			interpreter: schema.script.interpreter,
@@ -1198,12 +1204,16 @@ async function scriptsList(scope: Scope) {
 			updatedBy: schema.script.updatedBy
 		})
 		.from(schema.script)
+		.leftJoin(schema.school, eq(schema.school.id, schema.script.schoolId))
+		.where(visible)
 		.orderBy(asc(schema.script.name));
 	return rows.map(({ body, sha256, signature, ...row }) => ({
 		...row,
 		lines: body.split('\n').length - (body.endsWith('\n') ? 1 : 0),
 		signed: scriptSigned({ body, sha256, signature }),
-		canEdit: scope.role === 'superadmin' || row.updatedBy === scope.userId
+		canEdit:
+			scope.role === 'superadmin' ||
+			(row.schoolId !== null && !!scope.schoolIds?.includes(row.schoolId))
 	}));
 }
 
@@ -1212,10 +1222,19 @@ async function scriptDetail(scope: Scope, scriptId: string) {
 		throw new HttpError(403, 'Forbidden');
 	const [row] = await db.select().from(schema.script).where(eq(schema.script.id, scriptId));
 	if (!row) throw new HttpError(404, 'Not found');
+	if (
+		scope.schoolIds !== null &&
+		row.schoolId !== null &&
+		!scope.schoolIds.includes(row.schoolId)
+	) {
+		throw new HttpError(404, 'Not found');
+	}
 	return {
 		...row,
 		signed: scriptSigned(row),
-		canEdit: scope.role === 'superadmin' || row.updatedBy === scope.userId
+		canEdit:
+			scope.role === 'superadmin' ||
+			(row.schoolId !== null && !!scope.schoolIds?.includes(row.schoolId))
 	};
 }
 

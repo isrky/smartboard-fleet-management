@@ -61,5 +61,9 @@
 	"scripts_err_interpreter": "Interpreter must be bash or python3.",
 	"scripts_err_timeout": "Timeout must be between 1 and 3600 seconds.",
 	"scripts_err_body": "The script cannot be empty.",
-	"scripts_err_body_size": "The script exceeds the 256 KiB limit."
+	"scripts_err_body_size": "The script exceeds the 256 KiB limit.",
+	"scripts_school": "School",
+	"scripts_school_global": "All schools",
+	"scripts_err_school": "Choose a school for this script.",
+	"scripts_err_forbidden": "You are not allowed to edit this script."
 }

@@ -12,13 +12,17 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const scope = authorize(locals, 'command');
-	const [scripts, targets] = await Promise.all([listScripts(), targetOptions(scope)]);
+	const [scripts, targets] = await Promise.all([
+		listScripts(scope.schoolIds),
+		targetOptions(scope)
+	]);
 	const isSuperadmin = scope.role === 'superadmin';
 	return {
-		// The library is shared, but only its author (or a superadmin) may change a script.
+		// School scripts are manageable by that school's admins; shared (school-less) scripts
+		// stay with superadmins.
 		scripts: scripts.map((s) => ({
 			...s,
-			canEdit: isSuperadmin || s.updatedById === scope.userId
+			canEdit: isSuperadmin || (s.schoolId != null && scope.schoolIds?.includes(s.schoolId))
 		})),
 		targets,
 		defaultSchoolId: selectedSchoolId(cookies, scope),
@@ -37,7 +41,7 @@ export const actions: Actions = {
 		if (n > 0) return fail(409, { seedError: 'not_empty' as const });
 		const created = [];
 		for (const s of starterScripts) {
-			const row = await createScript(s, scope.userId);
+			const row = await createScript(s, scope.userId, null);
 			created.push(row);
 			await audit(
 				event,

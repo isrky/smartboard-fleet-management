@@ -1,0 +1,2 @@
+ALTER TABLE "script" ADD COLUMN "school_id" uuid;--> statement-breakpoint
+ALTER TABLE "script" ADD CONSTRAINT "script_school_id_school_id_fk" FOREIGN KEY ("school_id") REFERENCES "public"."school"("id") ON DELETE cascade ON UPDATE no action;

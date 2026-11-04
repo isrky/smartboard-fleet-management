@@ -1,11 +1,19 @@
 // Creating commands and bulk jobs from the UI. Everything goes through the closed catalog.
 import { error } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { commandArgs, type CommandKind } from '$lib/protocol';
 import { sha256Hex } from './core/crypto';
 import { resolveTargets } from './core/targets';
 import { db } from './db';
-import { agentRelease, agentReleaseFile, command, job, script, type JobTarget } from './db/schema';
+import {
+	agentRelease,
+	agentReleaseFile,
+	command,
+	device,
+	job,
+	script,
+	type JobTarget
+} from './db/schema';
 import { control } from './realtime';
 import type { Scope } from './rbac';
 import { secrets } from './secrets';
@@ -92,6 +100,23 @@ export async function createCommands(
 
 	const deviceIds = await resolveTargets(db, opts.target, scope.schoolIds);
 	if (deviceIds.length === 0) error(400, 'No matching devices');
+
+	// A school's script may only run on that school's boards, even when the caller can
+	// command boards elsewhere (or a group spans schools).
+	if (opts.kind === 'run_script') {
+		const [s] = await db
+			.select({ schoolId: script.schoolId })
+			.from(script)
+			.where(eq(script.id, String(opts.args.scriptId)));
+		if (s?.schoolId) {
+			const [outside] = await db
+				.select({ id: device.id })
+				.from(device)
+				.where(and(inArray(device.id, deviceIds), ne(device.schoolId, s.schoolId)))
+				.limit(1);
+			if (outside) error(403, 'Script belongs to another school');
+		}
+	}
 
 	const isBulk = deviceIds.length > 1 || !opts.target.deviceIds || opts.target.deviceIds.length > 1;
 	const deadline = new Date(Date.now() + commandTtl[opts.kind]);

@@ -64,6 +64,20 @@
       "when": 1793360323600,
       "tag": "0008_puzzling_spot",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793362012565,
+      "tag": "0009_strange_winter_soldier",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1793788595981,
+      "tag": "0010_brief_bloodstorm",
+      "breakpoints": true
     }
   ]
 }

@@ -941,19 +941,54 @@ function signatureFor(body: string) {
 	return { sha256, signature: secrets.signer.signDigest(sha256) };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A superadmin may create a shared (null) script; school admins only for their schools. */
+async function resolveScriptSchool(scope: Scope, raw: unknown): Promise<string | null> {
+	const value = typeof raw === 'string' ? raw.trim() : '';
+	if (scope.schoolIds === null) {
+		if (!value) return null;
+		if (!UUID_RE.test(value)) fail(400, 'school');
+		const [row] = await db
+			.select({ id: schema.school.id })
+			.from(schema.school)
+			.where(eq(schema.school.id, value));
+		if (!row) fail(400, 'school');
+		return value;
+	}
+	const chosen = value || (scope.schoolIds.length === 1 ? scope.schoolIds[0] : '');
+	if (!chosen || !scope.schoolIds.includes(chosen)) fail(400, 'school');
+	return chosen;
+}
+
+function mayEditScript(scope: Scope, schoolId: string | null) {
+	return (
+		scope.role === 'superadmin' || (schoolId !== null && !!scope.schoolIds?.includes(schoolId))
+	);
+}
+
 async function createScript(scope: Scope, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
-	const value = checkScript(await body(req));
+	const input = await body(req);
+	const value = checkScript(input);
+	const schoolId = await resolveScriptSchool(scope, input.schoolId);
 	const signed = signatureFor(value.body);
 	const [row] = await db
 		.insert(schema.script)
-		.values({ ...value, ...signed, version: 1, updatedBy: scope.userId, updatedAt: new Date() })
+		.values({
+			...value,
+			schoolId,
+			...signed,
+			version: 1,
+			updatedBy: scope.userId,
+			updatedAt: new Date()
+		})
 		.returning({ id: schema.script.id, version: schema.script.version });
 	await audit(
 		scope,
 		clientIp(req),
 		'script.create',
-		{ type: 'script', id: row.id },
+		{ type: 'script', id: row.id, schoolId },
 		{ name: value.name, version: row.version, sha256: signed.sha256 }
 	);
 	return row;
@@ -962,11 +997,11 @@ async function createScript(scope: Scope, req: Request) {
 async function updateScript(scope: Scope, scriptId: string, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
 	const [existing] = await db
-		.select({ updatedBy: schema.script.updatedBy })
+		.select({ schoolId: schema.script.schoolId })
 		.from(schema.script)
 		.where(eq(schema.script.id, scriptId));
 	if (!existing) fail(404, 'Not found');
-	if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) fail(403, 'Forbidden');
+	if (!mayEditScript(scope, existing.schoolId)) fail(403, 'Forbidden');
 	const value = checkScript(await body(req));
 	const signed = signatureFor(value.body);
 	const [row] = await db
@@ -985,7 +1020,7 @@ async function updateScript(scope: Scope, scriptId: string, req: Request) {
 		scope,
 		clientIp(req),
 		'script.update',
-		{ type: 'script', id: row.id },
+		{ type: 'script', id: row.id, schoolId: existing.schoolId },
 		{ name: value.name, version: row.version, sha256: signed.sha256 }
 	);
 	return row;
@@ -994,11 +1029,11 @@ async function updateScript(scope: Scope, scriptId: string, req: Request) {
 async function deleteScript(scope: Scope, scriptId: string, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
 	const [existing] = await db
-		.select({ updatedBy: schema.script.updatedBy })
+		.select({ schoolId: schema.script.schoolId })
 		.from(schema.script)
 		.where(eq(schema.script.id, scriptId));
 	if (!existing) fail(404, 'Not found');
-	if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) fail(403, 'Forbidden');
+	if (!mayEditScript(scope, existing.schoolId)) fail(403, 'Forbidden');
 	const [row] = await db
 		.delete(schema.script)
 		.where(eq(schema.script.id, scriptId))
@@ -1008,7 +1043,7 @@ async function deleteScript(scope: Scope, scriptId: string, req: Request) {
 		scope,
 		clientIp(req),
 		'script.delete',
-		{ type: 'script', id: row.id },
+		{ type: 'script', id: row.id, schoolId: existing.schoolId },
 		{ name: row.name, version: row.version }
 	);
 	return row;

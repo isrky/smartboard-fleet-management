@@ -370,6 +370,8 @@ export const command = pgTable(
 
 export const script = pgTable('script', {
 	id: id(),
+	/** null = a shared/global script (superadmin); otherwise only that school may use it. */
+	schoolId: uuid('school_id').references(() => school.id, { onDelete: 'cascade' }),
 	name: text('name').notNull(),
 	description: text('description'),
 	interpreter: text('interpreter', { enum: ['bash', 'python3'] }).notNull(),
@@ -512,6 +514,62 @@ export const powerScheduleTable = pgTable('power_schedule', {
 	enabled: boolean('enabled').notNull().default(true),
 	createdAt: createdAt()
 });
+
+// ---------------------------------------------------------------------------
+// Console deploys
+// ---------------------------------------------------------------------------
+
+/** One phase of a deploy as shown in Settings → Deployments. */
+export const deployStepStatuses = ['running', 'ok', 'failed', 'skipped'] as const;
+export type DeployStepStatus = (typeof deployStepStatuses)[number];
+
+export type DeployStep = {
+	name: string;
+	status: DeployStepStatus;
+	/** ISO timestamp of the transition. */
+	at: string;
+	/** Wall time of the step, once it is no longer running. */
+	ms: number | null;
+	detail: string | null;
+};
+
+export const deployStatuses = ['running', 'success', 'failed', 'rolled_back', 'abandoned'] as const;
+export type DeployStatus = (typeof deployStatuses)[number];
+
+/**
+ * One row per CI/CD run of the console. Two writers, deliberately on different columns so they
+ * never read-modify-write each other:
+ *   ciSteps — GitHub Actions (.github/workflows/deploy.yml → POST /api/deploy/report)
+ *   steps   — the server's deploy/deploy.sh via scripts/deploy-report.ts
+ * Rows are matched by commit sha, because the SSH deploy key only ever carries a sha.
+ * Deploys are organisation-wide (no schoolId), so events stay superadmin-only.
+ */
+export const deployment = pgTable(
+	'deployment',
+	{
+		id: bigserial('id', { mode: 'number' }).primaryKey(),
+		sha: text('sha').notNull(),
+		previousSha: text('previous_sha'),
+		/** GitHub Actions run id; null for a deploy started by hand on the server. */
+		runId: text('run_id'),
+		runUrl: text('run_url'),
+		actor: text('actor'),
+		status: text('status').$type<DeployStatus>().notNull().default('running'),
+		startedAt: ts('started_at').notNull().defaultNow(),
+		finishedAt: ts('finished_at'),
+		backupPath: text('backup_path'),
+		rolledBackTo: text('rolled_back_to'),
+		ciSteps: jsonb('ci_steps').$type<DeployStep[]>().notNull(),
+		steps: jsonb('steps').$type<DeployStep[]>().notNull(),
+		/** Sanitised tail of deploy.log, failures only. */
+		logExcerpt: text('log_excerpt')
+	},
+	(t) => [
+		index('deployment_started_idx').on(t.startedAt),
+		index('deployment_sha_idx').on(t.sha),
+		uniqueIndex('deployment_run_idx').on(t.runId)
+	]
+);
 
 // ---------------------------------------------------------------------------
 // Audit

@@ -18,5 +18,11 @@
 		</ul>
 	</div>
 	<PageHeader title={m.scripts_new_title()} subtitle={m.scripts_new_subtitle()} />
-	<ScriptEditor fingerprint={data.fingerprint} canEdit={data.permissions.manageScripts} />
+	<ScriptEditor
+		fingerprint={data.fingerprint}
+		canEdit={data.permissions.manageScripts}
+		schools={data.schools}
+		initialSchoolId={data.defaultSchoolId}
+		allowGlobal={data.allowGlobal}
+	/>
 </div>

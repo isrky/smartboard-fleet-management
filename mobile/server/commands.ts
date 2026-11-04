@@ -1,6 +1,6 @@
 // Creating commands/jobs for the mobile API. Mirrors src/lib/server/commands.ts without the
 // SvelteKit-only modules.
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, ne } from 'drizzle-orm';
 import { commandArgs, type CommandKind } from '../../src/lib/protocol';
 import type { JobTarget } from '../../src/lib/server/db/schema';
 import { resolveTargets } from '../../src/lib/server/core/targets';
@@ -88,6 +88,22 @@ export async function createCommands(
 
 	const deviceIds = await resolveTargets(db, opts.target, scope.schoolIds);
 	if (deviceIds.length === 0) throw new HttpError(400, 'No matching devices');
+
+	// A school's script may only run on that school's boards.
+	if (opts.kind === 'run_script') {
+		const [s] = await db
+			.select({ schoolId: schema.script.schoolId })
+			.from(schema.script)
+			.where(eq(schema.script.id, String(opts.args.scriptId)));
+		if (s?.schoolId) {
+			const [outside] = await db
+				.select({ id: schema.device.id })
+				.from(schema.device)
+				.where(and(inArray(schema.device.id, deviceIds), ne(schema.device.schoolId, s.schoolId)))
+				.limit(1);
+			if (outside) throw new HttpError(403, 'Script belongs to another school');
+		}
+	}
 
 	const isBulk = deviceIds.length > 1 || !opts.target.deviceIds || opts.target.deviceIds.length > 1;
 	const deadline = new Date(Date.now() + commandTtl[opts.kind]);
