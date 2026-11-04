@@ -961,6 +961,12 @@ async function createScript(scope: Scope, req: Request) {
 
 async function updateScript(scope: Scope, scriptId: string, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
+	const [existing] = await db
+		.select({ updatedBy: schema.script.updatedBy })
+		.from(schema.script)
+		.where(eq(schema.script.id, scriptId));
+	if (!existing) fail(404, 'Not found');
+	if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) fail(403, 'Forbidden');
 	const value = checkScript(await body(req));
 	const signed = signatureFor(value.body);
 	const [row] = await db
@@ -987,6 +993,12 @@ async function updateScript(scope: Scope, scriptId: string, req: Request) {
 
 async function deleteScript(scope: Scope, scriptId: string, req: Request) {
 	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
+	const [existing] = await db
+		.select({ updatedBy: schema.script.updatedBy })
+		.from(schema.script)
+		.where(eq(schema.script.id, scriptId));
+	if (!existing) fail(404, 'Not found');
+	if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) fail(403, 'Forbidden');
 	const [row] = await db
 		.delete(schema.script)
 		.where(eq(schema.script.id, scriptId))
@@ -1003,7 +1015,7 @@ async function deleteScript(scope: Scope, scriptId: string, req: Request) {
 }
 
 async function seedScripts(scope: Scope, req: Request) {
-	if (!can(scope, 'manage_scripts')) fail(403, 'Forbidden');
+	if (!can(scope, 'manage_scripts') || scope.role !== 'superadmin') fail(403, 'Forbidden');
 	const [{ n }] = await db.select({ n: count() }).from(schema.script);
 	if (Number(n) > 0) fail(409, 'not_empty');
 	const examples = [

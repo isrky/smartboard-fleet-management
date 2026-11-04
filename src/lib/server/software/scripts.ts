@@ -34,6 +34,7 @@ export async function listScripts() {
 			sha256: script.sha256,
 			signature: script.signature,
 			updatedAt: script.updatedAt,
+			updatedById: script.updatedBy,
 			updatedBy: user.name
 		})
 		.from(script)

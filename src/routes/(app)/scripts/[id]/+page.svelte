@@ -32,7 +32,7 @@
 		<ScriptEditor
 			script={data.script}
 			fingerprint={data.fingerprint}
-			canEdit={data.permissions.manageScripts}
+			canEdit={data.canEdit}
 			onrun={data.permissions.command ? () => runDlg?.open(data.script) : undefined}
 		/>
 	{/key}

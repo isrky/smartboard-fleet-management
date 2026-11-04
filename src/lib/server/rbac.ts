@@ -23,9 +23,13 @@ const matrix: Record<Role, Action[]> = {
 		'view',
 		'command',
 		'remote',
+		// Terminal and scripts are scoped to the admin's own schools: the shell/script runs on a
+		// board the admin already controls, and edit rights stay with the author (see scripts/*).
+		'terminal',
 		'enroll',
 		'manage_school',
 		'manage_software',
+		'manage_scripts',
 		'manage_alerts',
 		'audit'
 	],

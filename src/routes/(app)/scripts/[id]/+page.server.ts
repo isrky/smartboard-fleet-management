@@ -17,8 +17,10 @@ export const load: PageServerLoad = async ({ locals, params, cookies }) => {
 	if (!UUID.test(params.id)) error(404, 'Script not found');
 	const [s, targets] = await Promise.all([getScript(params.id), targetOptions(scope)]);
 	if (!s) error(404, 'Script not found');
+	const canEdit = scope.role === 'superadmin' || s.updatedBy === scope.userId;
 	return {
 		script: s,
+		canEdit,
 		targets,
 		defaultSchoolId: selectedSchoolId(cookies, scope),
 		fingerprint: signerFingerprint()
@@ -29,6 +31,11 @@ export const actions: Actions = {
 	save: async (event) => {
 		const scope = authorize(event.locals, 'manage_scripts');
 		if (!UUID.test(event.params.id)) error(404, 'Script not found');
+		const existing = await getScript(event.params.id);
+		if (!existing) error(404, 'Script not found');
+		if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) {
+			return fail(403, { scriptError: 'forbidden' });
+		}
 		const parsed = parseScriptForm(await event.request.formData());
 		if (!parsed.ok) return fail(400, { scriptError: parsed.error });
 		const row = await updateScript(event.params.id, parsed.value, scope.userId);
@@ -49,8 +56,13 @@ export const actions: Actions = {
 	},
 
 	delete: async (event) => {
-		authorize(event.locals, 'manage_scripts');
+		const scope = authorize(event.locals, 'manage_scripts');
 		if (!UUID.test(event.params.id)) error(404, 'Script not found');
+		const existing = await getScript(event.params.id);
+		if (!existing) error(404, 'Script not found');
+		if (scope.role !== 'superadmin' && existing.updatedBy !== scope.userId) {
+			return fail(403, { scriptError: 'forbidden' });
+		}
 		const [row] = await db
 			.delete(script)
 			.where(eq(script.id, event.params.id))

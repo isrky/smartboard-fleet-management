@@ -65,7 +65,7 @@
 				<h2 id="scripts-empty-title" class="font-semibold">{m.scripts_empty_title()}</h2>
 				<p class="max-w-prose text-sm text-base-content/70">{m.scripts_empty_body()}</p>
 			</div>
-			{#if data.permissions.manageScripts}
+			{#if data.permissions.manageScripts && data.canSeed}
 				<ul class="[list-style-type:disc] ps-5 text-sm">
 					<li>{m.scripts_example_cache()}</li>
 					<li>{m.scripts_example_lightdm()}</li>

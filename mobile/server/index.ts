@@ -1202,7 +1202,8 @@ async function scriptsList(scope: Scope) {
 	return rows.map(({ body, sha256, signature, ...row }) => ({
 		...row,
 		lines: body.split('\n').length - (body.endsWith('\n') ? 1 : 0),
-		signed: scriptSigned({ body, sha256, signature })
+		signed: scriptSigned({ body, sha256, signature }),
+		canEdit: scope.role === 'superadmin' || row.updatedBy === scope.userId
 	}));
 }
 
@@ -1211,7 +1212,11 @@ async function scriptDetail(scope: Scope, scriptId: string) {
 		throw new HttpError(403, 'Forbidden');
 	const [row] = await db.select().from(schema.script).where(eq(schema.script.id, scriptId));
 	if (!row) throw new HttpError(404, 'Not found');
-	return { ...row, signed: scriptSigned(row) };
+	return {
+		...row,
+		signed: scriptSigned(row),
+		canEdit: scope.role === 'superadmin' || row.updatedBy === scope.userId
+	};
 }
 
 async function auditList(scope: Scope, url: URL) {

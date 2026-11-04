@@ -13,11 +13,18 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ locals, cookies }) => {
 	const scope = authorize(locals, 'command');
 	const [scripts, targets] = await Promise.all([listScripts(), targetOptions(scope)]);
+	const isSuperadmin = scope.role === 'superadmin';
 	return {
-		scripts,
+		// The library is shared, but only its author (or a superadmin) may change a script.
+		scripts: scripts.map((s) => ({
+			...s,
+			canEdit: isSuperadmin || s.updatedById === scope.userId
+		})),
 		targets,
 		defaultSchoolId: selectedSchoolId(cookies, scope),
-		fingerprint: signerFingerprint()
+		fingerprint: signerFingerprint(),
+		// Starter scripts go into the shared library, so only a superadmin seeds them.
+		canSeed: isSuperadmin
 	};
 };
 
@@ -25,6 +32,7 @@ export const actions: Actions = {
 	/** Adds the starter scripts, only while the library is still empty. */
 	seedExamples: async (event) => {
 		const scope = authorize(event.locals, 'manage_scripts');
+		if (scope.role !== 'superadmin') return fail(403, { seedError: 'forbidden' as const });
 		const [{ n }] = await db.select({ n: count() }).from(script);
 		if (n > 0) return fail(409, { seedError: 'not_empty' as const });
 		const created = [];
