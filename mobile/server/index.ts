@@ -318,8 +318,19 @@ async function listDevices(scope: Scope, url: URL) {
 			: undefined
 	);
 
-	const [total] = await db
-		.select({ n: count() })
+	// Counts for the whole filtered set, not just this page: the list is paginated, so adding up
+	// the visible rows made the app's strip disagree with the console (and with itself).
+	const [counts] = await db
+		.select({
+			total: count(),
+			online: dsql<number>`count(*) filter (where ${schema.device.status} = 'online')`,
+			offline: dsql<number>`count(*) filter (where ${schema.device.status} = 'offline')`,
+			inUse: dsql<number>`count(*) filter (where ${schema.device.status} = 'online' and coalesce(${schema.device.telemetry}->>'activeUser', '') <> '')`,
+			updates: dsql<number>`count(*) filter (where ${schema.device.upgradableCount} > 0)`,
+			pendingUpdates: dsql<number>`coalesce(sum(${schema.device.upgradableCount}), 0)`,
+			diskHigh: dsql<number>`count(*) filter (where coalesce((${schema.device.telemetry}->>'diskPct')::numeric, 0) >= 90)`,
+			openAlerts: dsql<number>`coalesce(sum(${OPEN_ALERTS}), 0)`
+		})
 		.from(schema.device)
 		.innerJoin(schema.school, eq(schema.school.id, schema.device.schoolId))
 		.leftJoin(schema.room, eq(schema.room.id, schema.device.roomId))
@@ -360,9 +371,22 @@ async function listDevices(scope: Scope, url: URL) {
 		.limit(PAGE_SIZE)
 		.offset((page - 1) * PAGE_SIZE);
 
+	const numbers = Object.fromEntries(
+		Object.entries(counts ?? {}).map(([key, value]) => [key, Number(value ?? 0)])
+	);
 	return {
 		items: items.map((d) => ({ ...d, openAlerts: Number(d.openAlerts) })),
-		total: Number(total?.n ?? 0),
+		total: numbers.total ?? 0,
+		counts: {
+			total: numbers.total ?? 0,
+			online: numbers.online ?? 0,
+			offline: numbers.offline ?? 0,
+			inUse: numbers.inUse ?? 0,
+			updates: numbers.updates ?? 0,
+			pendingUpdates: numbers.pendingUpdates ?? 0,
+			diskHigh: numbers.diskHigh ?? 0,
+			openAlerts: numbers.openAlerts ?? 0
+		},
 		page,
 		pageSize: PAGE_SIZE
 	};

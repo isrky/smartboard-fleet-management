@@ -52,12 +52,14 @@ fun BoardsScreen(vm: AppViewModel, onDevice: (String) -> Unit, onEnroll: () -> U
 	}
 
 	val items = vm.devices.items
-	val online = items.count { it.online }
-	val offline = items.count { !it.online }
-	val inUse = items.count { it.online && !it.telemetry?.activeUser.isNullOrBlank() }
-	val updateBoards = items.count { it.upgradableCount > 0 }
-	val updatePackages = items.sumOf { it.upgradableCount }
-	val alerts = items.sumOf { it.openAlerts }
+	val counts = vm.devices.counts
+	// The list is paginated; these counters must describe the whole filtered set.
+	val online = counts?.online ?: items.count { it.online }
+	val offline = counts?.offline ?: items.count { !it.online }
+	val inUse = counts?.inUse ?: items.count { it.online && !it.telemetry?.activeUser.isNullOrBlank() }
+	val updateBoards = counts?.updates ?: items.count { it.upgradableCount > 0 }
+	val updatePackages = counts?.pendingUpdates ?: items.sumOf { it.upgradableCount }
+	val alerts = counts?.openAlerts ?: items.sumOf { it.openAlerts }
 
 	LazyColumn(
 		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -76,7 +78,7 @@ fun BoardsScreen(vm: AppViewModel, onDevice: (String) -> Unit, onEnroll: () -> U
 		item {
 			WebStatusStrip(
 				listOf(
-					WebStatusCell("Tahta", vm.devices.total.toString(), large = true),
+					WebStatusCell("Tahta", (counts?.total ?: vm.devices.total).toString(), large = true),
 					WebStatusCell("Çevrimiçi", online.toString(), large = true, tint = palette.success, dot = true),
 					WebStatusCell("Çevrimdışı", offline.toString(), large = true, tint = palette.error, dot = true),
 					WebStatusCell("Derste kullanımda", inUse.toString(), large = true),

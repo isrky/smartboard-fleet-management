@@ -41,7 +41,7 @@ struct BoardsView: View {
 						: nil
 				)
 
-				WebStatusStrip(cells: stripCells(items, total: total, p))
+				WebStatusStrip(cells: stripCells(items, total: total, counts: model.devices?.counts, p))
 
 				FlowRow(spacing: 8) {
 					WebField("Tahta ara") {
@@ -121,15 +121,24 @@ struct BoardsView: View {
 		await model.loadDevices(query: query, status: status, page: current)
 	}
 
-	private func stripCells(_ items: [DeviceSummary], total: Int, _ p: Palette) -> [WebStatusCell] {
-		let online = items.filter(\.online).count
-		let inUse = items.filter { $0.online && $0.telemetry?.activeUser != nil }.count
-		let updates = items.reduce(0) { $0 + ($1.upgradableCount ?? 0) }
-		let diskHigh = items.filter { ($0.telemetry?.diskPct ?? 0) >= 90 }.count
+	private func stripCells(
+		_ items: [DeviceSummary],
+		total: Int,
+		counts: FleetCounts?,
+		_ p: Palette
+	) -> [WebStatusCell] {
+		// The API returns counts for the whole filtered set; adding up the page under-reports as
+		// soon as there is more than one page of boards.
+		let pageOnline = items.filter(\.online).count
+		let online = counts?.online ?? pageOnline
+		let offline = counts?.offline ?? max(0, items.count - pageOnline)
+		let inUse = counts?.inUse ?? items.filter { $0.online && $0.telemetry?.activeUser != nil }.count
+		let updates = counts?.updates ?? items.filter { ($0.upgradableCount ?? 0) > 0 }.count
+		let diskHigh = counts?.diskHigh ?? items.filter { ($0.telemetry?.diskPct ?? 0) >= 90 }.count
 		return [
-			WebStatusCell(label: "Tahta", value: "\(total)", large: true),
+			WebStatusCell(label: "Tahta", value: "\(counts?.total ?? total)", large: true),
 			WebStatusCell(label: "Çevrimiçi", value: "\(online)", large: true, tint: p.success),
-			WebStatusCell(label: "Çevrimdışı", value: "\(max(0, items.count - online))", large: true, tint: p.error),
+			WebStatusCell(label: "Çevrimdışı", value: "\(offline)", large: true, tint: p.error),
 			WebStatusCell(label: "Derste kullanımda", value: "\(inUse)", large: true),
 			WebStatusCell(label: "Güncelleme bekleyen", value: "\(updates)", large: true, tint: p.warning),
 			WebStatusCell(label: "Disk %90 üstü", value: "\(diskHigh)", large: true)

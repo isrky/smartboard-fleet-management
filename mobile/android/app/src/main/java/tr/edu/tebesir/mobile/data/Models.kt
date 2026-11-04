@@ -171,9 +171,22 @@ data class Overview(
 )
 
 @Serializable
+data class FleetCounts(
+	val total: Int = 0,
+	val online: Int = 0,
+	val offline: Int = 0,
+	val inUse: Int = 0,
+	val updates: Int = 0,
+	val pendingUpdates: Int = 0,
+	val diskHigh: Int = 0,
+	val openAlerts: Int = 0
+)
+
 data class DevicesResponse(
 	val items: List<DeviceSummary> = emptyList(),
 	val total: Int = 0,
+	// Counts for the whole filtered set; items only holds one page.
+	val counts: FleetCounts? = null,
 	val page: Int = 1,
 	val pageSize: Int = 40
 )

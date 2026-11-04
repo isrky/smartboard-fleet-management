@@ -127,8 +127,13 @@ private fun SessionLoadingScreen(vm: AppViewModel) {
 			vm.error?.let {
 				Text(it, color = palette.error, style = MaterialTheme.typography.bodySmall)
 			}
+			Text(
+				ApiConfig.baseUrl,
+				color = palette.baseContent.copy(alpha = 0.5f),
+				style = MaterialTheme.typography.labelSmall
+			)
 			Button(onClick = { vm.reloadMe() }) { Text("Tekrar dene") }
-			TextButton(onClick = { vm.signOut() }) { Text("Çıkış") }
+			TextButton(onClick = { vm.signOut() }) { Text("Çıkış (sunucuyu değiştir)") }
 		}
 	}
 }

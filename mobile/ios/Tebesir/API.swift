@@ -11,13 +11,26 @@ struct APIError: LocalizedError {
 enum ServerConfig {
 	static let defaultBaseURL = "https://tebesir-mobile.isrky.dev"
 	private static let key = "mobile.api.url"
+	/// The API used to live here. Installs that saved this address would keep failing after the
+	/// hostname move, so they are migrated on read.
+	private static let legacyHosts: Set<String> = ["mobile-api.isrky.dev"]
 
 	static var baseURLString: String {
-		normalize(UserDefaults.standard.string(forKey: key) ?? defaultBaseURL)
+		let stored = UserDefaults.standard.string(forKey: key)
+		let value = migrate(normalize(stored ?? defaultBaseURL))
+		if let stored, stored != value {
+			UserDefaults.standard.set(value, forKey: key)
+		}
+		return value
+	}
+
+	static func migrate(_ value: String) -> String {
+		guard let host = URL(string: value)?.host, legacyHosts.contains(host) else { return value }
+		return defaultBaseURL
 	}
 
 	static func save(_ value: String) {
-		UserDefaults.standard.set(normalize(value), forKey: key)
+		UserDefaults.standard.set(migrate(normalize(value)), forKey: key)
 	}
 
 	static func normalize(_ value: String) -> String {
@@ -69,7 +82,13 @@ struct APIClient {
 				let message = (try? JSONDecoder().decode(APIErrorBody.self, from: data).error) ?? "HTTP \(http.statusCode)"
 				throw APIError(status: http.statusCode, message: message)
 			}
-			return try decoder.decode(T.self, from: data)
+			do {
+				return try decoder.decode(T.self, from: data)
+			} catch {
+				// A model mismatch is not a network failure; say so and keep the details in the log.
+				print("API decode failed for \(path): \(error)")
+				throw APIError(status: http.statusCode, message: "Sunucu yanıtı okunamadı")
+			}
 		} catch let error as APIError {
 			throw error
 		} catch {

@@ -240,12 +240,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 		users = emptyList()
 	}
 
-	fun loadOverview() {
+	/// [quiet] is used by the live refresh loop: a background failure must not pop a snackbar on
+	/// every event. Errors from user-initiated loads still surface.
+	fun loadOverview(quiet: Boolean = false) {
 		viewModelScope.launch {
 			overviewLoading = true
 			runCatching { api.get<Overview>("/api/v1/overview") }
 				.onSuccess { overview = it }
-				.onFailure { fail(it) }
+				.onFailure { if (!quiet) fail(it) }
 			overviewLoading = false
 		}
 	}
@@ -265,19 +267,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 		}
 	}
 
-	fun loadDevice(id: String, range: String = "6h") {
+	fun loadDevice(id: String, range: String = "6h", quiet: Boolean = false) {
 		currentDeviceId = id
 		currentRange = range
 		viewModelScope.launch {
 			deviceLoading = true
 			runCatching { api.get<DeviceDetail>("/api/v1/devices/$id?range=$range") }
 				.onSuccess { deviceDetail = it }
-				.onFailure { fail(it) }
+				.onFailure { if (!quiet) fail(it) }
 			deviceLoading = false
 		}
 	}
 
-	fun loadAlerts(tab: String = "active", severity: String = "") {
+	fun loadAlerts(tab: String = "active", severity: String = "", quiet: Boolean = false) {
 		viewModelScope.launch {
 			alertsLoading = true
 			val params = buildList {
@@ -286,7 +288,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 			}
 			runCatching { api.get<AlertsResponse>("/api/v1/alerts?${params.joinToString("&")}") }
 				.onSuccess { alerts = it }
-				.onFailure { fail(it) }
+				.onFailure { if (!quiet) fail(it) }
 			alertsLoading = false
 		}
 	}
@@ -528,9 +530,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 		liveRefresh?.cancel()
 		liveRefresh = viewModelScope.launch {
 			delay(900)
-			loadOverview()
-			if (deviceId != null && deviceId == currentDeviceId) loadDevice(deviceId, currentRange)
-			if (alerts.items.isNotEmpty()) loadAlerts()
+			loadOverview(quiet = true)
+			if (deviceId != null && deviceId == currentDeviceId)
+				loadDevice(deviceId, currentRange, quiet = true)
+			if (alerts.items.isNotEmpty()) loadAlerts(quiet = true)
 		}
 	}
 

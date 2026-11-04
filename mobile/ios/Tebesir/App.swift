@@ -99,9 +99,12 @@ struct SessionLoadingView: View {
 			if let error = model.error {
 				Text(error).font(.caption).foregroundStyle(p.error).multilineTextAlignment(.center)
 			}
+			Text(ServerConfig.baseURLString)
+				.font(.caption2)
+				.foregroundStyle(p.baseContent.opacity(0.5))
 			Button("Tekrar dene") { Task { await model.bootstrap() } }
 				.buttonStyle(.borderedProminent)
-			Button("Çıkış") { model.signOut() }
+			Button("Çıkış (sunucuyu değiştir)") { model.signOut() }
 				.buttonStyle(.plain)
 				.foregroundStyle(p.baseContent.opacity(0.6))
 		}

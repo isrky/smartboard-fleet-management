@@ -160,9 +160,22 @@ struct Overview: Codable {
 	let recentJobs: [JobRow]?
 }
 
+struct FleetCounts: Codable {
+	let total: Int?
+	let online: Int?
+	let offline: Int?
+	let inUse: Int?
+	let updates: Int?
+	let pendingUpdates: Int?
+	let diskHigh: Int?
+	let openAlerts: Int?
+}
+
 struct DevicesResponse: Codable {
 	let items: [DeviceSummary]?
 	let total: Int?
+	/// Counts for the whole filtered set; `items` only holds one page.
+	let counts: FleetCounts?
 	let page: Int?
 	let pageSize: Int?
 }

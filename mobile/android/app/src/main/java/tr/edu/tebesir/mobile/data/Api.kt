@@ -1,6 +1,7 @@
 package tr.edu.tebesir.mobile.data
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -24,18 +25,29 @@ object ApiConfig {
 	private const val PREFS = "tebesir.mobile"
 	private const val KEY_URL = "api_url"
 
+	/// The API used to live here; installs that saved it must follow the hostname move.
+	private const val LEGACY_HOST = "mobile-api.isrky.dev"
+
 	var baseUrl: String = DEFAULT_BASE_URL
 		private set
 
 	fun load(context: Context) {
-		val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_URL, null)
-		baseUrl = normalize(saved ?: DEFAULT_BASE_URL)
+		val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+		val saved = prefs.getString(KEY_URL, null)
+		val migrated = migrate(normalize(saved ?: DEFAULT_BASE_URL))
+		baseUrl = migrated
+		if (saved != null && saved != migrated) {
+			prefs.edit().putString(KEY_URL, migrated).apply()
+		}
 	}
 
 	fun save(context: Context, value: String) {
-		baseUrl = normalize(value)
+		baseUrl = migrate(normalize(value))
 		context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_URL, baseUrl).apply()
 	}
+
+	fun migrate(value: String): String =
+		if (Uri.parse(value).host == LEGACY_HOST) DEFAULT_BASE_URL else value
 
 	fun normalize(value: String): String {
 		val trimmed = value.trim().trimEnd('/')
