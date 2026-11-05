@@ -231,6 +231,10 @@ final class AppModel {
 		do { jobDetail = try await api.get("/api/v1/jobs/\(id)") } catch { handle(error) }
 	}
 
+	func loadSchools() async {
+		do { schools = try await api.get("/api/v1/schools") } catch { handle(error) }
+	}
+
 	func loadMore() async {
 		loading = true
 		defer { loading = false }

@@ -76,6 +76,7 @@ struct ScriptsAdminView: View {
 										}
 										HStack(spacing: 8) {
 											WebBadge(text: script.interpreter ?? "bash", mono: true)
+											WebBadge(text: script.schoolName ?? "Tüm okullar")
 											Text("v\(script.version ?? 1)")
 												.font(.system(size: 11, design: .monospaced))
 											Text("\(script.lines ?? 0) satır · \(script.timeoutSec ?? 300) sn")
@@ -160,6 +161,7 @@ struct ScriptEditorView: View {
 	@State private var interpreter = "bash"
 	@State private var timeout = "300"
 	@State private var bodyText = "#!/bin/bash\n\n"
+	@State private var schoolId = ""
 	@State private var loaded = false
 	@State private var deleteOpen = false
 
@@ -167,6 +169,11 @@ struct ScriptEditorView: View {
 		let p = Palette.of(scheme)
 		let existing = model.scriptDetail
 		let current = existing?.id == scriptId ? existing : nil
+		let isGlobal = model.me?.canManageGlobal == true
+		let schoolOptions: [(String, String)] = isGlobal
+			? [("", "Tüm okullar")] + (model.schools?.schools ?? []).map { ($0.id, $0.name) }
+			: (model.me?.schools ?? []).map { ($0.id, $0.name) }
+		let canEdit = scriptId == nil || current?.canEdit != false
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
@@ -178,6 +185,15 @@ struct ScriptEditorView: View {
 
 				WebSection(title: "Ayrıntılar") {
 					VStack(alignment: .leading, spacing: 8) {
+						if scriptId == nil, !schoolOptions.isEmpty {
+							WebField("Okul") {
+								WebSelect(
+									options: schoolOptions.map { WebSelectOption(id: $0.0, label: $0.1) },
+									selection: $schoolId,
+									label: "Okul"
+								)
+							}
+						}
 						WebField("Ad") { TextField("ör. Yazıcı kuyruğunu temizle", text: $name).webInput() }
 						WebField("Açıklama") {
 							TextField("Ne yapar, ders sırasında çalıştırmak güvenli mi?", text: $description, axis: .vertical)
@@ -209,6 +225,12 @@ struct ScriptEditorView: View {
 						}
 					}
 					.padding(12)
+					.disabled(!canEdit)
+				}
+
+				if !canEdit {
+					WebNotice(text: "Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
+						.padding(.horizontal, 4)
 				}
 
 				WebSection(title: "Betik") {
@@ -221,6 +243,7 @@ struct ScriptEditorView: View {
 						.clipShape(RoundedRectangle(cornerRadius: 8))
 						.overlay(RoundedRectangle(cornerRadius: 8).stroke(p.base300, lineWidth: 1))
 						.padding(12)
+						.disabled(!canEdit)
 				}
 
 				if let existing, existing.id == scriptId {
@@ -230,6 +253,7 @@ struct ScriptEditorView: View {
 								("Sürüm", "v\(existing.version ?? 1)", true),
 								("Son güncelleme", Format.relative(existing.updatedAt), false),
 								("Güncelleyen", existing.updatedByName ?? "—", false),
+								("Okul", existing.schoolName ?? "Tüm okullar", false),
 								("İmza", existing.signed == true ? "Geçerli" : "Geçersiz", false)
 							])
 						}
@@ -238,8 +262,9 @@ struct ScriptEditorView: View {
 						.padding(.horizontal, 4)
 				}
 
-				FlowRow(spacing: 8) {
-					WebButton(
+				if canEdit {
+					FlowRow(spacing: 8) {
+						WebButton(
 						label: scriptId == nil
 							? "Oluştur ve imzala"
 							: "v\((current?.version ?? existing?.version ?? 1) + 1) olarak kaydet",
@@ -249,8 +274,9 @@ struct ScriptEditorView: View {
 					) {
 						save()
 					}
-					if scriptId != nil {
-						WebButton(label: "Sil", icon: "trash", tone: .danger) { deleteOpen = true }
+						if scriptId != nil {
+							WebButton(label: "Sil", icon: "trash", tone: .danger) { deleteOpen = true }
+						}
 					}
 				}
 			}
@@ -260,6 +286,12 @@ struct ScriptEditorView: View {
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
 		.task {
+			if scriptId == nil {
+				if model.me?.canManageGlobal == true, model.schools == nil { await model.loadSchools() }
+				if schoolId.isEmpty {
+					schoolId = model.me?.schools?.first?.id ?? model.schools?.schools?.first?.id ?? ""
+				}
+			}
 			if let scriptId, !loaded {
 				await model.loadScript(id: scriptId)
 				if let item = model.scriptDetail, item.id == scriptId {
@@ -287,6 +319,7 @@ struct ScriptEditorView: View {
 	private func save() {
 		Task {
 			let id = await model.saveScript(scriptId, [
+				"schoolId": schoolId,
 				"name": name,
 				"description": description,
 				"interpreter": interpreter,

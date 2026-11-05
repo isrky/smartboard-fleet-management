@@ -125,6 +125,7 @@ private fun ScriptAdminRow(script: ScriptRow, onClick: () -> Unit) {
 				}
 			}
 			WebBadge(script.interpreter, mono = true)
+			WebBadge(script.schoolName ?: "Tüm okullar")
 			if (script.signed) WebBadge("İmzalı", tone = palette.success) else WebBadge("İmza geçersiz", tone = palette.error)
 		}
 		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -155,6 +156,7 @@ fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onBack: () -> Unit) 
 	var interpreter by remember(scriptId) { mutableStateOf("bash") }
 	var timeout by remember(scriptId) { mutableStateOf("300") }
 	var body by remember(scriptId) { mutableStateOf("#!/bin/bash\n\n") }
+	var schoolId by remember(scriptId) { mutableStateOf("") }
 	var deleteOpen by remember { mutableStateOf(false) }
 	var loaded by remember(scriptId) { mutableStateOf(scriptId == null) }
 
@@ -170,7 +172,28 @@ fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onBack: () -> Unit) 
 			interpreter = s.interpreter
 			timeout = s.timeoutSec.toString()
 			body = s.body
+			schoolId = s.schoolId ?: ""
 			loaded = true
+		}
+	}
+
+	val isGlobal = vm.me?.canManageGlobal == true
+	val schoolOptions = buildList {
+		if (isGlobal) {
+			add("" to "Tüm okullar")
+			(vm.schools?.schools ?: emptyList()).forEach { add(it.id to it.name) }
+		} else {
+			(vm.me?.schools ?: emptyList()).forEach { add(it.id to it.name) }
+		}
+	}
+	val canEdit = scriptId == null || existing?.canEdit != false
+
+	LaunchedEffect(Unit) {
+		if (scriptId == null && isGlobal && vm.schools == null) vm.loadSchools()
+	}
+	LaunchedEffect(vm.schools, vm.me?.schools) {
+		if (scriptId == null && schoolId.isEmpty()) {
+			schoolId = vm.me?.schools?.firstOrNull()?.id ?: vm.schools?.schools?.firstOrNull()?.id ?: ""
 		}
 	}
 
@@ -193,33 +216,42 @@ fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onBack: () -> Unit) 
 		item {
 			WebSection("Betik") {
 				Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					if (!canEdit) {
+						WebNotice("Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
+					}
+					if (scriptId == null && schoolOptions.isNotEmpty()) {
+						FormChoice("Okul", schoolOptions, schoolId) { schoolId = it }
+					}
 					FormText("Ad", name, { name = it }, placeholder = "ör. Yazıcı kuyruğunu temizle")
 					FormText("Açıklama", description, { description = it }, placeholder = "Ne yapar, ders sırasında çalıştırmak güvenli mi?", singleLine = false, lines = 2)
 					FormChoice("Yorumlayıcı", listOf("bash" to "bash", "python3" to "python3"), interpreter) { interpreter = it }
 					FormNumber("Zaman aşımı (sn)", timeout, { timeout = it })
 					FormText("Betik", body, { body = it }, singleLine = false, lines = 16, monospace = true)
-					Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-						WebButton(
-							label = if (scriptId == null) "Oluştur ve imzala" else "Kaydet",
-							tone = WebTone.Primary,
-							enabled = name.isNotBlank() && body.isNotBlank() && !vm.busy,
-							onClick = {
-								vm.saveScript(
-									scriptId,
-									buildJsonObject {
-										put("name", name)
-										put("description", description)
-										put("interpreter", interpreter)
-										put("timeoutSec", timeout.toIntOrNull() ?: 300)
-										put("body", body)
-									}.toString()
-								) { id ->
-									if (scriptId == null && id.isNotBlank()) onBack()
+					if (canEdit) {
+						Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+							WebButton(
+								label = if (scriptId == null) "Oluştur ve imzala" else "Kaydet",
+								tone = WebTone.Primary,
+								enabled = name.isNotBlank() && body.isNotBlank() && !vm.busy,
+								onClick = {
+									vm.saveScript(
+										scriptId,
+										buildJsonObject {
+											if (scriptId == null) put("schoolId", schoolId)
+											put("name", name)
+											put("description", description)
+											put("interpreter", interpreter)
+											put("timeoutSec", timeout.toIntOrNull() ?: 300)
+											put("body", body)
+										}.toString()
+									) { id ->
+										if (scriptId == null && id.isNotBlank()) onBack()
+									}
 								}
+							)
+							if (scriptId != null) {
+								WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = { deleteOpen = true })
 							}
-						)
-						if (scriptId != null) {
-							WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = { deleteOpen = true })
 						}
 					}
 				}
@@ -229,6 +261,7 @@ fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onBack: () -> Unit) 
 		existing?.takeIf { it.id == scriptId }?.let { s ->
 			item {
 				WebSection("Ayrıntılar") {
+					WebKVRow("Okul", s.schoolName ?: "Tüm okullar")
 					WebKVRow("Sürüm", "v${s.version}", mono = true)
 					WebKVRow("Son değişiklik", relativeTime(s.updatedAt), mono = true)
 					WebKVRow("Güncelleyen", s.updatedByName ?: "—")

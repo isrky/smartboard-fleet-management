@@ -435,6 +435,8 @@ struct SoftwareResponse: Codable {
 
 struct ScriptRow: Codable, Identifiable {
 	let id: String
+	let schoolId: String?
+	let schoolName: String?
 	let name: String
 	let description: String?
 	let interpreter: String?
@@ -444,10 +446,13 @@ struct ScriptRow: Codable, Identifiable {
 	let updatedBy: String?
 	let lines: Int?
 	let signed: Bool?
+	let canEdit: Bool?
 }
 
 struct ScriptDetail: Codable {
 	let id: String
+	let schoolId: String?
+	let schoolName: String?
 	let name: String
 	let description: String?
 	let interpreter: String?
@@ -457,6 +462,7 @@ struct ScriptDetail: Codable {
 	let updatedAt: String?
 	let updatedByName: String?
 	let signed: Bool?
+	let canEdit: Bool?
 }
 
 struct AuditRow: Codable, Identifiable {

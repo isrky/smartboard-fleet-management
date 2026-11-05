@@ -440,6 +440,8 @@ data class SoftwareResponse(
 @Serializable
 data class ScriptRow(
 	val id: String = "",
+	val schoolId: String? = null,
+	val schoolName: String? = null,
 	val name: String = "",
 	val description: String? = null,
 	val interpreter: String = "bash",
@@ -448,12 +450,15 @@ data class ScriptRow(
 	val updatedAt: String? = null,
 	val updatedBy: String? = null,
 	val lines: Int = 0,
-	val signed: Boolean = false
+	val signed: Boolean = false,
+	val canEdit: Boolean = true
 )
 
 @Serializable
 data class ScriptDetail(
 	val id: String = "",
+	val schoolId: String? = null,
+	val schoolName: String? = null,
 	val name: String = "",
 	val description: String? = null,
 	val interpreter: String = "bash",
@@ -462,7 +467,8 @@ data class ScriptDetail(
 	val timeoutSec: Int = 300,
 	val updatedAt: String? = null,
 	val updatedByName: String? = null,
-	val signed: Boolean = false
+	val signed: Boolean = false,
+	val canEdit: Boolean = true
 )
 
 @Serializable

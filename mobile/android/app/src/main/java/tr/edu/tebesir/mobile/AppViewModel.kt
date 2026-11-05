@@ -391,6 +391,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 		}
 	}
 
+	fun loadSchools() {
+		viewModelScope.launch {
+			runCatching { api.get<SchoolsResponse>("/api/v1/schools") }
+				.onSuccess { schools = it }
+				.onFailure { fail(it) }
+		}
+	}
+
 	fun loadMore() {
 		viewModelScope.launch {
 			moreLoading = true
