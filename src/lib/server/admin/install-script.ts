@@ -27,14 +27,18 @@ die() { printf '\\n  ✘ %s\\n\\n' "$*" >&2; exit 1; }
 main() {
 	[ "$(id -u)" = 0 ] || die "Root gerekli / needs root: başına sudo ekleyin / prefix with sudo"
 
-	if command -v etap-agent >/dev/null 2>&1 && etap-agent status 2>/dev/null | grep -Eq '^enrolled: +yes'; then
-		if [ "\${FORCE:-0}" != 1 ]; then
+	status=$(etap-agent status 2>/dev/null || true)
+	if command -v etap-agent >/dev/null 2>&1 && printf '%s\n' "$status" | grep -Eq '^enrolled: +yes'; then
+		# A board revoked on the server still looks enrolled locally and its agent keeps
+		# retrying the dead token. A new code should repair that without manual FORCE.
+		if [ "\${FORCE:-0}" = 1 ] || printf '%s\n' "$status" | grep -qi 'revoked'; then
+			force=--force
+		else
 			say "Bu tahta zaten kayıtlı / already enrolled."
 			say "Yeniden kaydetmek için / to re-enroll:  sudo FORCE=1 sh kur.sh   (ya da / or  ... | sudo FORCE=1 sh)"
-			etap-agent status
+			printf '%s\n' "$status"
 			exit 0
 		fi
-		force=--force
 	else
 		force=
 	fi
