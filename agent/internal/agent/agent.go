@@ -231,6 +231,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	start(func(ctx context.Context) { _ = a.client.Run(ctx) })
 	start(a.telemetryLoop)
 	start(a.inventoryLoop)
+	start(a.screenshotToolLoop)
 	start(a.touchLoop)
 	start(a.sched.Run)
 	if !a.hooks.DisableWatchers {
@@ -244,6 +245,81 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // ---------------------------------------------------------------------------
 // conn.Handler
+
+// screenshotToolLoop keeps automatic previews silent: a board with only gnome-screenshot
+// would flash on every capture. scrot (X11) and grim (Wayland) are tiny and do the job;
+// ffmpeg is deliberately not installed because it is far larger for the same result.
+func (a *Agent) screenshotToolLoop(ctx context.Context) {
+	a.ensureScreenshotTool(ctx)
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			a.ensureScreenshotTool(ctx)
+		}
+	}
+}
+
+func (a *Agent) ensureScreenshotTool(ctx context.Context) {
+	marker := filepath.Join(a.cfg.StateDir, "screenshot-tool")
+	if b, err := os.ReadFile(marker); err == nil {
+		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b))); err == nil &&
+			time.Since(at) < 24*time.Hour {
+			return // attempted recently; do not hammer apt
+		}
+	}
+	has := func(names ...string) bool {
+		for _, n := range names {
+			if _, err := osexec.LookPath(n); err == nil {
+				return true
+			}
+		}
+		return false
+	}
+	display := session.DisplayServer(ctx)
+	var pkg string
+	switch display {
+	case "x11":
+		if has("scrot", "ffmpeg", "import") {
+			return
+		}
+		pkg = "scrot"
+	case "wayland":
+		if has("grim") {
+			return
+		}
+		pkg = "grim"
+	default:
+		return
+	}
+	_ = os.MkdirAll(a.cfg.StateDir, 0o755)
+	_ = os.WriteFile(marker, []byte(time.Now().Format(time.RFC3339)), 0o644)
+	a.log.Info("installing silent screenshot tool", "package", pkg, "display", display)
+	ictx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	run := func(args ...string) error {
+		cmd := osexec.CommandContext(ictx, "apt-get", args...)
+		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "APT_LISTCHANGES_FRONTEND=none")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			a.log.Warn("apt-get failed", "args", strings.Join(args, " "), "err", err, "output", strings.TrimSpace(string(out)))
+		}
+		return err
+	}
+	if err := run("install", "-y", "--no-install-recommends", pkg); err != nil {
+		// A stale package index is the common cause; refresh once and retry.
+		_ = run("update", "-qq")
+		if err := run("install", "-y", "--no-install-recommends", pkg); err != nil {
+			a.log.Warn("screenshot tool install failed", "package", pkg, "err", err)
+			return
+		}
+	}
+	a.log.Info("screenshot tool installed", "package", pkg)
+	a.sendInventoryDiff(ctx)
+}
 
 // OnConnected sends the initial inventory and telemetry.
 func (a *Agent) OnConnected(ctx context.Context, w *proto.Welcome) {
