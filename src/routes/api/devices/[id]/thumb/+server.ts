@@ -2,10 +2,41 @@
 //
 // Tiles ask for this once a second; the gateway throttles captures per board, so most requests
 // are answered from memory. A 204 means "nothing yet" and the tile keeps its current picture.
+import { and, eq, inArray } from 'drizzle-orm';
 import { env } from '$env/dynamic/private';
+import { db } from '$lib/server/db';
+import { devicePackage } from '$lib/server/db/schema';
 import { loadScopedDevice } from '$lib/server/devices/fleet';
 import { authorize, can } from '$lib/server/rbac';
 import type { RequestHandler } from './$types';
+
+/** Per-device answer to "can this board capture without flashing?" (inventory changes slowly). */
+const silentCache = new Map<string, { at: number; silent: boolean }>();
+const SILENT_TTL_MS = 10 * 60_000;
+
+async function canCaptureSilently(d: {
+	id: string;
+	displayServer: string | null;
+	capabilities: string[];
+}): Promise<boolean> {
+	if (d.capabilities.includes('screenshot_silent')) return true;
+	const cached = silentCache.get(d.id);
+	if (cached && Date.now() - cached.at < SILENT_TTL_MS) return cached.silent;
+	// ffmpeg/scrot/imagemagick grab X11 without any on-screen effect; grim does the same on
+	// Wayland. gnome-screenshot (the fallback) flashes, so it does not count.
+	const names =
+		d.displayServer === 'wayland'
+			? ['grim']
+			: ['ffmpeg', 'scrot', 'imagemagick', 'imagemagick-6.q16', 'imagemagick-7.q16'];
+	const [row] = await db
+		.select({ name: devicePackage.name })
+		.from(devicePackage)
+		.where(and(eq(devicePackage.deviceId, d.id), inArray(devicePackage.name, names)))
+		.limit(1);
+	const silent = !!row;
+	silentCache.set(d.id, { at: Date.now(), silent });
+	return silent;
+}
 
 /** Screens are as sensitive as a screenshot command, so viewing one needs command rights. */
 export const GET: RequestHandler = async ({ locals, params, url, request }) => {
@@ -14,11 +45,9 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	if (!can(scope, 'command', d.schoolId) || d.revokedAt) {
 		return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } });
 	}
-	// Automatic previews only run where the agent confirms a silent grabber. Otherwise the
-	// fallback is gnome-screenshot, whose flash is visible on the board.
-	if (!d.capabilities.includes('screenshot_silent')) {
-		return empty();
-	}
+	// Automatic previews only run where a silent grabber exists. Otherwise the fallback is
+	// gnome-screenshot, whose flash is visible on the board.
+	if (!(await canCaptureSilently(d))) return empty();
 
 	const base = (env.GATEWAY_INTERNAL_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 	const token = env.GATEWAY_INTERNAL_TOKEN || env.BETTER_AUTH_SECRET || '';

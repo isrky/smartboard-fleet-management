@@ -74,13 +74,9 @@
 	// Frames come straight from the gateway's memory, so polling never writes a command row.
 	let liveShot = $state<{ src: string; at: string | null } | null>(null);
 	let liveEtag = '';
-	// Preview only when the agent confirms a silent grabber (scrot/ffmpeg/import on X11,
-	// grim on Wayland). Otherwise gnome-screenshot would flash the board every 5 s.
-	const canPreview = $derived(
-		can.command &&
-			device.capabilities.includes('screenshot') &&
-			device.capabilities.includes('screenshot_silent')
-	);
+	// The thumb endpoint decides whether this board has a silent grabber; it answers 204 when
+	// capturing would flash the screen. Manual screenshots stay available either way.
+	const canPreview = $derived(can.command && device.capabilities.includes('screenshot'));
 
 	async function refreshLive() {
 		if (!canPreview) return;
