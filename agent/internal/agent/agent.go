@@ -360,8 +360,9 @@ func (a *Agent) setPowerSchedule(s *proto.PowerSchedule) error {
 	return nil
 }
 
-// Capabilities reports optional features available on this board.
-func Capabilities() []string {
+// Capabilities reports optional features available on this board. displayServer decides which
+// capture tools can actually be used, and therefore whether a capture is silent.
+func Capabilities(displayServer string) []string {
 	has := func(bins ...string) bool {
 		for _, b := range bins {
 			if _, err := osexec.LookPath(b); err == nil {
@@ -377,12 +378,18 @@ func Capabilities() []string {
 	if _, err := os.Stat(tunnel.Shell[0]); err == nil {
 		caps = append(caps, "pty")
 	}
-	if has("ffmpeg", "gnome-screenshot", "import", "scrot") {
+	if has("ffmpeg", "gnome-screenshot", "import", "scrot") || has("grim") {
 		caps = append(caps, "screenshot")
 	}
-	// grim grabs a Wayland compositor without any on-screen effect; the console uses this
-	// capability to decide whether automatic previews are safe.
-	if has("grim") {
+	// gnome-screenshot flashes the screen. Only advertise automatic previews when a silent
+	// grabber exists for the active display server: scrot/ffmpeg/import on X11, grim on Wayland.
+	silent := false
+	if displayServer == "wayland" {
+		silent = has("grim")
+	} else if displayServer == "x11" {
+		silent = has("scrot", "ffmpeg", "import")
+	}
+	if silent {
 		caps = append(caps, "screenshot_silent")
 	}
 	if bl, _ := filepath.Glob(exec.BacklightDir + "/*"); len(bl) > 0 || has("xrandr") {
@@ -409,14 +416,15 @@ func (a *Agent) hello() *proto.Hello {
 		pretty = "Linux"
 	}
 	boot, _ := sysinfo.BootTime()
+	ds := session.DisplayServer(ctx)
 	return &proto.Hello{
 		AgentVersion:  version.Version,
 		Hostname:      sysinfo.Hostname(),
 		OSPrettyName:  pretty,
 		EtapVersion:   inventory.EtapVersion(ctx, osr),
 		Kernel:        sysinfo.Kernel(),
-		DisplayServer: session.DisplayServer(ctx),
-		Capabilities:  Capabilities(),
+		DisplayServer: ds,
+		Capabilities:  Capabilities(ds),
 		BootTime:      boot.UnixMilli(),
 	}
 }

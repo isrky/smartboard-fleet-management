@@ -74,13 +74,12 @@
 	// Frames come straight from the gateway's memory, so polling never writes a command row.
 	let liveShot = $state<{ src: string; at: string | null } | null>(null);
 	let liveEtag = '';
-	// Wayland's fallback grabber flashes the board, so only preview there when the agent
-	// advertises a silent path (grim). X11 tools (ffmpeg, scrot, import) are silent.
-	const silentCapture = $derived(
-		device.displayServer !== 'wayland' || device.capabilities.includes('screenshot_silent')
-	);
+	// Preview only when the agent confirms a silent grabber (scrot/ffmpeg/import on X11,
+	// grim on Wayland). Otherwise gnome-screenshot would flash the board every 5 s.
 	const canPreview = $derived(
-		can.command && device.capabilities.includes('screenshot') && silentCapture
+		can.command &&
+			device.capabilities.includes('screenshot') &&
+			device.capabilities.includes('screenshot_silent')
 	);
 
 	async function refreshLive() {

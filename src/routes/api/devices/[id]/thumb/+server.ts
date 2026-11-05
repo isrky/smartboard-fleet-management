@@ -14,9 +14,9 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	if (!can(scope, 'command', d.schoolId) || d.revokedAt) {
 		return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } });
 	}
-	// On Wayland the only fallback grabber is gnome-screenshot, whose flash is visible on the
-	// board. Automatic previews therefore need an explicitly silent capture path.
-	if (d.displayServer === 'wayland' && !d.capabilities.includes('screenshot_silent')) {
+	// Automatic previews only run where the agent confirms a silent grabber. Otherwise the
+	// fallback is gnome-screenshot, whose flash is visible on the board.
+	if (!d.capabilities.includes('screenshot_silent')) {
 		return empty();
 	}
 
