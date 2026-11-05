@@ -74,7 +74,14 @@
 	// Frames come straight from the gateway's memory, so polling never writes a command row.
 	let liveShot = $state<{ src: string; at: string | null } | null>(null);
 	let liveEtag = '';
-	const canPreview = $derived(can.command && device.capabilities.includes('screenshot'));
+	// Wayland's fallback grabber flashes the board, so only preview there when the agent
+	// advertises a silent path (grim). X11 tools (ffmpeg, scrot, import) are silent.
+	const silentCapture = $derived(
+		device.displayServer !== 'wayland' || device.capabilities.includes('screenshot_silent')
+	);
+	const canPreview = $derived(
+		can.command && device.capabilities.includes('screenshot') && silentCapture
+	);
 
 	async function refreshLive() {
 		if (!canPreview) return;

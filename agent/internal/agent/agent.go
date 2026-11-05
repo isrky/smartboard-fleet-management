@@ -380,6 +380,11 @@ func Capabilities() []string {
 	if has("ffmpeg", "gnome-screenshot", "import", "scrot") {
 		caps = append(caps, "screenshot")
 	}
+	// grim grabs a Wayland compositor without any on-screen effect; the console uses this
+	// capability to decide whether automatic previews are safe.
+	if has("grim") {
+		caps = append(caps, "screenshot_silent")
+	}
 	if bl, _ := filepath.Glob(exec.BacklightDir + "/*"); len(bl) > 0 || has("xrandr") {
 		caps = append(caps, "brightness")
 	}

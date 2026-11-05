@@ -14,6 +14,11 @@ export const GET: RequestHandler = async ({ locals, params, url, request }) => {
 	if (!can(scope, 'command', d.schoolId) || d.revokedAt) {
 		return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } });
 	}
+	// On Wayland the only fallback grabber is gnome-screenshot, whose flash is visible on the
+	// board. Automatic previews therefore need an explicitly silent capture path.
+	if (d.displayServer === 'wayland' && !d.capabilities.includes('screenshot_silent')) {
+		return empty();
+	}
 
 	const base = (env.GATEWAY_INTERNAL_URL || 'http://127.0.0.1:8787').replace(/\/$/, '');
 	const token = env.GATEWAY_INTERNAL_TOKEN || env.BETTER_AUTH_SECRET || '';

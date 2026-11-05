@@ -25,6 +25,10 @@ recommends:
   - pulseaudio-utils
   - x11-xserver-utils
   - util-linux
+  # Silent screen grabs: scrot on X11, grim on Wayland. Without these the agent falls
+  # back to gnome-screenshot, which flashes the board on every automatic preview.
+  - scrot
+  - grim
 suggests:
   - gnome-screenshot
   - imagemagick

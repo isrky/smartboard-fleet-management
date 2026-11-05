@@ -483,6 +483,10 @@ func (e *Executor) screenshot(ctx context.Context, a *proto.ScreenshotArgs) Resu
 		{"import", "-window", "root", "png:" + file},
 		{"gnome-screenshot", "-f", file},
 	}
+	if s.Type == "wayland" {
+		// scrot/import are X11-only and gnome-screenshot flashes the board; grim is silent.
+		tools = append([][]string{{"grim", file}}, tools...)
+	}
 	for _, t := range tools {
 		if _, err := osexec.LookPath(t[0]); err != nil {
 			continue
@@ -532,6 +536,12 @@ func (e *Executor) thumb(
 			"import", "-window", "root", "-resize", fmt.Sprintf("%dx", t.Width),
 			"-quality", strconv.Itoa(t.Quality), "jpg:" + file,
 		},
+	}
+	if s.Type == "wayland" {
+		// grim is the only silent Wayland grabber; scale to half size for previews.
+		attempts = append([][]string{{
+			"grim", "-t", "jpeg", "-q", strconv.Itoa(t.Quality), "-s", "0.5", file,
+		}}, attempts...)
 	}
 	for _, args := range attempts {
 		if _, err := osexec.LookPath(args[0]); err != nil {
