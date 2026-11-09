@@ -1,5 +1,6 @@
 // Signed download for a pushed file. The board's agent has no console session, so the token
-// in the query string is the credential: it expires and is bound to the file id.
+// in the query string is the credential: it expires and is bound to the file id. The path
+// lives under /api/agent/ because that prefix is public in hooks.server.ts.
 import { error } from '@sveltejs/kit';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';

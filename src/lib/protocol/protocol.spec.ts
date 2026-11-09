@@ -61,7 +61,7 @@ describe('command args', () => {
 
 	it('validates pushed files and videos', () => {
 		const base = {
-			url: 'https://tebesir.isrky.dev/api/files/6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7/a.pdf',
+			url: 'https://tebesir.isrky.dev/api/agent/files/6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7/a.pdf',
 			sha256: 'a'.repeat(64),
 			signature: 'c2ln',
 			fileName: 'a.pdf',

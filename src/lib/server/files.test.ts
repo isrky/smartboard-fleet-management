@@ -38,7 +38,7 @@ describe('pushed file store', () => {
 	it('builds a URL the agent can fetch without a session', async () => {
 		const meta = await files.saveFile({ name: 'a b.pdf', bytes: new Uint8Array([9]) });
 		const url = new URL(files.fileUrl('https://tebesir.isrky.dev/', meta.id, meta.fileName));
-		expect(url.pathname).toBe(`/api/files/${meta.id}/a%20b.pdf`);
+		expect(url.pathname).toBe(`/api/agent/files/${meta.id}/a%20b.pdf`);
 		expect(files.verifyFileToken(meta.id, url.searchParams.get('token') ?? '')).toBe(true);
 	});
 

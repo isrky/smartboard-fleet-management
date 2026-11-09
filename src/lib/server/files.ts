@@ -106,7 +106,7 @@ export function verifyFileToken(id: string, token: string) {
 export function fileUrl(origin: string, id: string, fileName: string) {
 	const base = origin.replace(/\/$/, '');
 	const name = encodeURIComponent(safeFileName(fileName));
-	return `${base}/api/files/${id}/${name}?token=${encodeURIComponent(fileToken(id))}`;
+	return `${base}/api/agent/files/${id}/${name}?token=${encodeURIComponent(fileToken(id))}`;
 }
 
 const MIME: Record<string, string> = {
