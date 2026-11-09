@@ -71,6 +71,10 @@ describe('command args', () => {
 		expect(commandArgs.play_video.parse({ ...base, volume: 40 })).toMatchObject({ volume: 40 });
 		expect(() => commandArgs.push_file.parse({ ...base, sha256: 'nope' })).toThrow();
 		expect(() => commandArgs.play_video.parse({ ...base, volume: 101 })).toThrow();
+		const link = { url: 'https://ornek.okul/ders.mp4', loop: true, volume: 50 };
+		expect(commandArgs.play_video_url.parse(link)).toMatchObject({ loop: true, volume: 50 });
+		expect(() => commandArgs.play_video_url.parse({ ...link, url: 'ftp://x/y.mp4' })).toThrow();
+		expect(() => commandArgs.play_video_url.parse({ ...link, volume: 101 })).toThrow();
 	});
 });
 

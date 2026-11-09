@@ -20,6 +20,7 @@ export const commandKindLabel: Record<CommandKind, () => string> = {
 	collect_logs: m.cmd_kind_collect_logs,
 	push_file: m.cmd_kind_push_file,
 	play_video: m.cmd_kind_play_video,
+	play_video_url: m.cmd_kind_play_video_url,
 	wake_neighbor: m.cmd_kind_wake_neighbor,
 	agent_update: m.cmd_kind_agent_update,
 	set_power_schedule: m.cmd_kind_set_power_schedule

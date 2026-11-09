@@ -41,6 +41,7 @@ export const commandTtl: Record<CommandKind, number> = {
 	collect_logs: 30 * MIN,
 	push_file: 24 * HOUR,
 	play_video: 24 * HOUR,
+	play_video_url: 24 * HOUR,
 	wake_neighbor: 10 * MIN,
 	agent_update: 7 * 24 * HOUR,
 	set_power_schedule: 7 * 24 * HOUR
@@ -106,6 +107,13 @@ async function buildArgs(kind: CommandKind, input: Record<string, unknown>) {
 		return kind === 'push_file'
 			? { ...common, open: input.open === true }
 			: { ...common, loop: input.loop === true, volume: Number(input.volume ?? 80) };
+	}
+	if (kind === 'play_video_url') {
+		return {
+			url: String(input.url ?? '').trim(),
+			loop: input.loop === true,
+			volume: Number(input.volume ?? 80)
+		};
 	}
 	return input;
 }

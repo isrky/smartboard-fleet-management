@@ -198,6 +198,7 @@
 		{ kind: 'message', label: m.cmd_kind_message, icon: MessageSquare },
 		{ kind: 'push_file', label: m.cmd_kind_push_file, icon: Upload },
 		{ kind: 'play_video', label: m.cmd_kind_play_video, icon: Film },
+		{ kind: 'play_video_url', label: m.cmd_kind_play_video_url, icon: Film },
 		{ kind: 'lock_screen', label: m.cmd_kind_lock_screen, icon: Lock },
 		{ kind: 'reboot', label: m.cmd_kind_reboot, icon: RotateCw },
 		{ kind: 'shutdown', label: m.cmd_kind_shutdown, icon: Power },

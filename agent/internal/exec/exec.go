@@ -15,9 +15,11 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	osexec "os/exec"
 	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -137,6 +139,8 @@ func Timeout(kind string, args any) time.Duration {
 	case proto.KindPushFile, proto.KindPlayVideo:
 		// Files and videos can be a few hundred MB on a slow school uplink.
 		return 30 * time.Minute
+	case proto.KindPlayVideoURL:
+		return 60 * time.Second
 	}
 	return 30 * time.Second
 }
@@ -214,6 +218,8 @@ func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
 		return e.pushFile(ctx, args.(*proto.PushFileArgs))
 	case proto.KindPlayVideo:
 		return e.playVideo(ctx, args.(*proto.PlayVideoArgs))
+	case proto.KindPlayVideoURL:
+		return e.playVideoURL(ctx, args.(*proto.PlayVideoURLArgs))
 	case proto.KindWakeNeighbor:
 		out, err := SendWoL(ctx, args.(*proto.WakeNeighborArgs).MACs)
 		if err != nil {
@@ -957,6 +963,87 @@ func (e *Executor) playVideo(ctx context.Context, a *proto.PlayVideoArgs) Result
 		})
 	}
 	return fail("no video player found (mpv, vlc, ffplay or xdg-open)", "", nil)
+}
+
+// launchAlive starts a GUI program and reports an error when it exits within two seconds,
+// which is what a player does when it cannot decode the URL (wrong protocol, blocked host …).
+func launchAlive(s *session.Session, name string, args ...string) error {
+	cmd := s.Command(context.Background(), name, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return err
+		}
+		return errors.New("player exited immediately")
+	case <-time.After(2 * time.Second):
+		return nil
+	}
+}
+
+// looksLikeVideoURL is deliberately conservative: only links that clearly point at a media
+// file stream through mpv/vlc/ffplay. Everything else (YouTube, EBA, a page with a player)
+// opens in the browser, which is what a teacher expects from a pasted link.
+func looksLikeVideoURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(path.Ext(u.Path)) {
+	case ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".m3u8", ".mpd", ".ogv", ".ogg", ".ts":
+		return true
+	}
+	return false
+}
+
+func (e *Executor) playVideoURL(ctx context.Context, a *proto.PlayVideoURLArgs) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(noSessionMsg, "", nil)
+	}
+	vol := strconv.Itoa(a.Volume)
+	type player struct {
+		name string
+		args []string
+	}
+	var players []player
+	if looksLikeVideoURL(a.URL) {
+		players = []player{
+			{"mpv", []string{"--fs", "--no-terminal", "--really-quiet", "--volume=" + vol, a.URL}},
+			{"vlc", []string{"--fullscreen", "--play-and-exit", "--volume", strconv.Itoa(a.Volume * 256 / 100), a.URL}},
+			{"ffplay", []string{"-fs", "-autoexit", "-loglevel", "error", "-volume", vol, a.URL}},
+		}
+		if a.Loop {
+			players[0].args = append([]string{"--loop=inf"}, players[0].args...)
+			players[1].args = append([]string{"--loop"}, players[1].args...)
+			players[2].args = append([]string{"-loop", "0"}, players[2].args...)
+		}
+	}
+	for _, p := range players {
+		if _, err := osexec.LookPath(p.name); err != nil {
+			continue
+		}
+		if err := launchAlive(s, p.name, p.args...); err != nil {
+			continue
+		}
+		return ok(fmt.Sprintf("playing %s with %s\n", a.URL, p.name), proto.Ptr(0), map[string]any{
+			"url": a.URL, "player": p.name,
+		})
+	}
+	// xdg-open hands the link to the default browser/player and usually exits at once, so it
+	// cannot be probed with launchAlive.
+	if _, err := osexec.LookPath("xdg-open"); err == nil {
+		if err := launch(s, "xdg-open", a.URL); err == nil {
+			return ok(fmt.Sprintf("opened %s in the browser\n", a.URL), proto.Ptr(0), map[string]any{
+				"url": a.URL, "player": "xdg-open",
+			})
+		}
+	}
+	return fail("no way to open the link (mpv, vlc, ffplay or xdg-open)", "", nil)
 }
 
 func (e *Executor) agentUpdate(ctx context.Context, a *proto.AgentUpdateArgs) Result {

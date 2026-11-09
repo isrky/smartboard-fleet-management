@@ -132,6 +132,15 @@ export const commandArgs = {
 		loop: z.boolean().default(false),
 		volume: z.number().int().min(0).max(100).default(80)
 	}),
+	/** Stream a video straight from a link (mp4/m3u8…) or open it in the browser. */
+	play_video_url: z.object({
+		url: z
+			.string()
+			.url()
+			.refine((u) => /^https?:\/\//i.test(u), 'only http(s) URLs are allowed'),
+		loop: z.boolean().default(false),
+		volume: z.number().int().min(0).max(100).default(80)
+	}),
 	wake_neighbor: z.object({ macs: z.array(z.string()).min(1) }),
 	agent_update: z.object({
 		version: z.string(),

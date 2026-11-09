@@ -59,6 +59,7 @@
 	let openAfter = $state(false);
 	let loop = $state(false);
 	let volume = $state(80);
+	let videoUrl = $state('');
 
 	const destructive: CommandKind[] = [
 		'reboot',
@@ -77,6 +78,7 @@
 		file = null;
 		openAfter = false;
 		loop = false;
+		videoUrl = '';
 		if (fileInput) fileInput.value = '';
 		confirmed = false;
 		dialog?.showModal();
@@ -115,6 +117,8 @@
 				return { macs: words(macs) };
 			case 'agent_update':
 				return { version };
+			case 'play_video_url':
+				return { url: videoUrl, loop, volume };
 			default:
 				return {};
 		}
@@ -292,6 +296,33 @@
 						>
 					{/each}
 				</select>
+			{:else if kind === 'play_video_url'}
+				<label class="label" for="{uid}-vurl">{m.cmd_field_video_url()}</label>
+				<input
+					id="{uid}-vurl"
+					type="url"
+					class="input w-full input-sm"
+					placeholder="https://…/video.mp4"
+					required
+					bind:value={videoUrl}
+				/>
+				<p class="label">{m.cmd_field_video_url_hint()}</p>
+				<label class="label cursor-pointer justify-start gap-2">
+					<input type="checkbox" class="checkbox checkbox-sm" bind:checked={loop} />
+					{m.cmd_field_loop()}
+				</label>
+				<label class="label" for="{uid}-vvol"
+					>{m.cmd_field_volume()}: <span class="font-mono tabular-nums">{volume}%</span></label
+				>
+				<input
+					id="{uid}-vvol"
+					type="range"
+					min="0"
+					max="100"
+					step="5"
+					class="range w-full range-sm"
+					bind:value={volume}
+				/>
 			{:else if kind === 'push_file' || kind === 'play_video'}
 				<label class="label" for="{uid}-file">{m.cmd_field_file()}</label>
 				<input

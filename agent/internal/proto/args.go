@@ -28,6 +28,7 @@ const (
 	KindCollectLogs      = "collect_logs"
 	KindPushFile         = "push_file"
 	KindPlayVideo        = "play_video"
+	KindPlayVideoURL     = "play_video_url"
 	KindWakeNeighbor     = "wake_neighbor"
 	KindAgentUpdate      = "agent_update"
 	KindSetPowerSchedule = "set_power_schedule"
@@ -38,7 +39,7 @@ var CommandKinds = []string{
 	KindReboot, KindShutdown, KindLockScreen, KindUnlockScreen, KindTouchLock, KindTouchUnlock,
 	KindMessage, KindScreenshot,
 	KindSetVolume, KindSetBrightness, KindAptInstall, KindAptRemove, KindAptUpgrade,
-	KindRunScript, KindCollectLogs, KindPushFile, KindPlayVideo, KindWakeNeighbor,
+	KindRunScript, KindCollectLogs, KindPushFile, KindPlayVideo, KindPlayVideoURL, KindWakeNeighbor,
 	KindAgentUpdate, KindSetPowerSchedule,
 }
 
@@ -259,6 +260,23 @@ func validateDownload(rawURL, digest, signature, name string, size int64) error 
 	return nil
 }
 
+type PlayVideoURLArgs struct {
+	URL    string `json:"url"`
+	Loop   bool   `json:"loop" proto:"optional"`
+	Volume int    `json:"volume" proto:"optional"`
+}
+
+func (a *PlayVideoURLArgs) validate() error {
+	u, err := url.Parse(a.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("url must be http(s)")
+	}
+	if a.Volume < 0 || a.Volume > 100 {
+		return errors.New("volume out of range")
+	}
+	return nil
+}
+
 type AgentUpdateArgs struct {
 	Version   string `json:"version"`
 	URL       string `json:"url"`
@@ -308,6 +326,8 @@ func NewArgs(kind string) (any, bool) {
 		return &PushFileArgs{}, true
 	case KindPlayVideo:
 		return &PlayVideoArgs{}, true
+	case KindPlayVideoURL:
+		return &PlayVideoURLArgs{}, true
 	case KindWakeNeighbor:
 		return &WakeNeighborArgs{}, true
 	case KindAgentUpdate:
