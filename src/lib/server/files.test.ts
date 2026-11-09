@@ -30,7 +30,9 @@ describe('pushed file store', () => {
 		const meta = await files.saveFile({ name: 'video.mp4', bytes: new Uint8Array([1, 2, 3]) });
 		const token = files.fileToken(meta.id);
 		expect(files.verifyFileToken(meta.id, token)).toBe(true);
-		expect(files.verifyFileToken(meta.id, token.replace(/.$/, '0'))).toBe(false);
+		expect(
+			files.verifyFileToken(meta.id, token.slice(0, -1) + (token.endsWith('0') ? '1' : '0'))
+		).toBe(false);
 		expect(files.verifyFileToken(crypto.randomUUID(), token)).toBe(false);
 		expect(files.verifyFileToken(meta.id, '')).toBe(false);
 	});

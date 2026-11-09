@@ -1448,7 +1448,6 @@ async function automationOptions(scope: Scope) {
 			k !== 'set_power_schedule' &&
 			// Uploading needs the web console; the mobile API has no file store endpoint.
 			k !== 'push_file' &&
-			k !== 'play_video' &&
 			k !== 'play_video_url' &&
 			(!privilegedKinds.includes(k) || can(scope, 'manage_software'))
 	);

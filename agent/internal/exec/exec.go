@@ -136,8 +136,8 @@ func Timeout(kind string, args any) time.Duration {
 		return 2 * time.Minute
 	case proto.KindScreenshot, proto.KindMessage:
 		return 60 * time.Second
-	case proto.KindPushFile, proto.KindPlayVideo:
-		// Files and videos can be a few hundred MB on a slow school uplink.
+	case proto.KindPushFile:
+		// Files can be a few hundred MB on a slow school uplink.
 		return 30 * time.Minute
 	case proto.KindPlayVideoURL:
 		return 60 * time.Second
@@ -216,8 +216,6 @@ func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
 		return e.collectLogs(ctx, args.(*proto.CollectLogsArgs).SinceHours)
 	case proto.KindPushFile:
 		return e.pushFile(ctx, args.(*proto.PushFileArgs))
-	case proto.KindPlayVideo:
-		return e.playVideo(ctx, args.(*proto.PlayVideoArgs))
 	case proto.KindPlayVideoURL:
 		return e.playVideoURL(ctx, args.(*proto.PlayVideoURLArgs))
 	case proto.KindWakeNeighbor:
@@ -911,58 +909,6 @@ func (e *Executor) pushFile(ctx context.Context, a *proto.PushFileArgs) Result {
 	return ok(fmt.Sprintf("saved to %s\n", dest), proto.Ptr(0), map[string]any{
 		"path": dest, "opened": a.Open,
 	})
-}
-
-func (e *Executor) playVideo(ctx context.Context, a *proto.PlayVideoArgs) Result {
-	s, err := e.Session(ctx)
-	if err != nil {
-		return fail(noSessionMsg, "", nil)
-	}
-	home := sessionHome(s)
-	dir := filepath.Join(home, ".cache", "etap-agent", "videos")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fail("could not create the cache folder: "+err.Error(), "", nil)
-	}
-	dest := uniquePath(dir, safeName(a.FileName))
-	sum, err := download(ctx, a.URL, dest, maxDownloadBytes)
-	if err != nil {
-		return fail(err.Error(), "", nil)
-	}
-	if err := e.verifyDownload(sum, a.SHA256, a.Signature); err != nil {
-		_ = os.Remove(dest)
-		return fail("video rejected: "+err.Error(), "", nil)
-	}
-	e.registerForUser(dest, s)
-
-	vol := strconv.Itoa(a.Volume)
-	type player struct {
-		name string
-		args []string
-	}
-	candidates := []player{
-		{"mpv", []string{"--fs", "--no-terminal", "--really-quiet", "--volume=" + vol, dest}},
-		{"vlc", []string{"--fullscreen", "--play-and-exit", "--volume", strconv.Itoa(a.Volume * 256 / 100), dest}},
-		{"ffplay", []string{"-fs", "-autoexit", "-loglevel", "error", "-volume", vol, dest}},
-		{"xdg-open", []string{dest}},
-	}
-	if a.Loop {
-		// mpv/vlc/ffplay use different flags; xdg-open has no looping concept.
-		candidates[0].args = append([]string{"--loop=inf"}, candidates[0].args...)
-		candidates[1].args = append([]string{"--loop"}, candidates[1].args...)
-		candidates[2].args = append([]string{"-loop", "0"}, candidates[2].args...)
-	}
-	for _, p := range candidates {
-		if _, err := osexec.LookPath(p.name); err != nil {
-			continue
-		}
-		if err := launch(s, p.name, p.args...); err != nil {
-			continue
-		}
-		return ok(fmt.Sprintf("playing %s with %s\n", dest, p.name), proto.Ptr(0), map[string]any{
-			"path": dest, "player": p.name,
-		})
-	}
-	return fail("no video player found (mpv, vlc, ffplay or xdg-open)", "", nil)
 }
 
 // launchAlive starts a GUI program and reports an error when it exits within two seconds,

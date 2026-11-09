@@ -3,7 +3,7 @@ import { MAX_FILE_BYTES, saveFile } from '$lib/server/files';
 import { authorize } from '$lib/server/rbac';
 import type { RequestHandler } from './$types';
 
-/** Upload a file that is then pushed to boards with `push_file` / `play_video`. */
+/** Upload a file that is then pushed to boards with `push_file`. */
 export const POST: RequestHandler = async ({ locals, request }) => {
 	authorize(locals, 'command');
 	const form = await request.formData().catch(() => null);

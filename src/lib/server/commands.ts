@@ -40,7 +40,6 @@ export const commandTtl: Record<CommandKind, number> = {
 	run_script: 24 * HOUR,
 	collect_logs: 30 * MIN,
 	push_file: 24 * HOUR,
-	play_video: 24 * HOUR,
 	play_video_url: 24 * HOUR,
 	wake_neighbor: 10 * MIN,
 	agent_update: 7 * 24 * HOUR,
@@ -92,21 +91,19 @@ async function buildArgs(kind: CommandKind, input: Record<string, unknown>) {
 			signature: r.signature
 		};
 	}
-	if (kind === 'push_file' || kind === 'play_video') {
+	if (kind === 'push_file') {
 		const meta = await readFileMeta(String(input.fileId));
 		if (!meta) error(404, 'File not found');
 		const origin = String(input.origin ?? '');
 		if (!origin) error(400, 'origin is required');
-		const common = {
+		return {
 			url: fileUrl(origin, meta.id, meta.fileName),
 			sha256: meta.sha256,
 			signature: meta.signature,
 			fileName: meta.fileName,
-			sizeBytes: meta.size
+			sizeBytes: meta.size,
+			open: input.open === true
 		};
-		return kind === 'push_file'
-			? { ...common, open: input.open === true }
-			: { ...common, loop: input.loop === true, volume: Number(input.volume ?? 80) };
 	}
 	if (kind === 'play_video_url') {
 		return {

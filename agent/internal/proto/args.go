@@ -27,7 +27,6 @@ const (
 	KindRunScript        = "run_script"
 	KindCollectLogs      = "collect_logs"
 	KindPushFile         = "push_file"
-	KindPlayVideo        = "play_video"
 	KindPlayVideoURL     = "play_video_url"
 	KindWakeNeighbor     = "wake_neighbor"
 	KindAgentUpdate      = "agent_update"
@@ -39,7 +38,7 @@ var CommandKinds = []string{
 	KindReboot, KindShutdown, KindLockScreen, KindUnlockScreen, KindTouchLock, KindTouchUnlock,
 	KindMessage, KindScreenshot,
 	KindSetVolume, KindSetBrightness, KindAptInstall, KindAptRemove, KindAptUpgrade,
-	KindRunScript, KindCollectLogs, KindPushFile, KindPlayVideo, KindPlayVideoURL, KindWakeNeighbor,
+	KindRunScript, KindCollectLogs, KindPushFile, KindPlayVideoURL, KindWakeNeighbor,
 	KindAgentUpdate, KindSetPowerSchedule,
 }
 
@@ -220,24 +219,6 @@ func (a *PushFileArgs) validate() error {
 	return validateDownload(a.URL, a.SHA256, a.Signature, a.FileName, a.SizeBytes)
 }
 
-// PlayVideoArgs downloads a server-hosted video and plays it full screen.
-type PlayVideoArgs struct {
-	URL       string `json:"url"`
-	SHA256    string `json:"sha256"`
-	Signature string `json:"signature"`
-	FileName  string `json:"fileName"`
-	SizeBytes int64  `json:"sizeBytes"`
-	Loop      bool   `json:"loop" proto:"optional"`
-	Volume    int    `json:"volume" proto:"optional"`
-}
-
-func (a *PlayVideoArgs) validate() error {
-	if a.Volume < 0 || a.Volume > 100 {
-		return errors.New("volume out of range")
-	}
-	return validateDownload(a.URL, a.SHA256, a.Signature, a.FileName, a.SizeBytes)
-}
-
 const maxPushBytes = 95 * 1024 * 1024
 
 func validateDownload(rawURL, digest, signature, name string, size int64) error {
@@ -324,8 +305,6 @@ func NewArgs(kind string) (any, bool) {
 		return &CollectLogsArgs{}, true
 	case KindPushFile:
 		return &PushFileArgs{}, true
-	case KindPlayVideo:
-		return &PlayVideoArgs{}, true
 	case KindPlayVideoURL:
 		return &PlayVideoURLArgs{}, true
 	case KindWakeNeighbor:

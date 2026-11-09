@@ -118,20 +118,6 @@ export const commandArgs = {
 			.max(95 * 1024 * 1024),
 		open: z.boolean().default(false)
 	}),
-	/** Download a video and play it full screen in the active session. */
-	play_video: z.object({
-		url: z.string().url(),
-		sha256: z.string().regex(/^[0-9a-f]{64}$/),
-		signature: z.string(),
-		fileName: z.string().min(1).max(180),
-		sizeBytes: z
-			.number()
-			.int()
-			.min(1)
-			.max(95 * 1024 * 1024),
-		loop: z.boolean().default(false),
-		volume: z.number().int().min(0).max(100).default(80)
-	}),
 	/** Stream a video straight from a link (mp4/m3u8…) or open it in the browser. */
 	play_video_url: z.object({
 		url: z

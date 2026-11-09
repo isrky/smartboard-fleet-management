@@ -130,7 +130,7 @@
 		sending = true;
 		try {
 			let payload = args();
-			if (kind === 'push_file' || kind === 'play_video') {
+			if (kind === 'push_file') {
 				if (!file) {
 					toasts.push('error', m.cmd_error_toast({ error: m.cmd_field_file() }));
 					return;
@@ -143,10 +143,7 @@
 					return;
 				}
 				const saved = (await up.json()) as { id: string };
-				payload =
-					kind === 'push_file'
-						? { fileId: saved.id, open: openAfter }
-						: { fileId: saved.id, loop, volume };
+				payload = { fileId: saved.id, open: openAfter };
 			}
 			const res = await fetch('/api/commands', {
 				method: 'POST',
@@ -306,7 +303,7 @@
 					required
 					bind:value={videoUrl}
 				/>
-				<p class="label">{m.cmd_field_video_url_hint()}</p>
+				<p class="text-xs leading-snug text-base-content/70">{m.cmd_field_video_url_hint()}</p>
 				<label class="label cursor-pointer justify-start gap-2">
 					<input type="checkbox" class="checkbox checkbox-sm" bind:checked={loop} />
 					{m.cmd_field_loop()}
@@ -323,42 +320,21 @@
 					class="range w-full range-sm"
 					bind:value={volume}
 				/>
-			{:else if kind === 'push_file' || kind === 'play_video'}
+			{:else if kind === 'push_file'}
 				<label class="label" for="{uid}-file">{m.cmd_field_file()}</label>
 				<input
 					id="{uid}-file"
 					bind:this={fileInput}
 					type="file"
 					class="file-input w-full file-input-sm"
-					accept={kind === 'play_video' ? 'video/*' : undefined}
 					required
 					onchange={(e) => (file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
 				/>
-				{#if kind === 'push_file'}
-					<p class="label">{m.cmd_field_file_hint()}</p>
-					<label class="label cursor-pointer justify-start gap-2">
-						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={openAfter} />
-						{m.cmd_field_open_after()}
-					</label>
-				{:else}
-					<p class="label">{m.cmd_field_video_hint()}</p>
-					<label class="label cursor-pointer justify-start gap-2">
-						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={loop} />
-						{m.cmd_field_loop()}
-					</label>
-					<label class="label" for="{uid}-vol"
-						>{m.cmd_field_volume()}: <span class="font-mono tabular-nums">{volume}%</span></label
-					>
-					<input
-						id="{uid}-vol"
-						type="range"
-						min="0"
-						max="100"
-						step="5"
-						class="range w-full range-sm"
-						bind:value={volume}
-					/>
-				{/if}
+				<p class="text-xs leading-snug text-base-content/70">{m.cmd_field_file_hint()}</p>
+				<label class="label cursor-pointer justify-start gap-2">
+					<input type="checkbox" class="checkbox checkbox-sm" bind:checked={openAfter} />
+					{m.cmd_field_open_after()}
+				</label>
 			{/if}
 		</fieldset>
 
