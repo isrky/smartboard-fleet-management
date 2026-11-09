@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 )
 
 // Command kinds (closed catalog).
@@ -25,6 +26,8 @@ const (
 	KindAptUpgrade       = "apt_upgrade"
 	KindRunScript        = "run_script"
 	KindCollectLogs      = "collect_logs"
+	KindPushFile         = "push_file"
+	KindPlayVideo        = "play_video"
 	KindWakeNeighbor     = "wake_neighbor"
 	KindAgentUpdate      = "agent_update"
 	KindSetPowerSchedule = "set_power_schedule"
@@ -35,7 +38,8 @@ var CommandKinds = []string{
 	KindReboot, KindShutdown, KindLockScreen, KindUnlockScreen, KindTouchLock, KindTouchUnlock,
 	KindMessage, KindScreenshot,
 	KindSetVolume, KindSetBrightness, KindAptInstall, KindAptRemove, KindAptUpgrade,
-	KindRunScript, KindCollectLogs, KindWakeNeighbor, KindAgentUpdate, KindSetPowerSchedule,
+	KindRunScript, KindCollectLogs, KindPushFile, KindPlayVideo, KindWakeNeighbor,
+	KindAgentUpdate, KindSetPowerSchedule,
 }
 
 // PackageNameRe is the allowed Debian package name pattern.
@@ -201,6 +205,60 @@ func (a *WakeNeighborArgs) validate() error {
 	return nil
 }
 
+// PushFileArgs saves a server-hosted file on the board's desktop.
+type PushFileArgs struct {
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	Signature string `json:"signature"`
+	FileName  string `json:"fileName"`
+	SizeBytes int64  `json:"sizeBytes"`
+	Open      bool   `json:"open" proto:"optional"`
+}
+
+func (a *PushFileArgs) validate() error {
+	return validateDownload(a.URL, a.SHA256, a.Signature, a.FileName, a.SizeBytes)
+}
+
+// PlayVideoArgs downloads a server-hosted video and plays it full screen.
+type PlayVideoArgs struct {
+	URL       string `json:"url"`
+	SHA256    string `json:"sha256"`
+	Signature string `json:"signature"`
+	FileName  string `json:"fileName"`
+	SizeBytes int64  `json:"sizeBytes"`
+	Loop      bool   `json:"loop" proto:"optional"`
+	Volume    int    `json:"volume" proto:"optional"`
+}
+
+func (a *PlayVideoArgs) validate() error {
+	if a.Volume < 0 || a.Volume > 100 {
+		return errors.New("volume out of range")
+	}
+	return validateDownload(a.URL, a.SHA256, a.Signature, a.FileName, a.SizeBytes)
+}
+
+const maxPushBytes = 95 * 1024 * 1024
+
+func validateDownload(rawURL, digest, signature, name string, size int64) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return errors.New("url is invalid")
+	}
+	if !hex64.MatchString(digest) {
+		return errors.New("sha256 must be 64 lowercase hex chars")
+	}
+	if strings.TrimSpace(signature) == "" {
+		return errors.New("signature must not be empty")
+	}
+	if strings.TrimSpace(name) == "" || len([]rune(name)) > 180 {
+		return errors.New("fileName is invalid")
+	}
+	if size < 1 || size > maxPushBytes {
+		return errors.New("sizeBytes out of range")
+	}
+	return nil
+}
+
 type AgentUpdateArgs struct {
 	Version   string `json:"version"`
 	URL       string `json:"url"`
@@ -246,6 +304,10 @@ func NewArgs(kind string) (any, bool) {
 		return &RunScriptArgs{}, true
 	case KindCollectLogs:
 		return &CollectLogsArgs{}, true
+	case KindPushFile:
+		return &PushFileArgs{}, true
+	case KindPlayVideo:
+		return &PlayVideoArgs{}, true
 	case KindWakeNeighbor:
 		return &WakeNeighborArgs{}, true
 	case KindAgentUpdate:

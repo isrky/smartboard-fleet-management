@@ -247,11 +247,11 @@ func (a *Agent) Run(ctx context.Context) error {
 // conn.Handler
 
 // screenshotToolLoop keeps automatic previews silent: a board with only gnome-screenshot
-// would flash on every capture. scrot (X11) and grim (Wayland) are tiny and do the job;
-// ffmpeg is deliberately not installed because it is far larger for the same result.
+// would flash on every capture. ffmpeg grabs and downscales X11 in one shot (and ships
+// ffplay for video), while grim is the silent Wayland grabber.
 func (a *Agent) screenshotToolLoop(ctx context.Context) {
 	a.ensureScreenshotTool(ctx)
-	t := time.NewTicker(30 * time.Minute)
+	t := time.NewTicker(15 * time.Minute)
 	defer t.Stop()
 	for {
 		select {
@@ -263,11 +263,38 @@ func (a *Agent) screenshotToolLoop(ctx context.Context) {
 	}
 }
 
+// toolMarker records the last install attempt: "ok <time>" or "fail <time>". A failure is
+// retried after 30 minutes (the first attempt often races the network at boot), a success is
+// not repeated for a day.
+func (a *Agent) toolMarker() (ok bool, age time.Duration, seen bool) {
+	b, err := os.ReadFile(filepath.Join(a.cfg.StateDir, "screenshot-tool"))
+	if err != nil {
+		return false, 0, false
+	}
+	parts := strings.Fields(string(b))
+	if len(parts) == 0 {
+		return false, 0, false
+	}
+	at, err := time.Parse(time.RFC3339, parts[0])
+	if err != nil {
+		return false, 0, false
+	}
+	return len(parts) > 1 && parts[1] == "ok", time.Since(at), true
+}
+
+func (a *Agent) writeToolMarker(ok bool) {
+	state := "fail"
+	if ok {
+		state = "ok"
+	}
+	_ = os.MkdirAll(a.cfg.StateDir, 0o755)
+	_ = os.WriteFile(filepath.Join(a.cfg.StateDir, "screenshot-tool"),
+		[]byte(time.Now().Format(time.RFC3339)+" "+state), 0o644)
+}
+
 func (a *Agent) ensureScreenshotTool(ctx context.Context) {
-	marker := filepath.Join(a.cfg.StateDir, "screenshot-tool")
-	if b, err := os.ReadFile(marker); err == nil {
-		if at, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b))); err == nil &&
-			time.Since(at) < 24*time.Hour {
+	if ok, age, seen := a.toolMarker(); seen {
+		if (ok && age < 24*time.Hour) || (!ok && age < 30*time.Minute) {
 			return // attempted recently; do not hammer apt
 		}
 	}
@@ -280,25 +307,30 @@ func (a *Agent) ensureScreenshotTool(ctx context.Context) {
 		return false
 	}
 	display := session.DisplayServer(ctx)
-	var pkg string
+	var pkgs []string
 	switch display {
 	case "x11":
-		if has("scrot", "ffmpeg", "import") {
+		// ffmpeg is both the silent grabber and the downscaler used by live previews.
+		if has("ffmpeg") {
 			return
 		}
-		pkg = "scrot"
+		pkgs = []string{"ffmpeg"}
+		if !has("scrot") {
+			// scrot is tiny and covers ffmpeg packages that ship without x11grab.
+			pkgs = append(pkgs, "scrot")
+		}
 	case "wayland":
 		if has("grim") {
 			return
 		}
-		pkg = "grim"
+		pkgs = []string{"grim"}
 	default:
+		// Nobody is logged in yet: retry soon rather than write a 24 h backoff.
+		a.writeToolMarker(false)
 		return
 	}
-	_ = os.MkdirAll(a.cfg.StateDir, 0o755)
-	_ = os.WriteFile(marker, []byte(time.Now().Format(time.RFC3339)), 0o644)
-	a.log.Info("installing silent screenshot tool", "package", pkg, "display", display)
-	ictx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	a.log.Info("installing silent screenshot tool", "packages", strings.Join(pkgs, ","), "display", display)
+	ictx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	run := func(args ...string) error {
 		cmd := osexec.CommandContext(ictx, "apt-get", args...)
@@ -309,16 +341,27 @@ func (a *Agent) ensureScreenshotTool(ctx context.Context) {
 		}
 		return err
 	}
-	if err := run("install", "-y", "--no-install-recommends", pkg); err != nil {
+	install := func() error {
+		aptArgs := append([]string{"install", "-y", "--no-install-recommends"}, pkgs...)
+		return run(aptArgs...)
+	}
+	if err := install(); err != nil {
 		// A stale package index is the common cause; refresh once and retry.
 		_ = run("update", "-qq")
-		if err := run("install", "-y", "--no-install-recommends", pkg); err != nil {
-			a.log.Warn("screenshot tool install failed", "package", pkg, "err", err)
+		if err := install(); err != nil {
+			a.log.Warn("screenshot tool install failed", "packages", strings.Join(pkgs, ","), "err", err)
+			a.writeToolMarker(false)
 			return
 		}
 	}
-	a.log.Info("screenshot tool installed", "package", pkg)
-	a.sendInventoryDiff(ctx)
+	a.writeToolMarker(true)
+	a.log.Info("screenshot tool installed", "packages", strings.Join(pkgs, ","))
+	// The hello carries the new capabilities (screenshot_silent) and the full inventory makes
+	// previews resume without waiting for a reconnect.
+	a.sendFullInventory(ctx)
+	if err := a.client.Send(ctx, a.hello()); err != nil {
+		a.log.Warn("capabilities not refreshed", "err", err)
+	}
 }
 
 // OnConnected sends the initial inventory and telemetry.

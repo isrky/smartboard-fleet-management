@@ -62,9 +62,11 @@ services:
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-root}:${POSTGRES_PASSWORD:-mysecretpassword}@db:5432/${POSTGRES_DB:-local}
       AGENT_RELEASE_DIR: /app/data/releases
+      # pushed files/videos share the persistent releases volume
+      UPLOAD_DIR: /app/data/releases/uploads
       # live screen previews: the web app asks the gateway (same compose network) for frames
       GATEWAY_INTERNAL_URL: http://gateway:8787
-      # agent release uploads (.deb) exceed adapter-node's 512K default
+      # agent release uploads (.deb) and pushed files/videos exceed adapter-node's 512K default
       BODY_SIZE_LIMIT: 110M
       # behind Cloudflare: its edge sets the real client IP for audit logs. Overridable so an
       # external reverse proxy deployment can set its own header / depth (see README).

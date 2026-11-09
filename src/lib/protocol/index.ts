@@ -104,6 +104,34 @@ export const commandArgs = {
 		timeoutSec: z.number().int().min(1).max(3600).default(300)
 	}),
 	collect_logs: z.object({ sinceHours: z.number().int().min(1).max(168).default(24) }),
+	/** Save the file on the board's desktop; `open` also launches it with the default app. */
+	push_file: z.object({
+		url: z.string().url(),
+		sha256: z.string().regex(/^[0-9a-f]{64}$/),
+		/** Base64 Ed25519 signature over the ASCII `sha256` hex string. */
+		signature: z.string(),
+		fileName: z.string().min(1).max(180),
+		sizeBytes: z
+			.number()
+			.int()
+			.min(1)
+			.max(95 * 1024 * 1024),
+		open: z.boolean().default(false)
+	}),
+	/** Download a video and play it full screen in the active session. */
+	play_video: z.object({
+		url: z.string().url(),
+		sha256: z.string().regex(/^[0-9a-f]{64}$/),
+		signature: z.string(),
+		fileName: z.string().min(1).max(180),
+		sizeBytes: z
+			.number()
+			.int()
+			.min(1)
+			.max(95 * 1024 * 1024),
+		loop: z.boolean().default(false),
+		volume: z.number().int().min(0).max(100).default(80)
+	}),
 	wake_neighbor: z.object({ macs: z.array(z.string()).min(1) }),
 	agent_update: z.object({
 		version: z.string(),

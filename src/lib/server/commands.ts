@@ -15,6 +15,7 @@ import {
 	type JobTarget
 } from './db/schema';
 import { control } from './realtime';
+import { fileUrl, readFileMeta } from './files';
 import type { Scope } from './rbac';
 import { secrets } from './secrets';
 
@@ -38,6 +39,8 @@ export const commandTtl: Record<CommandKind, number> = {
 	apt_upgrade: 72 * HOUR,
 	run_script: 24 * HOUR,
 	collect_logs: 30 * MIN,
+	push_file: 24 * HOUR,
+	play_video: 24 * HOUR,
 	wake_neighbor: 10 * MIN,
 	agent_update: 7 * 24 * HOUR,
 	set_power_schedule: 7 * 24 * HOUR
@@ -87,6 +90,22 @@ async function buildArgs(kind: CommandKind, input: Record<string, unknown>) {
 			sha256: r.sha256,
 			signature: r.signature
 		};
+	}
+	if (kind === 'push_file' || kind === 'play_video') {
+		const meta = await readFileMeta(String(input.fileId));
+		if (!meta) error(404, 'File not found');
+		const origin = String(input.origin ?? '');
+		if (!origin) error(400, 'origin is required');
+		const common = {
+			url: fileUrl(origin, meta.id, meta.fileName),
+			sha256: meta.sha256,
+			signature: meta.signature,
+			fileName: meta.fileName,
+			sizeBytes: meta.size
+		};
+		return kind === 'push_file'
+			? { ...common, open: input.open === true }
+			: { ...common, loop: input.loop === true, volume: Number(input.volume ?? 80) };
 	}
 	return input;
 }

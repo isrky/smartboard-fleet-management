@@ -1445,7 +1445,11 @@ async function automationOptions(scope: Scope) {
 	]);
 	const kinds = commandKinds.filter(
 		(k) =>
-			k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
+			k !== 'set_power_schedule' &&
+			// Uploading needs the web console; the mobile API has no file store endpoint.
+			k !== 'push_file' &&
+			k !== 'play_video' &&
+			(!privilegedKinds.includes(k) || can(scope, 'manage_software'))
 	);
 	return {
 		schools,

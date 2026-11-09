@@ -58,6 +58,20 @@ describe('command args', () => {
 		expect(() => commandArgs.apt_install.parse({ packages: ['vim; rm -rf /'] })).toThrow();
 		expect(() => commandArgs.apt_install.parse({ packages: ['firefox-esr'] })).not.toThrow();
 	});
+
+	it('validates pushed files and videos', () => {
+		const base = {
+			url: 'https://tebesir.isrky.dev/api/files/6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7/a.pdf',
+			sha256: 'a'.repeat(64),
+			signature: 'c2ln',
+			fileName: 'a.pdf',
+			sizeBytes: 1024
+		};
+		expect(commandArgs.push_file.parse({ ...base, open: true })).toMatchObject({ open: true });
+		expect(commandArgs.play_video.parse({ ...base, volume: 40 })).toMatchObject({ volume: 40 });
+		expect(() => commandArgs.push_file.parse({ ...base, sha256: 'nope' })).toThrow();
+		expect(() => commandArgs.play_video.parse({ ...base, volume: 101 })).toThrow();
+	});
 });
 
 describe('tunnel frames', () => {

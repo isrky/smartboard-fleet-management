@@ -18,6 +18,8 @@ export const commandKindLabel: Record<CommandKind, () => string> = {
 	apt_upgrade: m.cmd_kind_apt_upgrade,
 	run_script: m.cmd_kind_run_script,
 	collect_logs: m.cmd_kind_collect_logs,
+	push_file: m.cmd_kind_push_file,
+	play_video: m.cmd_kind_play_video,
 	wake_neighbor: m.cmd_kind_wake_neighbor,
 	agent_update: m.cmd_kind_agent_update,
 	set_power_schedule: m.cmd_kind_set_power_schedule
@@ -44,6 +46,32 @@ export const roleLabel: Record<string, () => string> = {
 	school_admin: m.role_school_admin,
 	technician: m.role_technician,
 	viewer: m.role_viewer
+};
+
+/** Deploy steps: CI phases (test, build, deploy) and server phases (prepare … health). */
+export const deployStepLabel: Record<string, () => string> = {
+	test: m.deployments_step_test,
+	build: m.deployments_step_build,
+	deploy: m.deployments_step_deploy,
+	prepare: m.deployments_step_prepare,
+	backup: m.deployments_step_backup,
+	rollout: m.deployments_step_rollout,
+	health: m.deployments_step_health
+};
+
+export const deployStepStatusLabel: Record<string, () => string> = {
+	running: m.deployments_step_running,
+	ok: m.deployments_step_ok,
+	failed: m.deployments_step_failed,
+	skipped: m.deployments_step_skipped
+};
+
+export const deployStatusLabel: Record<string, () => string> = {
+	running: m.deployments_status_running,
+	success: m.deployments_status_success,
+	failed: m.deployments_status_failed,
+	rolled_back: m.deployments_status_rolled_back,
+	abandoned: m.deployments_status_abandoned
 };
 
 export function label(map: Record<string, () => string>, key: string | null | undefined) {

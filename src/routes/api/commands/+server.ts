@@ -29,7 +29,10 @@ export const POST: RequestHandler = async (event) => {
 
 	const result = await createCommands(scope, {
 		kind: req.kind,
-		args: req.kind === 'agent_update' ? { ...req.args, origin: event.url.origin } : req.args,
+		args:
+			req.kind === 'agent_update' || req.kind === 'push_file' || req.kind === 'play_video'
+				? { ...req.args, origin: event.url.origin }
+				: req.args,
 		target: req.target,
 		name: req.name
 	});

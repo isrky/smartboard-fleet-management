@@ -12,7 +12,10 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ locals, cookies, url }) => {
 	const scope = authorize(locals, 'command');
 	const filters = parseFilters(url.searchParams);
-	const school = effectiveSchool(filters, scope, selectedSchoolId(cookies, scope));
+	// `all=1` ignores the top-bar school selection so a fleet-wide file/video push covers
+	// every school the user may command.
+	const all = url.searchParams.get('all') === '1';
+	const school = all ? null : effectiveSchool(filters, scope, selectedSchoolId(cookies, scope));
 	const ids = await fleetIds(filters, scope, school);
 	return json({ ids });
 };

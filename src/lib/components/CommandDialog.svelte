@@ -54,6 +54,11 @@
 	let sinceHours = $state(24);
 	let macs = $state('');
 	let version = $state('');
+	let file = $state<File | null>(null);
+	let fileInput = $state<HTMLInputElement>();
+	let openAfter = $state(false);
+	let loop = $state(false);
+	let volume = $state(80);
 
 	const destructive: CommandKind[] = [
 		'reboot',
@@ -69,6 +74,10 @@
 		if (presets.scriptId) scriptId = presets.scriptId;
 		if (presets.version) version = presets.version;
 		if (presets.packages) packages = presets.packages.join(' ');
+		file = null;
+		openAfter = false;
+		loop = false;
+		if (fileInput) fileInput.value = '';
 		confirmed = false;
 		dialog?.showModal();
 		// Refetch every time so scripts/releases created since the last open show up.
@@ -116,20 +125,32 @@
 		if (needsConfirm && !confirmed) return;
 		sending = true;
 		try {
+			let payload = args();
+			if (kind === 'push_file' || kind === 'play_video') {
+				if (!file) {
+					toasts.push('error', m.cmd_error_toast({ error: m.cmd_field_file() }));
+					return;
+				}
+				const upload = new FormData();
+				upload.append('file', file);
+				const up = await fetch('/api/files', { method: 'POST', body: upload });
+				if (!up.ok) {
+					toasts.push('error', m.cmd_error_toast({ error: await errorText(up) }));
+					return;
+				}
+				const saved = (await up.json()) as { id: string };
+				payload =
+					kind === 'push_file'
+						? { fileId: saved.id, open: openAfter }
+						: { fileId: saved.id, loop, volume };
+			}
 			const res = await fetch('/api/commands', {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ kind, args: args(), target, name: commandKindLabel[kind]() })
+				body: JSON.stringify({ kind, args: payload, target, name: commandKindLabel[kind]() })
 			});
 			if (!res.ok) {
-				const text = await res.text();
-				let message = text;
-				try {
-					message = JSON.parse(text).message ?? text;
-				} catch {
-					// plain text error
-				}
-				toasts.push('error', m.cmd_error_toast({ error: message }));
+				toasts.push('error', m.cmd_error_toast({ error: await errorText(res) }));
 				return;
 			}
 			const result = await res.json();
@@ -138,6 +159,15 @@
 			onsent?.(result);
 		} finally {
 			sending = false;
+		}
+	}
+
+	async function errorText(res: Response) {
+		const text = await res.text();
+		try {
+			return (JSON.parse(text) as { message?: string }).message ?? text;
+		} catch {
+			return text;
 		}
 	}
 </script>
@@ -262,6 +292,42 @@
 						>
 					{/each}
 				</select>
+			{:else if kind === 'push_file' || kind === 'play_video'}
+				<label class="label" for="{uid}-file">{m.cmd_field_file()}</label>
+				<input
+					id="{uid}-file"
+					bind:this={fileInput}
+					type="file"
+					class="file-input w-full file-input-sm"
+					accept={kind === 'play_video' ? 'video/*' : undefined}
+					required
+					onchange={(e) => (file = (e.currentTarget as HTMLInputElement).files?.[0] ?? null)}
+				/>
+				{#if kind === 'push_file'}
+					<p class="label">{m.cmd_field_file_hint()}</p>
+					<label class="label cursor-pointer justify-start gap-2">
+						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={openAfter} />
+						{m.cmd_field_open_after()}
+					</label>
+				{:else}
+					<p class="label">{m.cmd_field_video_hint()}</p>
+					<label class="label cursor-pointer justify-start gap-2">
+						<input type="checkbox" class="checkbox checkbox-sm" bind:checked={loop} />
+						{m.cmd_field_loop()}
+					</label>
+					<label class="label" for="{uid}-vol"
+						>{m.cmd_field_volume()}: <span class="font-mono tabular-nums">{volume}%</span></label
+					>
+					<input
+						id="{uid}-vol"
+						type="range"
+						min="0"
+						max="100"
+						step="5"
+						class="range w-full range-sm"
+						bind:value={volume}
+					/>
+				{/if}
 			{/if}
 		</fieldset>
 

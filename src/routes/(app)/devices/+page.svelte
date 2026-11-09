@@ -14,7 +14,9 @@
 		SquareTerminal,
 		TriangleAlert,
 		Ellipsis,
-		CirclePlus
+		CirclePlus,
+		Film,
+		Upload
 	} from '@lucide/svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidate } from '$app/navigation';
@@ -194,12 +196,33 @@
 
 	const bulkActions: { kind: CommandKind; label: () => string; icon: typeof Lock }[] = [
 		{ kind: 'message', label: m.cmd_kind_message, icon: MessageSquare },
+		{ kind: 'push_file', label: m.cmd_kind_push_file, icon: Upload },
+		{ kind: 'play_video', label: m.cmd_kind_play_video, icon: Film },
 		{ kind: 'lock_screen', label: m.cmd_kind_lock_screen, icon: Lock },
 		{ kind: 'reboot', label: m.cmd_kind_reboot, icon: RotateCw },
 		{ kind: 'shutdown', label: m.cmd_kind_shutdown, icon: Power },
 		{ kind: 'apt_upgrade', label: m.cmd_kind_apt_upgrade, icon: Package },
 		{ kind: 'run_script', label: m.cmd_kind_run_script, icon: SquareTerminal }
 	];
+
+	// "All boards in every school I can see" for fleet-wide file/video pushes.
+	async function openAll(kind: CommandKind) {
+		resolving = true;
+		try {
+			const res = await fetch('/api/devices/ids?all=1');
+			if (!res.ok) throw new Error(await res.text());
+			const { ids } = (await res.json()) as { ids: string[] };
+			target = { deviceIds: ids };
+			targetCount = ids.length;
+		} catch (err) {
+			toasts.push('error', m.devices_resolve_failed({ error: (err as Error).message }));
+			return;
+		} finally {
+			resolving = false;
+		}
+		if (targetCount === 0) return;
+		dialog?.open(kind);
+	}
 
 	// ---- table headers ------------------------------------------------------------------
 	const columns: { key: SortKey | null; label: () => string; class?: string }[] = [
@@ -259,6 +282,26 @@
 				<CirclePlus class="size-4" aria-hidden="true" />
 				{m.devices_add_boards()}
 			</a>
+			{#if data.permissions.command}
+				<button
+					type="button"
+					class="btn btn-sm"
+					disabled={resolving}
+					onclick={() => openAll('push_file')}
+				>
+					<Upload class="size-4" aria-hidden="true" />
+					{m.cmd_kind_push_file()}
+				</button>
+				<button
+					type="button"
+					class="btn btn-sm"
+					disabled={resolving}
+					onclick={() => openAll('play_video')}
+				>
+					<Film class="size-4" aria-hidden="true" />
+					{m.cmd_kind_play_video()}
+				</button>
+			{/if}
 		{/snippet}
 	</PageHeader>
 

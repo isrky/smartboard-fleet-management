@@ -6,13 +6,18 @@ package exec
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net/http"
 	"os"
 	osexec "os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -129,6 +134,9 @@ func Timeout(kind string, args any) time.Duration {
 		return 2 * time.Minute
 	case proto.KindScreenshot, proto.KindMessage:
 		return 60 * time.Second
+	case proto.KindPushFile, proto.KindPlayVideo:
+		// Files and videos can be a few hundred MB on a slow school uplink.
+		return 30 * time.Minute
 	}
 	return 30 * time.Second
 }
@@ -202,6 +210,10 @@ func (e *Executor) Execute(ctx context.Context, cmd *proto.Cmd) (res Result) {
 		return e.runScript(ctx, args.(*proto.RunScriptArgs))
 	case proto.KindCollectLogs:
 		return e.collectLogs(ctx, args.(*proto.CollectLogsArgs).SinceHours)
+	case proto.KindPushFile:
+		return e.pushFile(ctx, args.(*proto.PushFileArgs))
+	case proto.KindPlayVideo:
+		return e.playVideo(ctx, args.(*proto.PlayVideoArgs))
 	case proto.KindWakeNeighbor:
 		out, err := SendWoL(ctx, args.(*proto.WakeNeighborArgs).MACs)
 		if err != nil {
@@ -478,10 +490,14 @@ func (e *Executor) screenshot(ctx context.Context, a *proto.ScreenshotArgs) Resu
 	}
 
 	file := filepath.Join(dir, "shot.png")
+	// scrot and import are silent; gnome-screenshot flashes. A live preview must never use
+	// it, so only a manual screenshot may fall back to gnome-screenshot.
 	tools := [][]string{
 		{"scrot", "-o", file},
 		{"import", "-window", "root", "png:" + file},
-		{"gnome-screenshot", "-f", file},
+	}
+	if a.Thumb == nil {
+		tools = append(tools, []string{"gnome-screenshot", "-f", file})
 	}
 	if s.Type == "wayland" {
 		// scrot/import are X11-only and gnome-screenshot flashes the board; grim is silent.
@@ -723,6 +739,224 @@ func (e *Executor) collectLogs(ctx context.Context, hours int) Result {
 	b.WriteString(header2)
 	b.WriteString(agent)
 	return ok(b.String(), proto.Ptr(0), nil)
+}
+
+// ---------------------------------------------------------------------------
+// Pushed files and videos
+
+const maxDownloadBytes = 95 * 1024 * 1024
+
+// download streams url into dest while hashing it, refusing anything larger than max.
+func download(ctx context.Context, rawURL, dest string, max int64) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download: HTTP %d", resp.StatusCode)
+	}
+	f, err := os.CreateTemp(filepath.Dir(dest), ".etap-download-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, max+1))
+	closeErr := f.Close()
+	if err != nil {
+		return "", err
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	if n > max {
+		return "", fmt.Errorf("download: file exceeds %d bytes", max)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if err := os.Rename(tmp, dest); err != nil {
+		return "", err
+	}
+	return sum, nil
+}
+
+// verifyDownload checks the server's sha256 + Ed25519 signature before we trust the bytes.
+func (e *Executor) verifyDownload(sum, want, signature string) error {
+	if !strings.EqualFold(sum, want) {
+		return errors.New("sha256 mismatch")
+	}
+	if err := sig.VerifyDigest(e.SigningKey(), want, signature); err != nil {
+		return fmt.Errorf("signature: %w", err)
+	}
+	return nil
+}
+
+func sessionHome(s *session.Session) string {
+	if s.Greeter {
+		return "/root"
+	}
+	if u, err := user.LookupId(strconv.Itoa(s.UID)); err == nil && u.HomeDir != "" {
+		return u.HomeDir
+	}
+	return filepath.Join("/home", s.User)
+}
+
+func safeName(name string) string {
+	name = strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
+	name = strings.ReplaceAll(name, "/", "-")
+	name = strings.TrimLeft(name, ".")
+	if name == "" {
+		name = "dosya"
+	}
+	if len([]rune(name)) > 180 {
+		r := []rune(name)
+		name = string(r[:180])
+	}
+	return name
+}
+
+// uniquePath appends " (2)", " (3)" … so a second push does not overwrite the first.
+func uniquePath(dir, name string) string {
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	path := filepath.Join(dir, name)
+	for i := 2; ; i++ {
+		if _, err := os.Stat(path); err != nil {
+			return path
+		}
+		path = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
+	}
+}
+
+func (e *Executor) registerForUser(path string, s *session.Session) {
+	if os.Geteuid() != 0 || s.Greeter || s.UID == 0 {
+		return
+	}
+	_ = os.Chown(path, s.UID, s.GID)
+	_ = os.Chown(filepath.Dir(path), s.UID, s.GID)
+}
+
+// launch starts a GUI program as the session user without waiting for it to exit.
+func launch(s *session.Session, name string, args ...string) error {
+	cmd := s.Command(context.Background(), name, args...)
+	cmd.Stdout = nil
+	cmd.Stderr = nil
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// desktopDir picks the XDG desktop (which may be localised) and creates it when missing.
+func desktopDir(ctx context.Context, s *session.Session, home string) string {
+	if out, err := s.Output(ctx, "xdg-user-dir", "DESKTOP"); err == nil {
+		if p := strings.TrimSpace(string(out)); p != "" && p != home {
+			_ = os.MkdirAll(p, 0o755)
+			return p
+		}
+	}
+	for _, name := range []string{"Desktop", "Masa\u00fcst\u00fc"} {
+		p := filepath.Join(home, name)
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+	}
+	p := filepath.Join(home, "Desktop")
+	_ = os.MkdirAll(p, 0o755)
+	return p
+}
+
+func (e *Executor) pushFile(ctx context.Context, a *proto.PushFileArgs) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(noSessionMsg, "", nil)
+	}
+	home := sessionHome(s)
+	dir := desktopDir(ctx, s, home)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fail("could not create the desktop folder: "+err.Error(), "", nil)
+	}
+	dest := uniquePath(dir, safeName(a.FileName))
+	sum, err := download(ctx, a.URL, dest, maxDownloadBytes)
+	if err != nil {
+		return fail(err.Error(), "", nil)
+	}
+	if err := e.verifyDownload(sum, a.SHA256, a.Signature); err != nil {
+		_ = os.Remove(dest)
+		return fail("file rejected: "+err.Error(), "", nil)
+	}
+	if st, err := os.Stat(dest); err == nil {
+		a.SizeBytes = st.Size()
+	}
+	e.registerForUser(dest, s)
+	if a.Open {
+		if err := launch(s, "xdg-open", dest); err != nil {
+			return ok(fmt.Sprintf("saved to %s\n", dest), proto.Ptr(0), map[string]any{
+				"path": dest, "opened": false, "openError": err.Error(),
+			})
+		}
+	}
+	return ok(fmt.Sprintf("saved to %s\n", dest), proto.Ptr(0), map[string]any{
+		"path": dest, "opened": a.Open,
+	})
+}
+
+func (e *Executor) playVideo(ctx context.Context, a *proto.PlayVideoArgs) Result {
+	s, err := e.Session(ctx)
+	if err != nil {
+		return fail(noSessionMsg, "", nil)
+	}
+	home := sessionHome(s)
+	dir := filepath.Join(home, ".cache", "etap-agent", "videos")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fail("could not create the cache folder: "+err.Error(), "", nil)
+	}
+	dest := uniquePath(dir, safeName(a.FileName))
+	sum, err := download(ctx, a.URL, dest, maxDownloadBytes)
+	if err != nil {
+		return fail(err.Error(), "", nil)
+	}
+	if err := e.verifyDownload(sum, a.SHA256, a.Signature); err != nil {
+		_ = os.Remove(dest)
+		return fail("video rejected: "+err.Error(), "", nil)
+	}
+	e.registerForUser(dest, s)
+
+	vol := strconv.Itoa(a.Volume)
+	type player struct {
+		name string
+		args []string
+	}
+	candidates := []player{
+		{"mpv", []string{"--fs", "--no-terminal", "--really-quiet", "--volume=" + vol, dest}},
+		{"vlc", []string{"--fullscreen", "--play-and-exit", "--volume", strconv.Itoa(a.Volume * 256 / 100), dest}},
+		{"ffplay", []string{"-fs", "-autoexit", "-loglevel", "error", "-volume", vol, dest}},
+		{"xdg-open", []string{dest}},
+	}
+	if a.Loop {
+		// mpv/vlc/ffplay use different flags; xdg-open has no looping concept.
+		candidates[0].args = append([]string{"--loop=inf"}, candidates[0].args...)
+		candidates[1].args = append([]string{"--loop"}, candidates[1].args...)
+		candidates[2].args = append([]string{"-loop", "0"}, candidates[2].args...)
+	}
+	for _, p := range candidates {
+		if _, err := osexec.LookPath(p.name); err != nil {
+			continue
+		}
+		if err := launch(s, p.name, p.args...); err != nil {
+			continue
+		}
+		return ok(fmt.Sprintf("playing %s with %s\n", dest, p.name), proto.Ptr(0), map[string]any{
+			"path": dest, "player": p.name,
+		})
+	}
+	return fail("no video player found (mpv, vlc, ffplay or xdg-open)", "", nil)
 }
 
 func (e *Executor) agentUpdate(ctx context.Context, a *proto.AgentUpdateArgs) Result {

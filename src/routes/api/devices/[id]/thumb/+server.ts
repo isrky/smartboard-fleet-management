@@ -16,10 +16,14 @@ const SILENT_TTL_MS = 10 * 60_000;
 
 async function canCaptureSilently(d: {
 	id: string;
+	agentVersion: string | null;
 	displayServer: string | null;
 	capabilities: string[];
 }): Promise<boolean> {
 	if (d.capabilities.includes('screenshot_silent')) return true;
+	// 0.2.3+ refuses to use the flashing gnome-screenshot fallback for previews, so asking it
+	// for a frame is always safe — even before the tool inventory catches up.
+	if (atLeast(d.agentVersion, 0, 2, 3)) return true;
 	const cached = silentCache.get(d.id);
 	if (cached && Date.now() - cached.at < SILENT_TTL_MS) return cached.silent;
 	// ffmpeg/scrot/imagemagick grab X11 without any on-screen effect; grim does the same on
@@ -90,4 +94,16 @@ function clamp(raw: string | null, fallback: number, lo: number, hi: number) {
 	const n = Number(raw);
 	const v = Number.isFinite(n) ? n : fallback;
 	return Math.min(hi, Math.max(lo, Math.round(v)));
+}
+
+/** Compare the leading semver of an agent version such as "0.2.3-ci.4.gabc". */
+function atLeast(version: string | null, major: number, minor: number, patch: number) {
+	const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '');
+	if (!m) return false;
+	const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+	const want = [major, minor, patch];
+	for (let i = 0; i < 3; i++) {
+		if (v[i] !== want[i]) return v[i] > want[i];
+	}
+	return true;
 }
