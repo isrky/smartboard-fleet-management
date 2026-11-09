@@ -48,32 +48,6 @@ export const roleLabel: Record<string, () => string> = {
 	viewer: m.role_viewer
 };
 
-/** Deploy steps: CI phases (test, build, deploy) and server phases (prepare … health). */
-export const deployStepLabel: Record<string, () => string> = {
-	test: m.deployments_step_test,
-	build: m.deployments_step_build,
-	deploy: m.deployments_step_deploy,
-	prepare: m.deployments_step_prepare,
-	backup: m.deployments_step_backup,
-	rollout: m.deployments_step_rollout,
-	health: m.deployments_step_health
-};
-
-export const deployStepStatusLabel: Record<string, () => string> = {
-	running: m.deployments_step_running,
-	ok: m.deployments_step_ok,
-	failed: m.deployments_step_failed,
-	skipped: m.deployments_step_skipped
-};
-
-export const deployStatusLabel: Record<string, () => string> = {
-	running: m.deployments_status_running,
-	success: m.deployments_status_success,
-	failed: m.deployments_status_failed,
-	rolled_back: m.deployments_status_rolled_back,
-	abandoned: m.deployments_status_abandoned
-};
-
 export function label(map: Record<string, () => string>, key: string | null | undefined) {
 	return key && map[key] ? map[key]() : (key ?? '—');
 }
