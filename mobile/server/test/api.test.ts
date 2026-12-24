@@ -537,7 +537,7 @@ suite('mobile API', () => {
 	describe('schools', () => {
 		test('group changes reach boards that joined and boards that left', async () => {
 			const path = `/api/v1/schools/${a}/groups`;
-			const base = { name: `${tag} grup`, color: 'info' };
+			const base = { name: `${tag} izci`, color: 'info' };
 			const created = await call('admin', 'POST', path, { ...base, deviceIds: [boardA] });
 			expect(created.status).toBe(200);
 			await settled();
@@ -552,7 +552,10 @@ suite('mobile API', () => {
 			expect([...(config?.deviceIds ?? [])].sort()).toEqual([boardA, boardA2].sort());
 			const detail = await call('admin', 'GET', `/api/v1/schools/${a}`);
 			expect(detail.body.groups[0].members).toEqual([boardA2]);
-			const twin = await call('admin', 'POST', path, { ...base, name: base.name.toUpperCase() });
+			const twin = await call('admin', 'POST', path, {
+				...base,
+				name: base.name.toLocaleUpperCase('tr')
+			});
 			expect(twin.body.code).toBe('group.name');
 			expect(
 				(await call('admin', 'POST', path, { name: 'x', color: 'info', deviceIds: [boardB] })).body
