@@ -1,373 +1,302 @@
 package tr.edu.tebesir.mobile.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import java.text.Collator
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import tr.edu.tebesir.mobile.AppViewModel
+import tr.edu.tebesir.mobile.SoftwareQuery
+import tr.edu.tebesir.mobile.data.PolicySummary
+import tr.edu.tebesir.mobile.data.SoftwareDetail
 import tr.edu.tebesir.mobile.data.SoftwarePolicy
+import tr.edu.tebesir.mobile.data.SoftwareVersionRow
+import tr.edu.tebesir.mobile.data.jsonOf
 
 @Composable
-fun SoftwareAdminScreen(vm: AppViewModel) {
-	val palette = tebesirColors()
-	var tab by remember { mutableStateOf("updates") }
-	var query by remember { mutableStateOf("") }
-	var editPolicy by remember { mutableStateOf<SoftwarePolicy?>(null) }
-	var newPolicy by remember { mutableStateOf(false) }
-	var deletePolicy by remember { mutableStateOf<SoftwarePolicy?>(null) }
-	val data = vm.softwareDetail
-
-	LaunchedEffect(tab, query) {
-		if (tab != "inventory") vm.loadSoftware(tab)
-		else {
-			kotlinx.coroutines.delay(300)
-			vm.loadSoftware(tab, query)
-		}
+fun SoftwareAdminScreen(vm: AppViewModel, onDevice: (String) -> Unit) {
+	val p = tebesirColors()
+	var tab by rememberSaveable { mutableStateOf("updates") }
+	var text by rememberSaveable { mutableStateOf("") }
+	val query = SoftwareQuery(tab, if (tab == "inventory") text.trim() else "")
+	LaunchedEffect(query) {
+		if (query.text.isNotEmpty()) delay(300)
+		vm.loadSoftware(query)
 	}
 
-	val strip = data?.strip
-	val tabs = listOf(
-		WebTabItem("updates", "Güncellemeler", Icons.Filled.SystemUpdate),
-		WebTabItem("versions", "Sürümler", Icons.Filled.Layers),
-		WebTabItem("inventory", "Paket envanteri", Icons.Filled.Inventory2),
-		WebTabItem("policies", "Politikalar", Icons.Filled.Shield)
+	val strip = vm.softwareDetail?.strip
+	// Right after switching tabs the old tab's rows are still loaded.
+	val data = vm.softwareDetail?.takeIf { it.tab == tab }
+	WebPage(onRefresh = { vm.loadSoftware(query) }) {
+		WebPageHeader("Yazılım", "Tahtalardaki güncellemeler, ETAP sürümleri, kurulu paketler ve paket politikaları")
+		WebStatusStrip(
+			listOf(
+				WebStatusCell("Tahta", "${strip?.total ?: "—"}", large = true),
+				WebStatusCell("Güncelleme bekleyen", "${strip?.pending ?: "—"}", large = true, tint = p.warning.takeIf { (strip?.pending ?: 0) > 0 }),
+				WebStatusCell("Hedef ETAP altında", "${strip?.belowTarget ?: "—"}", large = true, tint = p.warning.takeIf { (strip?.belowTarget ?: 0) > 0 }),
+				WebStatusCell("Politikaya uymayan", "${strip?.nonCompliant ?: "—"}", large = true, tint = p.error.takeIf { (strip?.nonCompliant ?: 0) > 0 })
+			)
+		)
+		WebTabBar(
+			listOf(
+				WebTabItem("updates", "Güncellemeler", Icons.Filled.Update),
+				WebTabItem("versions", "Sürümler", Icons.Filled.Layers),
+				WebTabItem("inventory", "Paket envanteri", Icons.Filled.Inventory2),
+				WebTabItem("policies", "Politikalar", Icons.Filled.VerifiedUser)
+			),
+			tab
+		) { tab = it }
+		if (tab == "inventory") WebSearchField(text, "libreoffice, firefox-esr, eta-…", { text = it }, Modifier.fillMaxWidth())
+		if (data == null) {
+			LoadingOrError(vm.loading, "Yazılım bilgileri yüklenemedi.") { vm.loadSoftware(query) }
+			return@WebPage
+		}
+		when (tab) {
+			"updates" -> UpdatesTab(data, onDevice)
+			"versions" -> {
+				WebColumns {
+					VersionTable("Okullara göre ETAP sürümleri", data.versions.orEmpty()) { it.version }
+					InColumn(1) { VersionTable("Okullara göre ajan sürümleri", data.versions.orEmpty()) { it.agentVersion } }
+				}
+			}
+			"inventory" -> InventoryTab(data, query.text)
+			else -> PoliciesTab(vm, data)
+		}
+	}
+}
+
+@Composable
+private fun UpdatesTab(data: SoftwareDetail, onDevice: (String) -> Unit) {
+	val p = tebesirColors()
+	val rows = data.updates.orEmpty()
+	if (rows.isEmpty()) {
+		WebAlert(
+			"Tüm tahtalar güncel. Ajanlar bekleyen apt güncellemesi bildirmedi. Liste, tahtalar envanter gönderdikçe yenilenir.",
+			p.success,
+			Icons.Filled.CheckCircle
+		)
+		return
+	}
+	WebSection("Güncelleme bekleyen tahtalar") {
+		WebNotice("${rows.size} tahta · ${rows.sumOf { it.pending }} güncelleme", Modifier.padding(12.dp))
+		rows.forEach { board ->
+			WebTableRow({ onDevice(board.id) }) {
+				StatusDot(board.status == "online", Modifier.align(Alignment.CenterVertically))
+				WebRowText(board.name, listOfNotNull(board.schoolName, board.roomName).filter { it.isNotBlank() }.joinToString(" · "))
+				WebBadge("${board.pending}", tone = p.info, mono = true)
+			}
+		}
+	}
+}
+
+/** Orders versions by their numbers, so 0.10 comes after 0.9. */
+private val byVersion = Comparator<String> { a, b ->
+	val left = Regex("\\d+").findAll(a).map { it.value.toLongOrNull() ?: 0 }.toList()
+	val right = Regex("\\d+").findAll(b).map { it.value.toLongOrNull() ?: 0 }.toList()
+	(0 until maxOf(left.size, right.size))
+		.firstNotNullOfOrNull { index -> (left.getOrElse(index) { 0 }).compareTo(right.getOrElse(index) { 0 }).takeIf { it != 0 } }
+		?: a.compareTo(b)
+}
+
+/** The server counts boards per ETAP and agent version together; each table shows one of the two. */
+@Composable
+private fun VersionTable(title: String, rows: List<SoftwareVersionRow>, version: (SoftwareVersionRow) -> String?) {
+	val totals = rows
+		.groupBy { it.schoolName to (version(it) ?: "Bilinmiyor") }
+		.map { (key, group) -> Triple(key.first, key.second, group.sumOf { it.boards }) }
+		.sortedWith(compareBy<Triple<String, String, Int>, String>(Collator.getInstance(tr)::compare) { it.first }.thenComparing({ it.second }, byVersion.reversed()))
+	WebSection(title) {
+		if (totals.isEmpty()) WebEmpty("Bu kapsamda tahta yok.")
+		totals.forEach { (school, name, boards) ->
+			WebTableRow {
+				WebRowText(school)
+				WebMuted(name, mono = true, tint = tebesirColors().baseContent)
+				WebMuted("$boards tahta", mono = true)
+			}
+		}
+	}
+}
+
+@Composable
+private fun InventoryTab(data: SoftwareDetail, query: String) {
+	val p = tebesirColors()
+	val rows = data.inventory.orEmpty()
+	if (rows.isEmpty()) {
+		WebEmptyPanel(
+			if (query.isEmpty()) "Henüz paket envanteri yok. Tahtalar bağlandığında ajan kurulu paketleri bildirir."
+			else "“$query” içeren bir paket hiçbir tahtada kurulu değil."
+		)
+		return
+	}
+	WebSection(if (query.isEmpty()) "En yaygın paketler" else "“$query” için paketler", trailing = { WebBadge("${rows.size}", mono = true) }) {
+		rows.forEach { pkg ->
+			WebTableRow {
+				WebRowText(pkg.name, "${pkg.versions} sürüm", mono = true)
+				WebBar(pkg.boards.toFloat() / data.strip.total.coerceAtLeast(1), p.primary, Modifier.width(64.dp).align(Alignment.CenterVertically))
+				WebMuted("${pkg.boards} tahta", mono = true)
+			}
+		}
+	}
+}
+
+@Composable
+private fun PoliciesTab(vm: AppViewModel, data: SoftwareDetail) {
+	var editing by remember { mutableStateOf<Editing<SoftwarePolicy>?>(null) }
+	var deleting by remember { mutableStateOf<SoftwarePolicy?>(null) }
+	WebPageHeader(
+		"Paket politikaları",
+		actions = if (data.canManage) ({
+			WebButton("Yeni politika", Icons.Filled.Add, tone = WebTone.Primary) { editing = Editing(null) }
+		}) else null
 	)
-
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = "Yazılım",
-				subtitle = "Tahtalardaki güncellemeler, ETAP sürümleri, kurulu paketler ve paket politikaları"
-			)
-		}
-
-		item {
-			WebStatusStrip(
-				listOf(
-					WebStatusCell("Tahta", (strip?.total ?: 0).toString(), large = true, detail = "kayıtlı ve etkin"),
-					WebStatusCell("Güncelleme bekleyen", (strip?.pending ?: 0).toString(), large = true, detail = "${strip?.upgradablePackages ?: 0} farklı paket"),
-					WebStatusCell("Hedef ETAP altında", (strip?.belowTarget ?: 0).toString(), large = true, tint = if ((strip?.belowTarget ?: 0) > 0) palette.warning else palette.baseContent),
-					WebStatusCell("Politikaya uymayan", (strip?.nonCompliant ?: 0).toString(), large = true, tint = if ((strip?.nonCompliant ?: 0) > 0) palette.error else palette.baseContent, detail = "${strip?.policies ?: 0} etkin politikaya göre")
-				)
-			)
-		}
-
-		item { WebTabBar(tabs, tab) { tab = it } }
-
-		if (tab == "updates") {
-			val rows = data?.updates ?: emptyList()
-			item {
-				WebSection(
-					"Güncelleme bekleyen tahtalar",
-					trailing = { WebBadge("${rows.size} tahta · ${rows.sumOf { it.pending }} güncelleme", mono = true) }
-				) {
-					if (rows.isEmpty()) {
-						WebEmpty("Tüm tahtalar güncel")
-						WebNotice("Ajanlar bekleyen apt güncellemesi bildirmedi. Liste, tahtalar envanter gönderdikçe yenilenir.")
-					} else {
-						rows.forEachIndexed { index, board ->
-							Row(
-								Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-								verticalAlignment = Alignment.CenterVertically,
-								horizontalArrangement = Arrangement.spacedBy(8.dp)
-							) {
-								Box(
-									Modifier
-										.size(8.dp)
-										.clip(CircleShape)
-										.background(if (board.status == "online") palette.success else palette.error)
-								)
-								Column(Modifier.weight(1f)) {
-									Text(board.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-									Text(
-										listOfNotNull(board.schoolName, board.roomName).joinToString(" · "),
-										fontSize = 11.sp,
-										color = palette.baseContent.copy(alpha = 0.6f)
-									)
-								}
-								WebBadge("${board.pending} paket", tone = palette.info, mono = true)
-							}
-							if (index < rows.lastIndex) HorizontalDivider(color = palette.base300)
+	if (data.policies.isEmpty()) {
+		WebEmptyPanel(
+			"Henüz paket politikası yok",
+			"Politika; tahtalarda bulunması gereken paketleri (ör. eta-register), yasak paketleri ve hedef ETAP sürümünü tanımlar. Uymayan tahtaların sayısı burada görünür."
+		)
+	} else {
+		WebPanel {
+			data.policies.forEach { policy ->
+				WebTableRow {
+					Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+						Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							WebRowText(policy.name, policy.groupName?.let { "Grup: $it" } ?: policy.schoolName ?: "Tüm okullar", titleLines = 2)
+							if (!policy.enabled) WebBadge("Devre dışı")
 						}
-					}
-				}
-			}
-		}
-
-		if (tab == "versions") {
-			val rows = data?.versions ?: emptyList()
-			item {
-				WebSection(
-					"Okullara göre ETAP sürümleri",
-					trailing = { WebBadge(rows.size.toString(), mono = true) }
-				) {
-					if (rows.isEmpty()) {
-						WebEmpty("Bu kapsamda tahta yok.")
-					} else {
-						rows.forEachIndexed { index, row ->
-							Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-								Column(Modifier.weight(1f)) {
-									Text(row.schoolName, fontSize = 13.sp, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-									Text("ETAP ${row.version ?: "Bildirilmedi"}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.6f))
-								}
-								Text("${row.boards} tahta", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.6f))
-							}
-							if (index < rows.lastIndex) HorizontalDivider(color = palette.base300)
-						}
-					}
-				}
-			}
-			item {
-				WebSection(
-					"Okullara göre ajan sürümleri",
-					trailing = { WebBadge(rows.size.toString(), mono = true) }
-				) {
-					if (rows.isEmpty()) {
-						WebEmpty("Bu kapsamda tahta yok.")
-					} else {
-						rows.forEachIndexed { index, row ->
-							Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-								Column(Modifier.weight(1f)) {
-									Text(row.schoolName, fontSize = 13.sp, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-									Text("Ajan ${row.agentVersion ?: "Bildirilmedi"}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.6f))
-								}
-								Text("${row.boards} tahta", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.6f))
-							}
-							if (index < rows.lastIndex) HorizontalDivider(color = palette.base300)
-						}
-					}
-				}
-			}
-		}
-
-		if (tab == "inventory") {
-			item {
-				WebSearchField(
-					value = query,
-					placeholder = "Paket adı",
-					onValueChange = { query = it },
-					modifier = Modifier.fillMaxWidth()
-				)
-			}
-			val rows = data?.inventory ?: emptyList()
-			item {
-				WebSection(
-					if (query.isBlank()) "En yaygın paketler" else "“$query” için paketler",
-					trailing = { WebBadge(rows.size.toString(), mono = true) }
-				) {
-					if (rows.isEmpty()) {
-						WebEmpty(
-							if (query.isNotBlank()) "“$query” içeren bir paket hiçbir tahtada kurulu değil."
-							else "Henüz paket envanteri yok. Tahtalar bağlandığında ajan kurulu paketleri bildirir."
+						WebMuted(
+							listOfNotNull(
+								"+${policy.required.size}",
+								"−${policy.forbidden.size}",
+								policy.targetEtapVersion?.ifBlank { null }?.let { "ETAP ≥ $it" }
+							).joinToString(" / "),
+							mono = true
 						)
-					} else {
-						rows.forEachIndexed { index, pkg ->
-							Row(
-								Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-								verticalAlignment = Alignment.CenterVertically
-							) {
-								Column(Modifier.weight(1f)) {
-									Text(pkg.name, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-									Text("${pkg.versions} sürüm", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.55f))
+						policy.summary?.let { Compliance(it) }
+						if (policy.manageable) {
+							WebActions {
+								WebButton(if (policy.enabled) "Devre dışı bırak" else "Etkinleştir", tone = WebTone.Ghost, enabled = !vm.busy) {
+									vm.togglePolicy(policy.id, !policy.enabled)
 								}
-								Text("${pkg.boards} tahta", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.primary)
+								WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost) { editing = Editing(policy) }
+								WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger) { deleting = policy }
 							}
-							if (index < rows.lastIndex) HorizontalDivider(color = palette.base300)
-						}
-					}
-				}
-			}
-		}
-
-		if (tab == "policies") {
-			val rows = data?.policies ?: emptyList()
-			item {
-				WebSection(
-					"Paket politikaları",
-					trailing = {
-						if (data?.canManage == true) WebButton("Yeni politika", Icons.Filled.Add, tone = WebTone.Primary) { newPolicy = true }
-					}
-				) {
-					WebNotice("Politika; tahtalarda bulunması gereken paketleri (ör. eta-register), yasak paketleri ve hedef ETAP sürümünü tanımlar. Uymayan tahtalar burada listelenir ve tek tıkla düzeltilir.")
-					HorizontalDivider(color = palette.base300)
-					if (rows.isEmpty()) {
-						WebEmpty("Henüz paket politikası yok")
-					} else {
-						rows.forEachIndexed { index, policy ->
-							PolicyListRow(
-								policy = policy,
-								onToggle = { vm.togglePolicy(policy.id, it) },
-								onEdit = { editPolicy = policy },
-								onDelete = { deletePolicy = policy }
-							)
-							if (index < rows.lastIndex) HorizontalDivider(color = palette.base300)
 						}
 					}
 				}
 			}
 		}
 	}
+	editing?.let { PolicyDialog(vm, data, it.item) { editing = null } }
+	ConfirmDialog(
+		deleting,
+		title = { "Politika silinsin mi?" },
+		message = { "“${it.name}” silinecek. Tahtalardaki paketler değişmez; yalnızca uyum denetimi durur." },
+		onDismiss = { deleting = null }
+	) { vm.deletePolicy(it.id) }
+}
 
-	if (newPolicy) PolicyDialog(vm, null, onDismiss = { newPolicy = false })
-	editPolicy?.let { policy -> PolicyDialog(vm, policy, onDismiss = { editPolicy = null }) }
-	deletePolicy?.let { policy ->
-		androidx.compose.material3.AlertDialog(
-			onDismissRequest = { deletePolicy = null },
-			title = { Text("Politika silinsin mi?") },
-			text = { Text("“${policy.name}” silinecek. Tahtalardaki paketler değişmez; yalnızca uyum denetimi durur.") },
-			confirmButton = {
-				TextButton(onClick = {
-					vm.deletePolicy(policy.id)
-					deletePolicy = null
-				}) { Text("Sil", color = palette.error) }
-			},
-			dismissButton = { TextButton(onClick = { deletePolicy = null }) { Text("Vazgeç") } }
+@Composable
+private fun Compliance(s: PolicySummary) {
+	val p = tebesirColors()
+	WebActions {
+		WebBadge("Uyumlu ${s.compliant}/${s.boards}", tone = if (s.compliant == s.boards) p.success else p.warning)
+		if (s.missingRequired > 0) WebBadge("Eksik paket: ${s.missingRequired}", tone = p.error)
+		if (s.forbiddenPresent > 0) WebBadge("Yasak paket: ${s.forbiddenPresent}", tone = p.error)
+		if (s.belowTarget > 0) WebBadge("Hedef sürüm altında: ${s.belowTarget}", tone = p.warning)
+		if (s.etapUnknown > 0) WebBadge("Sürümü bilinmeyen: ${s.etapUnknown}")
+	}
+}
+
+@Composable
+private fun PolicyDialog(vm: AppViewModel, data: SoftwareDetail, policy: SoftwarePolicy?, close: () -> Unit) {
+	var name by remember { mutableStateOf(policy?.name.orEmpty()) }
+	var scope by remember {
+		mutableStateOf(
+			when {
+				policy == null -> if (data.canCreateGlobal) "global" else "school"
+				policy.groupId != null -> "group"
+				policy.schoolId != null -> "school"
+				else -> "global"
+			}
 		)
 	}
-}
-
-@Composable
-private fun PolicyListRow(
-	policy: SoftwarePolicy,
-	onToggle: (Boolean) -> Unit,
-	onEdit: () -> Unit,
-	onDelete: () -> Unit
-) {
-	val palette = tebesirColors()
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Column(Modifier.weight(1f)) {
-				Text(policy.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-				Text(
-					policy.schoolName ?: policy.groupName ?: "Tüm okullar",
-					fontSize = 11.sp,
-					color = palette.baseContent.copy(alpha = 0.6f)
-				)
-			}
-			if (policy.manageable) {
-				WebToggle(checked = policy.enabled, onChange = onToggle)
-			} else {
-				WebBadge(if (policy.enabled) "Etkin" else "Devre dışı", tone = if (policy.enabled) palette.success else null)
-			}
-		}
-		if (policy.required.isNotEmpty()) {
-			Text("Zorunlu: ${policy.required.joinToString(", ")}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.success, maxLines = 2, overflow = TextOverflow.Ellipsis)
-		}
-		if (policy.forbidden.isNotEmpty()) {
-			Text("Yasaklı: ${policy.forbidden.joinToString(", ")}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.error, maxLines = 2)
-		}
-		policy.targetEtapVersion?.let {
-			Text("Hedef ETAP: $it", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent)
-		}
-		if (policy.manageable) {
-			Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, onClick = onEdit)
-				WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = onDelete)
-			}
-		}
-	}
-}
-
-@Composable
-private fun PolicyDialog(vm: AppViewModel, policy: SoftwarePolicy?, onDismiss: () -> Unit) {
-	val data = vm.softwareDetail
-	var name by remember { mutableStateOf(policy?.name ?: "") }
-	var scope by remember {
-		mutableStateOf(if (policy?.groupId != null) "group" else if (policy?.schoolId != null) "school" else "global")
-	}
-	var schoolId by remember { mutableStateOf(policy?.schoolId ?: "") }
-	var groupId by remember { mutableStateOf(policy?.groupId ?: "") }
-	var required by remember { mutableStateOf(policy?.required?.joinToString("\\n") ?: "") }
-	var forbidden by remember { mutableStateOf(policy?.forbidden?.joinToString("\\n") ?: "") }
-	var target by remember { mutableStateOf(policy?.targetEtapVersion ?: "") }
+	var school by remember { mutableStateOf(policy?.schoolId ?: data.schools.singleOrNull()?.id.orEmpty()) }
+	var group by remember { mutableStateOf(policy?.groupId.orEmpty()) }
+	var required by remember { mutableStateOf(policy?.required.orEmpty().joinToString("\n")) }
+	var forbidden by remember { mutableStateOf(policy?.forbidden.orEmpty().joinToString("\n")) }
+	var target by remember { mutableStateOf(policy?.targetEtapVersion.orEmpty()) }
 	var enabled by remember { mutableStateOf(policy?.enabled ?: true) }
-	val groups = data?.groups ?: emptyList()
-	val schools = data?.schools ?: emptyList()
-
 	FormDialog(
 		title = if (policy == null) "Yeni paket politikası" else "Politikayı düzenle",
-		onDismiss = onDismiss,
-		saving = vm.busy,
+		saveEnabled = name.isNotBlank() && (scope != "school" || school.isNotEmpty()) && (scope != "group" || group.isNotEmpty()),
+		onDismiss = close,
 		onSave = {
-			val body = buildJsonObject {
-				put("name", name)
-				put("scope", scope)
-				if (scope == "school") put("schoolId", schoolId)
-				if (scope == "group") put("groupId", groupId)
-				put("required", buildJsonArray { required.split("\\n", ",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) } })
-				put("forbidden", buildJsonArray { forbidden.split("\\n", ",").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) } })
-				put("targetEtapVersion", target.ifBlank { null as String? })
-				put("enabled", enabled)
-			}.toString()
-			vm.savePolicy(policy?.id, body) { onDismiss() }
-		},
-		content = {
-			FormText("Politika adı", name, { name = it }, placeholder = "ör. MEB temel paketler")
-			FormChoice(
-				"Kapsam",
-				listOfNotNull(
-					"global".takeIf { data?.canCreateGlobal == true }?.let { it to "Tüm okullar" },
-					"school" to "Okul",
-					"group".takeIf { groups.isNotEmpty() }?.let { it to "Grup" }
+			vm.savePolicy(
+				policy?.id,
+				jsonOf(
+					"name" to name,
+					"scope" to scope,
+					"schoolId" to if (scope == "school") school else "",
+					"groupId" to if (scope == "group") group else "",
+					"required" to words(required),
+					"forbidden" to words(forbidden),
+					"targetEtapVersion" to target,
+					"enabled" to enabled
 				),
-				scope
-			) { scope = it }
-			if (scope == "school") {
-				FormChoice("Okul", schools.map { it.id to it.name }, schoolId) { schoolId = it }
-			}
-			if (scope == "group") {
-				FormChoice(
-					"Tahta grubu",
-					groups.map { it.id to "${it.name}${it.schoolName?.let { s -> " · $s" } ?: ""}" },
-					groupId
-				) { groupId = it }
-			}
-			FormText("Zorunlu paketler", required, { required = it }, placeholder = "Her satıra bir paket", singleLine = false, monospace = true)
-			FormText("Yasak paketler", forbidden, { forbidden = it }, placeholder = "Her satıra bir paket", singleLine = false, monospace = true)
-			FormText("Hedef ETAP sürümü", target, { target = it }, placeholder = "Örn. 23.4", monospace = true)
-			FormSwitch("Etkin", enabled, { enabled = it })
+				close
+			)
 		}
-	)
+	) {
+		FormText("Politika adı", name, { name = it }, placeholder = "ör. MEB temel paketler")
+		WebLabeledSelect(
+			"Kapsam",
+			listOfNotNull(
+				("global" to "Tüm okullar").takeIf { data.canCreateGlobal },
+				"school" to "Okul",
+				("group" to "Grup").takeIf { data.groups.isNotEmpty() }
+			),
+			scope,
+			{ scope = it }
+		)
+		if (scope == "school") WebLabeledSelect("Okul", listOf("" to "Seçin") + data.schools.map { it.id to it.name }, school, { school = it })
+		if (scope == "group") {
+			WebLabeledSelect(
+				"Tahta grubu",
+				listOf("" to "Seçin") + data.groups.map { it.id to listOfNotNull(it.schoolName, it.name).joinToString(" · ") },
+				group,
+				{ group = it }
+			)
+		}
+		FormText("Zorunlu paketler", required, { required = it }, placeholder = "Her satıra bir paket", lines = 3, mono = true)
+		FormText("Yasak paketler", forbidden, { forbidden = it }, placeholder = "Her satıra bir paket", lines = 3, mono = true)
+		WebNotice("Paket adlarını boşluk, virgül veya satır ile ayırın.")
+		FormText("Hedef ETAP sürümü", target, { target = it }, placeholder = "Boş bırakılırsa sürüm denetlenmez. Ör. 23.4", mono = true)
+		WebToggle("Etkin", enabled) { enabled = it }
+	}
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds may talk to a local mobile API without TLS; release builds never do. -->
+<network-security-config>
+	<base-config cleartextTrafficPermitted="true" />
+</network-security-config>

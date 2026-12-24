@@ -1,290 +1,218 @@
 package tr.edu.tebesir.mobile.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Science
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import kotlinx.coroutines.flow.first
 import tr.edu.tebesir.mobile.AppViewModel
-import tr.edu.tebesir.mobile.data.ScriptRow
+import tr.edu.tebesir.mobile.data.ScriptDetail
+import tr.edu.tebesir.mobile.data.jsonOf
+
+private fun short(hash: String?): String = hash?.let { "${it.take(12)}…" } ?: "—"
 
 @Composable
-fun ScriptsAdminScreen(vm: AppViewModel, onScript: (String) -> Unit, onNew: () -> Unit) {
-	val palette = tebesirColors()
-	LaunchedEffect(Unit) { if (vm.scripts.isEmpty()) vm.loadMore() }
-	val signed = vm.scripts.count { it.signed }
-	val bash = vm.scripts.count { it.interpreter == "bash" }
-	val canManage = vm.me?.can("manage_scripts") == true
-
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = "Betikler",
-				subtitle = "İmzalı bakım betikleri; tahtadaki ajan yalnızca sunucu anahtarıyla imzalanmış betiği çalıştırır",
-				actions = {
-					if (canManage) WebButton("Yeni betik", Icons.Filled.Add, tone = WebTone.Primary, onClick = onNew)
+fun ScriptsAdminScreen(vm: AppViewModel, onOpen: (String) -> Unit, onNew: () -> Unit) {
+	val p = tebesirColors()
+	val canManage = vm.can("manage_scripts")
+	LaunchedEffect(Unit) { vm.loadScripts() }
+	val scripts = vm.scripts
+	WebPage(onRefresh = { vm.loadScripts() }) {
+		WebPageHeader(
+			"Betikler",
+			"İmzalı bakım betikleri; ajan yalnızca sunucu anahtarıyla imzalanmış betiği çalıştırır",
+			actions = if (canManage) ({ WebButton("Yeni betik", Icons.Filled.Add, tone = WebTone.Primary, onClick = onNew) }) else null
+		)
+		if (scripts == null) {
+			LoadingOrError(vm.loading, "Betikler yüklenemedi.") { vm.loadScripts() }
+			return@WebPage
+		}
+		val signed = scripts.count { it.signed }
+		WebStatusStrip(
+			listOf(
+				WebStatusCell("Betik", "${scripts.size}", large = true),
+				WebStatusCell("Geçerli imza", "$signed/${scripts.size}", large = true, tint = if (signed == scripts.size) p.success else p.error),
+				WebStatusCell("İmza anahtarı", short(vm.me?.scriptKey), mono = true)
+			)
+		)
+		if (scripts.isEmpty()) {
+			WebEmptyPanel(
+				"Betik kitaplığı boş",
+				"Betikler tahtalarda ajan tarafından root olarak çalışır. Başlamak için hazır örnekleri ekleyebilir ya da kendi betiğinizi yazabilirsiniz."
+			) {
+				if (canManage) {
+					WebNotice("• Tüm kullanıcılar için tarayıcı önbelleğini temizle\n• Oturum yöneticisini (LightDM) yeniden başlat\n• /home disk kullanım raporu")
+					WebButton("Örnek betikleri ekle", Icons.Filled.Add, enabled = !vm.busy) { vm.seedScripts() }
+				} else {
+					WebNotice("Betik eklemek için betik yönetimi yetkisi gerekir.")
 				}
-			)
+			}
+			return@WebPage
 		}
-
-		item {
-			WebStatusStrip(
-				listOf(
-					WebStatusCell("Betik", vm.scripts.size.toString(), large = true, detail = "bash $bash · python3 ${vm.scripts.size - bash}"),
-					WebStatusCell(
-						"Geçerli imza",
-						"$signed/${vm.scripts.size}",
-						large = true,
-						tint = if (signed < vm.scripts.size) palette.error else palette.success,
-						detail = "gövde özeti ve imza doğrulandı"
-					),
-					WebStatusCell("İmza anahtarı", "—", large = true, detail = "ajan ayarlarındaki anahtarla aynı olmalı")
-				)
-			)
-		}
-
-		if (vm.scripts.isEmpty()) {
-			item {
-				WebPanel {
-					Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-						Text("Betik kitaplığı boş", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.baseContent)
-						WebNotice("Betikler tahtalarda ajan tarafından root olarak çalışır. Başlamak için hazır örnekleri ekleyebilir ya da kendi betiğinizi yazabilirsiniz.")
-						if (canManage) {
-							WebNotice("• Tüm kullanıcılar için tarayıcı önbelleğini temizle")
-							WebNotice("• Oturum yöneticisini (LightDM) yeniden başlat")
-							WebNotice("• /home disk kullanım raporu")
-							WebButton("Örnek betikleri ekle", Icons.Filled.Science, onClick = { vm.seedScripts() })
-						} else {
-							WebNotice("Betik eklemek için yazılım yönetimi yetkisi gerekir.")
+		WebPanel {
+			scripts.forEach { script ->
+				WebTableRow({ onOpen(script.id) }) {
+					Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+						Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							WebRowText(script.name, script.description)
+							SignatureBadge(script.signed)
 						}
+						WebActions {
+							WebBadge(script.interpreter, mono = true)
+							WebBadge(script.schoolName ?: "Tüm okullar")
+						}
+						WebMuted("v${script.version} · ${script.lines} satır · ${script.timeoutSec} sn · SHA-256 ${short(script.sha256)}", mono = true)
+						WebMuted(listOfNotNull(relativeTime(script.updatedAt), script.updatedBy).joinToString(" · "))
 					}
 				}
 			}
-		} else {
-			item {
-				WebSection(
-					"Betikler",
-					trailing = { WebBadge(vm.scripts.size.toString(), mono = true) }
-				) {
-					vm.scripts.forEachIndexed { index, script ->
-						ScriptAdminRow(script, onClick = { onScript(script.id) })
-						if (index < vm.scripts.lastIndex) HorizontalDivider(color = palette.base300)
-					}
-				}
-			}
-			item { WebNotice("Ajan, gövdenin SHA-256 özetini ve Ed25519 imzasını doğrulamadan betiği çalıştırmaz.") }
 		}
+		WebNotice("Ajan, gövdenin SHA-256 özetini ve Ed25519 imzasını doğrulamadan betiği çalıştırmaz.")
 	}
 }
 
 @Composable
-private fun ScriptAdminRow(script: ScriptRow, onClick: () -> Unit) {
-	val palette = tebesirColors()
-	Column(
-		Modifier
-			.fillMaxWidth()
-			.clickable(onClick = onClick)
-			.padding(horizontal = 12.dp, vertical = 8.dp)
-	) {
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Column(Modifier.weight(1f)) {
-				Text(script.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-				script.description?.let {
-					Text(it, fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-				}
-			}
-			WebBadge(script.interpreter, mono = true)
-			WebBadge(script.schoolName ?: "Tüm okullar")
-			if (script.signed) WebBadge("İmzalı", tone = palette.success) else WebBadge("İmza geçersiz", tone = palette.error)
-		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-			Text("v${script.version}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent)
-			Text(
-				"${script.lines} satır · ${script.timeoutSec} sn",
-				fontSize = 11.sp,
-				fontFamily = FontFamily.Monospace,
-				color = palette.baseContent.copy(alpha = 0.6f)
-			)
-			Text(
-				listOfNotNull(relativeTime(script.updatedAt), script.updatedBy).joinToString(" · "),
-				fontSize = 11.sp,
-				color = palette.baseContent.copy(alpha = 0.55f),
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis
-			)
-		}
-	}
+private fun SignatureBadge(signed: Boolean) {
+	val p = tebesirColors()
+	if (signed) WebBadge("İmzalı", tone = p.success, icon = Icons.Filled.VerifiedUser)
+	else WebBadge("İmza geçersiz", tone = p.error, icon = Icons.Filled.Warning)
 }
 
 @Composable
-fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onBack: () -> Unit) {
-	val palette = tebesirColors()
-	val existing = vm.scriptDetail
-	var name by remember(scriptId) { mutableStateOf("") }
-	var description by remember(scriptId) { mutableStateOf("") }
-	var interpreter by remember(scriptId) { mutableStateOf("bash") }
-	var timeout by remember(scriptId) { mutableStateOf("300") }
-	var body by remember(scriptId) { mutableStateOf("#!/bin/bash\n\n") }
-	var schoolId by remember(scriptId) { mutableStateOf("") }
-	var deleteOpen by remember { mutableStateOf(false) }
-	var loaded by remember(scriptId) { mutableStateOf(scriptId == null) }
-
-	LaunchedEffect(scriptId) {
-		if (scriptId != null) vm.loadScript(scriptId)
-	}
-
-	LaunchedEffect(vm.scriptDetail?.id, scriptId) {
-		val s = vm.scriptDetail
-		if (scriptId != null && s != null && s.id == scriptId && !loaded) {
-			name = s.name
-			description = s.description ?: ""
-			interpreter = s.interpreter
-			timeout = s.timeoutSec.toString()
-			body = s.body
-			schoolId = s.schoolId ?: ""
-			loaded = true
+fun ScriptEditorScreen(vm: AppViewModel, scriptId: String?, onClose: () -> Unit) {
+	if (scriptId == null) {
+		Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+			ScriptForm(vm, null, onClose)
 		}
-	}
-
-	val isGlobal = vm.me?.canManageGlobal == true
-	val schoolOptions = buildList {
-		if (isGlobal) {
-			add("" to "Tüm okullar")
-			(vm.schools?.schools ?: emptyList()).forEach { add(it.id to it.name) }
-		} else {
-			(vm.me?.schools ?: emptyList()).forEach { add(it.id to it.name) }
-		}
-	}
-	val canEdit = scriptId == null || existing?.canEdit != false
-
-	LaunchedEffect(Unit) {
-		if (scriptId == null && isGlobal && vm.schools == null) vm.loadSchools()
-	}
-	LaunchedEffect(vm.schools, vm.me?.schools) {
-		if (scriptId == null && schoolId.isEmpty()) {
-			schoolId = vm.me?.schools?.firstOrNull()?.id ?: vm.schools?.schools?.firstOrNull()?.id ?: ""
-		}
-	}
-
-	if (!loaded) {
-		LoadingBox()
 		return
 	}
+	LaunchedEffect(scriptId) { vm.loadScript(scriptId) }
+	val detail = vm.scriptDetail?.takeIf { it.id == scriptId }
+	WebPage(onRefresh = { vm.loadScript(scriptId) }) {
+		// Never offer to save a script that has not arrived: the empty form would replace it.
+		if (detail == null) LoadingOrError(vm.loading, "Betik yüklenemedi.") { vm.loadScript(scriptId) }
+		else ScriptForm(vm, detail, onClose)
+	}
+}
 
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = if (scriptId == null) "Yeni betik" else (existing?.name ?: "Betik"),
-				subtitle = "Kaydettiğinizde betik özetlenir ve sunucu anahtarıyla imzalanır."
-			)
-		}
+@Composable
+private fun ScriptForm(vm: AppViewModel, script: ScriptDetail?, onClose: () -> Unit) {
+	val p = tebesirColors()
+	val me = vm.me
+	val schools = (if (me?.canManageGlobal == true) listOf("" to "Tüm okullar") else emptyList()) + me?.schools.orEmpty().map { it.id to it.name }
+	val canEdit = script?.canEdit ?: vm.can("manage_scripts")
+	var name by rememberSaveable { mutableStateOf(script?.name.orEmpty()) }
+	var description by rememberSaveable { mutableStateOf(script?.description.orEmpty()) }
+	var interpreter by rememberSaveable { mutableStateOf(script?.interpreter ?: "bash") }
+	var timeout by rememberSaveable { mutableStateOf("${script?.timeoutSec ?: 300}") }
+	var body by rememberSaveable { mutableStateOf(script?.body ?: "#!/bin/bash\n\n") }
+	var school by rememberSaveable { mutableStateOf(if (script != null) script.schoolId.orEmpty() else schools.firstOrNull()?.first.orEmpty()) }
+	var deleting by remember { mutableStateOf<ScriptDetail?>(null) }
 
-		item {
-			WebSection("Betik") {
-				Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					if (!canEdit) {
-						WebNotice("Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
+	Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+		WebPageHeader(
+			script?.name ?: "Yeni betik",
+			if (script == null) "Kaydettiğinizde betik özetlenir ve sunucu anahtarıyla imzalanır." else "Kaydettiğinizde yeni sürüm imzalanır."
+		)
+		WebColumns(listOf(2f, 1f), minWidth = 760.dp) {
+			if (!canEdit) {
+				WebNotice("Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
+				WebPanel {
+					SelectionContainer(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp)) {
+						Text(body, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.baseContent, softWrap = false)
 					}
-					if (scriptId == null && schoolOptions.isNotEmpty()) {
-						FormChoice("Okul", schoolOptions, schoolId) { schoolId = it }
-					}
-					FormText("Ad", name, { name = it }, placeholder = "ör. Yazıcı kuyruğunu temizle")
-					FormText("Açıklama", description, { description = it }, placeholder = "Ne yapar, ders sırasında çalıştırmak güvenli mi?", singleLine = false, lines = 2)
-					FormChoice("Yorumlayıcı", listOf("bash" to "bash", "python3" to "python3"), interpreter) { interpreter = it }
-					FormNumber("Zaman aşımı (sn)", timeout, { timeout = it })
-					FormText("Betik", body, { body = it }, singleLine = false, lines = 16, monospace = true)
-					if (canEdit) {
-						Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-							WebButton(
-								label = if (scriptId == null) "Oluştur ve imzala" else "Kaydet",
-								tone = WebTone.Primary,
-								enabled = name.isNotBlank() && body.isNotBlank() && !vm.busy,
-								onClick = {
-									vm.saveScript(
-										scriptId,
-										buildJsonObject {
-											if (scriptId == null) put("schoolId", schoolId)
-											put("name", name)
-											put("description", description)
-											put("interpreter", interpreter)
-											put("timeoutSec", timeout.toIntOrNull() ?: 300)
-											put("body", body)
-										}.toString()
-									) { id ->
-										if (scriptId == null && id.isNotBlank()) onBack()
-									}
-								}
-							)
-							if (scriptId != null) {
-								WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = { deleteOpen = true })
-							}
+				}
+			} else {
+				WebSection("Ayrıntılar", Modifier.webColumn(1)) {
+					Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+						if (script == null) WebLabeledSelect("Okul", schools, school, { school = it })
+						FormText("Ad", name, { name = it }, placeholder = "ör. Yazıcı kuyruğunu temizle")
+						FormText("Açıklama", description, { description = it }, placeholder = "Ne yapar, ders sırasında çalıştırmak güvenli mi?", lines = 2)
+						Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+							WebLabeledSelect("Yorumlayıcı", listOf("bash" to "bash", "python3" to "python3"), interpreter, { interpreter = it }, Modifier.weight(1f))
+							FormNumber("Zaman aşımı (sn)", timeout, { timeout = it }, Modifier.weight(1f))
 						}
 					}
 				}
+				WebPanel {
+					Column(Modifier.padding(12.dp)) { FormText("Betik", body, { body = it }, lines = 14, mono = true) }
+				}
 			}
-		}
-
-		existing?.takeIf { it.id == scriptId }?.let { s ->
-			item {
-				WebSection("Ayrıntılar") {
-					WebKVRow("Okul", s.schoolName ?: "Tüm okullar")
-					WebKVRow("Sürüm", "v${s.version}", mono = true)
-					WebKVRow("Son değişiklik", relativeTime(s.updatedAt), mono = true)
-					WebKVRow("Güncelleyen", s.updatedByName ?: "—")
-					WebKVRow("İmza", if (s.signed) "İmzalı" else "İmza geçersiz")
+			if (script != null) {
+				WebSection("İmza", Modifier.webColumn(1)) {
+					WebKVRows(
+						listOf(
+							Triple("Sürüm", "v${script.version}", true),
+							Triple("Son güncelleme", relativeTime(script.updatedAt), false),
+							Triple("Güncelleyen", script.updatedByName ?: "—", false),
+							Triple("Okul", script.schoolName ?: "Tüm okullar", false),
+							Triple("SHA-256", script.sha256 ?: "—", true),
+							Triple("İmza anahtarı", me?.scriptKey ?: "—", true),
+							Triple("İmza", if (script.signed) "Geçerli" else "Geçersiz", false)
+						)
+					)
+				}
+				if (!script.signed) {
+					InColumn(1) {
+						WebAlert(
+							"İmza anahtarı değişmiş olabilir. Betiği yeniden kaydederek yeni anahtarla imzalayın; o zamana kadar tahtalar bu betiği reddeder.",
+							p.error,
+							Icons.Filled.Warning
+						)
+					}
 				}
 			}
 		}
-
-		item { WebNotice("Satır sonları LF olarak kaydedilir. Gövde 256 KiB sınırını aşamaz.") }
+		if (canEdit) {
+			WebActions {
+				WebButton(
+					if (script == null) "Oluştur ve imzala" else "v${script.version + 1} olarak kaydet",
+					Icons.Filled.Save,
+					tone = WebTone.Primary,
+					enabled = !vm.busy && name.isNotBlank() && body.isNotBlank() && timeout.toIntOrNull()?.let { it in 10..3600 } == true
+				) {
+					vm.saveScript(
+						script?.id,
+						jsonOf(
+							"schoolId" to school, "name" to name, "description" to description,
+							"interpreter" to interpreter, "timeoutSec" to timeout.toInt(), "body" to body
+						)
+					) { if (script == null) onClose() }
+				}
+				script?.let { WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, enabled = !vm.busy) { deleting = it } }
+			}
+		}
 	}
-
-	if (deleteOpen && scriptId != null) {
-		androidx.compose.material3.AlertDialog(
-			onDismissRequest = { deleteOpen = false },
-			title = { Text("Betik silinsin mi?") },
-			text = { Text("“${existing?.name ?: name}” kitaplıktan silinecek. Daha önce gönderilmiş komutlar etkilenmez.") },
-			confirmButton = {
-				TextButton(onClick = {
-					vm.deleteScript(scriptId) { onBack() }
-					deleteOpen = false
-				}) { Text("Sil", color = palette.error) }
-			},
-			dismissButton = { TextButton(onClick = { deleteOpen = false }) { Text("Vazgeç") } }
-		)
-	}
+	ConfirmDialog(
+		deleting,
+		title = { "Betik silinsin mi?" },
+		message = { "“${it.name}” kitaplıktan silinecek. Daha önce gönderilmiş komutlar etkilenmez." },
+		onDismiss = { deleting = null }
+	) { vm.deleteScript(it.id, onClose) }
 }

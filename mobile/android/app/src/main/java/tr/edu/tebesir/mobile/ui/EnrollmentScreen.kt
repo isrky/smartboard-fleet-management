@@ -1,312 +1,246 @@
 package tr.edu.tebesir.mobile.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.delay
 import tr.edu.tebesir.mobile.AppViewModel
 import tr.edu.tebesir.mobile.data.CreatedEnrollment
+import tr.edu.tebesir.mobile.data.EnrollmentResponse
+import tr.edu.tebesir.mobile.data.EnrollmentTokenRow
+import tr.edu.tebesir.mobile.data.TokenBoard
+import tr.edu.tebesir.mobile.data.jsonOf
 
 @Composable
-fun EnrollmentScreen(vm: AppViewModel) {
-	val palette = tebesirColors()
-	val data = vm.enrollment
+fun EnrollmentScreen(vm: AppViewModel, onDevice: (String) -> Unit) {
+	val p = tebesirColors()
+	// Not saveable: the key is shown once and must not be written to disk.
 	var created by remember { mutableStateOf<CreatedEnrollment?>(null) }
-	var revokeId by remember { mutableStateOf<String?>(null) }
-	var schoolId by remember { mutableStateOf("") }
-	var roomId by remember { mutableStateOf("") }
-	var label by remember { mutableStateOf("") }
-	var maxUses by remember { mutableStateOf("1") }
-	var expiry by remember { mutableStateOf("7d") }
-
+	var revoking by remember { mutableStateOf<EnrollmentTokenRow?>(null) }
+	val owner = LocalLifecycleOwner.current
 	LaunchedEffect(Unit) { vm.loadEnrollment() }
-	LaunchedEffect(data?.schools?.map { it.id }) {
-		if (schoolId.isBlank()) schoolId = data?.schools?.firstOrNull()?.id ?: ""
+	LaunchedEffect(created?.id) {
+		if (created == null) return@LaunchedEffect
+		owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+			while (true) {
+				delay(5_000)
+				vm.loadEnrollment(quiet = true).join()
+			}
+		}
 	}
 
-	val schools = data?.schools ?: emptyList()
-	val rooms = data?.rooms?.filter { it.schoolId == schoolId } ?: emptyList()
-	val remainingUses = data?.tokens?.sumOf { (it.maxUses - it.uses).coerceAtLeast(0) } ?: 0
-
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = "Tahta ekle",
-				subtitle = "Tahtanın başındayken: okulu seçin, kayıt anahtarı oluşturun, komutu tahtanın terminaline yapıştırın."
-			)
+	val data = vm.enrollment
+	WebPage(onRefresh = { vm.loadEnrollment() }) {
+		WebPageHeader("Tahta ekle", "Tahtanın başındayken: okulu seçin, kayıt anahtarı oluşturun, komutu tahtanın terminaline yapıştırın.")
+		if (data == null) {
+			LoadingOrError(vm.loading, "Kayıt anahtarları yüklenemedi.") { vm.loadEnrollment() }
+			return@WebPage
 		}
-
-		item {
-			WebStatusStrip(
-				listOf(
-					WebStatusCell("Geçerli anahtar", (data?.tokens?.size ?: 0).toString(), large = true),
-					WebStatusCell("Kalan kullanım hakkı", remainingUses.toString(), large = true),
-					WebStatusCell("Son 7 günde eklenen tahta", (data?.enrolledWeek ?: 0).toString(), large = true, tint = palette.success),
-					WebStatusCell("Kurulacak ajan sürümü", data?.latestRelease ?: "—", large = true, mono = true, detail = if (data?.latestRelease == null) "Henüz ajan paketi yüklenmedi" else null)
-				)
+		WebStatusStrip(
+			listOf(
+				WebStatusCell("Geçerli anahtar", "${data.tokens.size}", large = true),
+				WebStatusCell("Kalan kullanım hakkı", "${data.tokens.sumOf { (it.maxUses - it.uses).coerceAtLeast(0) }}", large = true),
+				WebStatusCell("Son 7 günde eklenen tahta", "${data.enrolledWeek}", large = true),
+				WebStatusCell("Kurulacak ajan sürümü", data.latestRelease ?: "—", mono = true, tint = p.warning.takeIf { data.latestRelease == null })
 			)
-		}
-
-		item {
+		)
+		WebColumns(listOf(7f, 5f), minWidth = 760.dp) {
 			WebSection("Okula tahta ekle") {
 				Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-					Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-						WebBadge("Okul ve sınıf")
-						Text("›", color = palette.baseContent.copy(alpha = 0.5f))
-						WebBadge("Anahtar")
-						Text("›", color = palette.baseContent.copy(alpha = 0.5f))
-						WebBadge("Tahtada çalıştır")
-					}
-					HorizontalDivider(color = palette.base300)
-
-					val token = created
-					if (token != null) {
-						val clipboard = LocalClipboardManager.current
-						WebAlert(
-							"\"${token.label}\" anahtarı hazır. Anahtar yalnızca şimdi gösterilir; sunucuda yalnızca özeti saklanır. Sayfadan ayrılmadan kopyalayın.",
-							palette.warning,
-							Icons.Filled.Warning
-						)
-						Text("Her tahtada Uçbirim'e yazın", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-						Column(
-							Modifier
-								.fillMaxWidth()
-								.clip(RoundedCornerShape(6.dp))
-								.background(palette.base100)
-								.padding(10.dp),
-							verticalArrangement = Arrangement.spacedBy(6.dp)
-						) {
-							Text(token.command, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent)
-							Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-								WebButton("Kopyala", Icons.Filled.ContentCopy, tone = WebTone.Ghost) {
-									clipboard.setText(AnnotatedString(token.command))
-								}
-								WebButton("kur.sh kopyala", tone = WebTone.Ghost) {
-									clipboard.setText(AnnotatedString(token.script))
-								}
-							}
-						}
-						WebNotice("Komut kısa ve elle yazılabilir; kod büyük/küçük harf ve tire farkı gözetmez. ETAP yönetici şifresini girin; ajan indirilir, kurulur, tahta bu okula kaydolur ve sonunda ✔ işareti görünür.")
-
-						Text("Kayıt anahtarı", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-						Row(
-							Modifier
-								.fillMaxWidth()
-								.clip(RoundedCornerShape(6.dp))
-								.background(palette.primary.copy(alpha = 0.1f))
-								.padding(10.dp),
-							verticalAlignment = Alignment.CenterVertically
-						) {
-							Text(token.token, fontSize = 14.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, color = palette.baseContent, modifier = Modifier.weight(1f))
-							WebButton("Kopyala", Icons.Filled.ContentCopy, tone = WebTone.Ghost) {
-								clipboard.setText(AnnotatedString(token.token))
-							}
-						}
-						WebNotice("${token.maxUses} tahtada kullanılabilir · son geçerlilik ${dateTime(token.expiresAt)}")
-						WebButton("Yeni anahtar oluştur", Icons.Filled.Add, tone = WebTone.Primary) { created = null }
-					} else {
-						WebLabeledSelect(
-							label = "Okul",
-							options = listOf("" to "Okul seçin") + schools.map { it.id to it.name },
-							value = schoolId,
-							onSelect = {
-								schoolId = it
-								roomId = ""
-							},
-							modifier = Modifier.fillMaxWidth()
-						)
-						if (schools.isEmpty()) WebNotice("Yetkili olduğunuz okul yok. Yöneticinizden okul ataması isteyin.")
-						WebLabeledSelect(
-							label = "Sınıf (isteğe bağlı)",
-							options = listOf("" to "Sınıf sonra atanacak") + rooms.map { it.id to listOfNotNull(it.block, it.name).joinToString(" · ") },
-							value = roomId,
-							onSelect = { roomId = it },
-							modifier = Modifier.fillMaxWidth()
-						)
-						WebNotice("Tek bir tahta için sınıfı seçerseniz tahta doğrudan o sınıfa yerleşir.")
-						FormText("Etiket", label, { label = it }, placeholder = "Örn. A Blok kurulumu – Eylül")
-						WebNotice("Denetim kaydında ve anahtar listesinde görünür.")
-						FormNumber("Kaç tahtada kullanılacak", maxUses, { maxUses = it })
-						WebNotice("Tek tahta için 1 bırakın. Bir koridordaki tüm tahtalar için sayıyı artırın (en fazla 500).")
-						WebLabeledSelect(
-							label = "Geçerlilik süresi",
-							options = listOf("1d" to "1 gün", "7d" to "7 gün", "30d" to "30 gün"),
-							value = expiry,
-							onSelect = { expiry = it },
-							modifier = Modifier.fillMaxWidth()
-						)
-						WebNotice("Süre dolan veya hakkı biten anahtar kendiliğinden geçersiz olur.")
-						WebButton(
-							label = if (vm.busy) "Oluşturuluyor" else "Anahtar oluştur",
-							tone = WebTone.Primary,
-							enabled = schoolId.isNotBlank() && !vm.busy,
-							onClick = {
-								val body = buildJsonObject {
-									put("schoolId", schoolId)
-									if (roomId.isNotBlank()) put("roomId", roomId)
-									put("label", label.ifBlank { "Mobil kayıt" })
-									put("maxUses", maxUses.toIntOrNull() ?: 1)
-									put("expiry", expiry)
-								}.toString()
-								vm.createEnrollment(body) { created = it }
-							}
-						)
-					}
+					val ready = created
+					if (ready == null) CreateForm(vm, data) { created = it }
+					else CreatedView(ready, data, onDevice) { created = null }
 				}
 			}
-		}
-
-		item {
-			WebSection("Kayıt sırasında ne olur?") {
-				Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					WebNotice("• Ajan kendi anahtar çiftini tahtada üretir; gizli anahtar tahtadan hiç çıkmaz, sunucuya yalnızca açık anahtar gönderilir.")
-					WebNotice("• Tahtaya şifre veya kalıcı parola yazılmaz. Kayıt anahtarının kullanım sayısı ve süresi sınırlıdır.")
-					WebNotice("• Yeniden kurulan (imajı basılan) tahta aynı okulda aynı seri numarasıyla kaydolursa kimliğini, sınıfını ve geçmişini korur.")
-					WebNotice("• Sınıf seçilmediyse tahta \"atanmamış\" olarak gelir; sonradan Okullar ve sınıflar sayfasından yerleştirebilirsiniz.")
-				}
+			WebSection("Kayıt sırasında ne olur?", Modifier.webColumn(1)) {
+				Explain(Icons.Filled.Fingerprint, "Ajan kendi anahtar çiftini tahtada üretir; gizli anahtar tahtadan hiç çıkmaz, sunucuya yalnızca açık anahtar gönderilir.")
+				Explain(Icons.Filled.VerifiedUser, "Tahtaya şifre veya kalıcı parola yazılmaz. Kayıt anahtarının kullanım sayısı ve süresi sınırlıdır.")
+				Explain(Icons.Filled.RestartAlt, "Yeniden kurulan (imajı basılan) tahta aynı okulda aynı seri numarasıyla kaydolursa kimliğini, sınıfını ve geçmişini korur.")
+				Explain(Icons.Filled.MeetingRoom, "Sınıf seçilmediyse tahta \"atanmamış\" olarak gelir; sonradan Okullar ve sınıflar sayfasından yerleştirebilirsiniz.")
 			}
-		}
-
-		item {
-			WebSection(
-				"Geçerli kayıt anahtarları",
-				trailing = { WebBadge((data?.tokens?.size ?: 0).toString(), mono = true) }
-			) {
-				if (data?.tokens.isNullOrEmpty()) {
-					WebEmpty("Geçerli anahtar yok. Yukarıdan yeni bir anahtar oluşturun.")
-				} else {
-					data!!.tokens.forEachIndexed { index, token ->
-						Row(
-							Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-							verticalAlignment = Alignment.CenterVertically
-						) {
-							Column(Modifier.weight(1f)) {
-								Text(token.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-								Text(
-									"${token.schoolName} · ${token.roomName ?: "Tüm okul"}",
-									fontSize = 11.sp,
-									color = palette.baseContent.copy(alpha = 0.6f)
-								)
-								Text(
-									"${token.uses} / ${token.maxUses} kullanım",
-									fontSize = 11.sp,
-									fontFamily = FontFamily.Monospace,
-									color = palette.baseContent.copy(alpha = 0.55f)
-								)
-							}
-							Column(horizontalAlignment = Alignment.End) {
-								Text(dateTime(token.expiresAt), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.7f))
-								if (expiresSoon(token.expiresAt)) {
-									WebBadge("24 saatten az", tone = palette.warning)
-								}
-							}
-							WebButton("İptal et", Icons.Filled.Delete, tone = WebTone.Danger) { revokeId = token.id }
-						}
-						if (index < data!!.tokens.lastIndex) HorizontalDivider(color = palette.base300)
-					}
-				}
+			WebSection("Geçerli kayıt anahtarları", trailing = { WebBadge("${data.tokens.size}", mono = true) }) {
+				if (data.tokens.isEmpty()) WebEmpty("Geçerli anahtar yok. Yukarıdan yeni bir anahtar oluşturun.")
+				data.tokens.forEach { token -> TokenItem(token, data.boards.filter { it.tokenId == token.id }, !vm.busy) { revoking = token } }
 			}
-		}
-
-		item {
-			WebSection("Son eklenen tahtalar") {
-				if (data?.recent.isNullOrEmpty()) {
-					WebEmpty("Henüz kayıtlı tahta yok. Komutu bir tahtada çalıştırdığınızda burada görünür.")
-				} else {
-					data!!.recent.forEachIndexed { index, board ->
-						Row(
-							Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(8.dp)
-						) {
-							Box(
-								Modifier
-									.size(8.dp)
-									.clip(CircleShape)
-									.background(if (board.status == "online") palette.success else palette.error)
-							)
-							Column(Modifier.weight(1f)) {
-								Text(board.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-								Text(board.hostname ?: "", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.55f))
-								Text(
-									listOfNotNull(board.roomName ?: "Atanmamış", board.schoolName).joinToString(" · "),
-									fontSize = 11.sp,
-									color = palette.baseContent.copy(alpha = 0.6f)
-								)
-								Text(
-									listOfNotNull(board.serial, board.agentVersion?.let { "Ajan $it" }).joinToString(" · "),
-									fontSize = 11.sp,
-									fontFamily = FontFamily.Monospace,
-									color = palette.baseContent.copy(alpha = 0.55f)
-								)
-							}
-							Text(dateTime(board.enrolledAt), fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.55f))
+			WebSection("Son eklenen tahtalar", Modifier.webColumn(1)) {
+				if (data.recent.isEmpty()) WebEmpty("Henüz kayıtlı tahta yok. Komutu bir tahtada çalıştırdığınızda burada görünür.")
+				data.recent.forEach { board ->
+					WebTableRow({ onDevice(board.id) }) {
+						StatusDot(board.status == "online", Modifier.align(Alignment.CenterVertically))
+						WebRowText(board.name, "${board.roomName ?: "Atanmamış"} · ${board.schoolName}", board.hostname)
+						Column(horizontalAlignment = Alignment.End) {
+							WebMuted("Ajan ${board.agentVersion ?: "—"}", mono = true)
+							WebMuted(relativeTime(board.enrolledAt), mono = true)
 						}
-						if (index < data!!.recent.lastIndex) HorizontalDivider(color = palette.base300)
 					}
 				}
 			}
 		}
 	}
+	ConfirmDialog(
+		revoking,
+		title = { "Kayıt anahtarı iptal edilsin mi?" },
+		message = { "“${it.label}” anahtarıyla artık yeni tahta eklenemez. Bu anahtarla daha önce eklenmiş tahtalar etkilenmez." },
+		confirmLabel = "İptal et",
+		onDismiss = { revoking = null }
+	) { vm.revokeEnrollment(it.id) }
+}
 
-	revokeId?.let { id ->
-		androidx.compose.material3.AlertDialog(
-			onDismissRequest = { revokeId = null },
-			title = { Text("Kayıt anahtarı iptal edilsin mi?") },
-			text = { Text("Bu anahtarla artık yeni tahta eklenemez. Bu anahtarla daha önce eklenmiş tahtalar etkilenmez.") },
-			confirmButton = {
-				TextButton(onClick = {
-					vm.revokeEnrollment(id)
-					revokeId = null
-				}) { Text("İptal et", color = palette.error) }
-			},
-			dismissButton = { TextButton(onClick = { revokeId = null }) { Text("Vazgeç") } }
+@Composable
+private fun Explain(icon: ImageVector, text: String) {
+	val p = tebesirColors()
+	WebTableRow {
+		Icon(icon, contentDescription = null, tint = p.baseContent.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+		Text(text, fontSize = 13.sp, color = p.baseContent, modifier = Modifier.weight(1f))
+	}
+}
+
+@Composable
+private fun TokenItem(token: EnrollmentTokenRow, boards: List<TokenBoard>, enabled: Boolean, onRevoke: () -> Unit) {
+	val p = tebesirColors()
+	val expires = parseTime(token.expiresAt)
+	WebTableRow {
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+			Row { WebRowText(token.label, "${token.schoolName} · ${token.roomName ?: "Tüm okul"}", titleLines = 2) }
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				WebMuted("${token.uses} / ${token.maxUses}", mono = true)
+				WebBar(token.uses.toFloat() / token.maxUses.coerceAtLeast(1), p.primary, Modifier.width(52.dp))
+			}
+			WebMuted("Oluşturan: ${token.createdBy ?: "—"} · ${relativeTime(token.createdAt)}")
+			if (boards.isNotEmpty()) WebMuted(boards.joinToString(", ") { it.name.ifBlank { it.hostname ?: "—" } })
+		}
+		Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+			WebMuted(dateTime(token.expiresAt), mono = true)
+			if (expires != null && Duration.between(Instant.now(), expires).toHours() < 24) {
+				WebBadge("24 saatten az", tone = p.warning, icon = Icons.Filled.Warning)
+			}
+			WebButton("İptal et", Icons.Filled.Block, tone = WebTone.Danger, enabled = enabled, onClick = onRevoke)
+		}
+	}
+}
+
+@Composable
+private fun CreateForm(vm: AppViewModel, data: EnrollmentResponse, onCreated: (CreatedEnrollment) -> Unit) {
+	val p = tebesirColors()
+	var school by rememberSaveable { mutableStateOf(data.schools.singleOrNull()?.id.orEmpty()) }
+	var room by rememberSaveable { mutableStateOf("") }
+	var label by rememberSaveable { mutableStateOf("") }
+	var uses by rememberSaveable { mutableStateOf("1") }
+	var expiry by rememberSaveable { mutableStateOf("1d") }
+
+	if (data.schools.isEmpty()) {
+		WebAlert("Yetkili olduğunuz okul yok. Yöneticinizden okul ataması isteyin.", p.error, Icons.Filled.Error)
+		return
+	}
+	WebLabeledSelect("Okul", listOf("" to "Okul seçin") + data.schools.map { it.id to it.name }, school, {
+		school = it
+		room = ""
+	})
+	WebLabeledSelect(
+		"Sınıf (isteğe bağlı)",
+		listOf("" to "Sınıf sonra atanacak") + data.rooms.filter { it.schoolId == school }.map { it.id to roomPlace(it.block, it.floor, it.name) },
+		room,
+		{ room = it }
+	)
+	WebNotice("Tek bir tahta için sınıfı seçerseniz tahta doğrudan o sınıfa yerleşir.")
+	FormText("Etiket", label, { label = it }, placeholder = "Örn. A Blok kurulumu – Eylül")
+	WebNotice("Denetim kaydında ve anahtar listesinde görünür.")
+	FormNumber("Kaç tahtada kullanılacak", uses, { uses = it })
+	WebNotice("Tek tahta için 1 bırakın. Bir koridordaki tüm tahtalar için sayıyı artırın (en fazla 500).")
+	WebField("Geçerlilik süresi") {
+		Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+			listOf("1d" to "1 gün", "7d" to "7 gün", "30d" to "30 gün").forEach { (id, text) ->
+				WebButton(text, tone = if (expiry == id) WebTone.Primary else WebTone.Normal) { expiry = id }
+			}
+		}
+	}
+	WebNotice("Süre dolan veya hakkı biten anahtar kendiliğinden geçersiz olur.")
+	WebButton(
+		if (vm.busy) "Oluşturuluyor…" else "Anahtar oluştur",
+		Icons.Filled.Key,
+		tone = WebTone.Primary,
+		enabled = !vm.busy && school.isNotEmpty() && label.isNotBlank() && uses.toIntOrNull()?.let { it in 1..500 } == true
+	) {
+		vm.createEnrollment(
+			jsonOf("schoolId" to school, "roomId" to room, "label" to label, "maxUses" to uses.toInt(), "expiry" to expiry),
+			onCreated
 		)
 	}
 }
 
-private fun expiresSoon(iso: String?): Boolean {
-	val instant = runCatching { java.time.Instant.parse(iso ?: return false) }.getOrNull() ?: return false
-	return instant.isBefore(java.time.Instant.now().plusSeconds(86_400))
+@Composable
+private fun CreatedView(created: CreatedEnrollment, data: EnrollmentResponse, onDevice: (String) -> Unit, onNew: () -> Unit) {
+	val p = tebesirColors()
+	val clipboard = LocalClipboardManager.current
+	val enrolled = data.boards.filter { it.tokenId == created.id }
+	WebAlert(
+		"“${created.label}” anahtarı hazır. Anahtar yalnızca şimdi gösterilir; sunucuda yalnızca özeti saklanır. Sayfadan ayrılmadan kopyalayın.",
+		p.warning,
+		Icons.Filled.Warning
+	)
+	if (data.latestRelease == null) {
+		WebAlert("Henüz yüklenmiş ajan paketi yok; komuttaki indirme adımı başarısız olur.", p.error, Icons.Filled.Error)
+	}
+	WebField("Her tahtada Uçbirim'e yazın") { WebCopyField(created.command, "Komut") }
+	WebNotice("Komut kısa ve elle yazılabilir; kod büyük/küçük harf ve tire farkı gözetmez. ETAP yönetici şifresini girin; ajan indirilir, kurulur, tahta bu okula kaydolur ve sonunda ✔ işareti görünür.")
+	WebField("Kayıt anahtarı") { WebCopyField(created.token, "Kayıt anahtarı") }
+	WebNotice("${created.maxUses} tahtada kullanılabilir · son geçerlilik ${dateTime(created.expiresAt)}")
+	WebSection("Bu kodla kaydolan tahtalar", trailing = { WebMuted("${enrolled.size} / ${created.maxUses} tahta", mono = true) }) {
+		if (enrolled.isEmpty()) WebEmpty("Henüz kaydolan tahta yok.")
+		enrolled.forEach { board ->
+			WebTableRow({ onDevice(board.id) }) {
+				StatusDot(board.status == "online", Modifier.align(Alignment.CenterVertically))
+				WebRowText(board.name.ifBlank { board.hostname ?: "—" }, board.roomName ?: "Atanmamış")
+				WebMuted(relativeTime(board.enrolledAt))
+			}
+		}
+		WebNotice("Liste birkaç saniyede bir yenilenir; kurulum yaptıkça tahtalar burada belirir.", Modifier.padding(12.dp))
+	}
+	WebSection("İnternet yavaşsa: USB ile kurulum") {
+		Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+			WebNotice("İki dosyayı bir USB belleğe kopyalayın. Her tahtada belleği takıp yalnızca şunu yazın:")
+			Text("sudo sh /media/*/*/kur.sh", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = p.baseContent)
+			WebButton("kur.sh kopyala", Icons.Filled.ContentCopy) { clipboard.setText(AnnotatedString(created.script)) }
+		}
+	}
+	WebButton("Yeni anahtar oluştur", Icons.Filled.Refresh, onClick = onNew)
 }

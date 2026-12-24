@@ -1,7 +1,9 @@
 package tr.edu.tebesir.mobile.data
 
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
+import okio.source
 
 // ---------------------------------------------------------------------------
 // Device detail extras
@@ -45,7 +47,8 @@ data class SchoolDetail(
 	val rooms: List<RoomRow> = emptyList(),
 	val groups: List<SchoolGroup> = emptyList(),
 	val boards: List<SchoolBoard> = emptyList(),
-	val canManage: Boolean = false
+	val canManage: Boolean = false,
+	val canDelete: Boolean = false
 )
 
 // ---------------------------------------------------------------------------
@@ -70,12 +73,33 @@ data class AlertRuleRow(
 )
 
 @Serializable
+data class ChannelConfig(
+	val to: List<String> = emptyList(),
+	val chatId: String? = null,
+	val url: String? = null
+)
+
+@Serializable
+data class AlertKindMeta(
+	val unit: String? = null,
+	val usesDuration: Boolean = false,
+	val min: Double? = null,
+	val max: Double? = null,
+	val defaultThreshold: Double? = null,
+	val defaultDuration: Int? = null
+)
+
+/** Which notification channels the server is set up for. */
+@Serializable
+data class NotifyCapabilities(val smtp: Boolean = false, val telegram: Boolean = false)
+
+@Serializable
 data class ChannelRow(
 	val id: String = "",
 	val name: String = "",
 	val kind: String = "",
 	val enabled: Boolean = false,
-	val config: JsonElement? = null,
+	val config: ChannelConfig? = null,
 	val manageable: Boolean = false,
 	val usedBy: List<String> = emptyList()
 )
@@ -85,6 +109,8 @@ data class AlertMeta(
 	val rules: List<AlertRuleRow> = emptyList(),
 	val channels: List<ChannelRow> = emptyList(),
 	val kinds: List<String> = emptyList(),
+	val kindMeta: Map<String, AlertKindMeta> = emptyMap(),
+	val capabilities: NotifyCapabilities = NotifyCapabilities(),
 	val canManageGlobal: Boolean = false,
 	val schools: List<School> = emptyList()
 )
@@ -103,7 +129,20 @@ data class EnrollmentTokenRow(
 	val uses: Int = 0,
 	val maxUses: Int = 0,
 	val expiresAt: String? = null,
-	val createdAt: String? = null
+	val createdAt: String? = null,
+	val createdBy: String? = null
+)
+
+/** A board that enrolled with one of the live tokens. */
+@Serializable
+data class TokenBoard(
+	val id: String = "",
+	val tokenId: String? = null,
+	val name: String = "",
+	val hostname: String? = null,
+	val status: String = "offline",
+	val roomName: String? = null,
+	val enrolledAt: String? = null
 )
 
 @Serializable
@@ -124,6 +163,7 @@ data class EnrollmentResponse(
 	val rooms: List<RoomRow> = emptyList(),
 	val tokens: List<EnrollmentTokenRow> = emptyList(),
 	val recent: List<RecentEnrollment> = emptyList(),
+	val boards: List<TokenBoard> = emptyList(),
 	val enrolledWeek: Int = 0,
 	val latestRelease: String? = null,
 	val canManageReleases: Boolean = false,
@@ -184,7 +224,9 @@ data class ReleaseRow(
 	val channel: String = "stable",
 	val notes: String? = null,
 	val uploadedAt: String? = null,
-	val source: String? = null
+	val source: String? = null,
+	/** Boards running this version. */
+	val boards: Int = 0
 )
 
 @Serializable
@@ -194,6 +236,7 @@ data class SettingsResponse(
 	val users: List<AdminUserRow>? = null,
 	val agent: AgentSettings? = null,
 	val releases: List<ReleaseRow>? = null,
+	val signingFingerprint: String? = null,
 	val schools: List<School> = emptyList(),
 	val canManageReleases: Boolean = false
 )
@@ -215,6 +258,16 @@ data class SoftwareStrip(
 )
 
 @Serializable
+data class PolicySummary(
+	val boards: Int = 0,
+	val compliant: Int = 0,
+	val missingRequired: Int = 0,
+	val forbiddenPresent: Int = 0,
+	val belowTarget: Int = 0,
+	val etapUnknown: Int = 0
+)
+
+@Serializable
 data class SoftwarePolicy(
 	val id: String = "",
 	val name: String = "",
@@ -227,7 +280,8 @@ data class SoftwarePolicy(
 	val targetEtapVersion: String? = null,
 	val enabled: Boolean = false,
 	val createdAt: String? = null,
-	val manageable: Boolean = false
+	val manageable: Boolean = false,
+	val summary: PolicySummary? = null
 )
 
 @Serializable
@@ -324,7 +378,7 @@ data class ScheduleWinner(
 	val id: String = "",
 	val name: String = "",
 	val tier: String = "global",
-	val schedule: JsonElement? = null
+	val schedule: PowerSchedule? = null
 )
 
 @Serializable

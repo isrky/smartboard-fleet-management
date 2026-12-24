@@ -1,6 +1,7 @@
 package tr.edu.tebesir.mobile.data
 
-import kotlinx.serialization.SerialName
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.input.key.key
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
@@ -24,16 +25,15 @@ data class School(
 data class LoginResponse(val token: String? = null, val user: User? = null)
 
 @Serializable
-data class LoginRequest(val email: String, val password: String)
-
-@Serializable
 data class Me(
 	val user: User = User(),
 	val permissions: List<String> = emptyList(),
 	val schools: List<School> = emptyList(),
 	val canManageGlobal: Boolean = false,
 	val webOrigin: String = "",
-	val gateway: String = ""
+	val gateway: String = "",
+	/** Short id of the key that signs scripts, as shown on the web's script page. */
+	val scriptKey: String? = null
 ) {
 	fun can(action: String) = permissions.contains(action)
 }
@@ -93,9 +93,12 @@ data class OverviewCounts(
 	val devices: Int = 0,
 	val online: Int = 0,
 	val offline: Int = 0,
+	val offlineLong: Int = 0,
 	val pendingUpdates: Int = 0,
+	val pendingPackages: Int = 0,
 	val openAlerts: Int = 0,
-	val failedCommands: Int = 0
+	val failedCommands: Int = 0,
+	val expiredCommands: Int = 0
 )
 
 @Serializable
@@ -138,6 +141,7 @@ data class AlertRow(
 	val acknowledgedAt: String? = null,
 	val acknowledgedBy: String? = null,
 	val resolvedAt: String? = null,
+	val schoolId: String? = null,
 	val deviceId: String = "",
 	val deviceName: String = "",
 	val schoolName: String = "",
@@ -150,14 +154,18 @@ data class JobRow(
 	val name: String = "",
 	val kind: String = "",
 	val createdAt: String? = null,
-	val target: JsonElement? = null,
-	val args: JsonElement? = null,
 	val createdBy: String? = null,
 	val total: Int = 0,
 	val succeeded: Int = 0,
 	val failed: Int = 0,
-	val pending: Int = 0
+	val cancelled: Int = 0,
+	val pending: Int = 0,
+	/** Only on the job page: what the command was sent with. */
+	val summary: List<JobArg> = emptyList()
 )
+
+@Serializable
+data class JobArg(val key: String = "", val value: String = "")
 
 @Serializable
 data class Overview(
@@ -167,7 +175,9 @@ data class Overview(
 	val health: List<HealthRow> = emptyList(),
 	val versions: Versions = Versions(),
 	val recentAlerts: List<AlertRow> = emptyList(),
-	val recentJobs: List<JobRow> = emptyList()
+	val recentJobs: List<JobRow> = emptyList(),
+	/** Fleet averages of the last 6 hours in 15-minute steps. */
+	val trend: List<MetricPoint> = emptyList()
 )
 
 @Serializable
@@ -182,6 +192,7 @@ data class FleetCounts(
 	val openAlerts: Int = 0
 )
 
+@Serializable
 data class DevicesResponse(
 	val items: List<DeviceSummary> = emptyList(),
 	val total: Int = 0,
@@ -193,6 +204,22 @@ data class DevicesResponse(
 
 @Serializable
 data class GroupRow(val id: String = "", val name: String = "")
+
+/** The board's ETA Kayıt (MEB registry) entry, checked against its school and room. */
+@Serializable
+data class EtaView(
+	val registered: Boolean = false,
+	val schoolCode: String? = null,
+	val schoolName: String? = null,
+	val cityName: String? = null,
+	val townName: String? = null,
+	val unitName: String? = null,
+	val mac: String? = null,
+	val checkedAt: Double? = null,
+	val schoolMatches: Boolean = false,
+	val inRoom: Boolean = false,
+	val applicable: Boolean = false
+)
 
 @Serializable
 data class DeviceFull(
@@ -220,7 +247,7 @@ data class DeviceFull(
 	val hardware: Hardware? = null,
 	val telemetry: Telemetry? = null,
 	val upgradableCount: Int = 0,
-	val etaRegistration: JsonElement? = null,
+	val eta: EtaView? = null,
 	val notes: String? = null,
 	val enrolledAt: String? = null,
 	val revokedAt: String? = null
@@ -232,9 +259,9 @@ data class DeviceFull(
 @Serializable
 data class MetricPoint(
 	val ts: String = "",
-	val cpuPct: Double = 0.0,
-	val memPct: Double = 0.0,
-	val diskPct: Double = 0.0,
+	val cpuPct: Double? = null,
+	val memPct: Double? = null,
+	val diskPct: Double? = null,
 	val tempC: Double? = null
 )
 
@@ -277,7 +304,6 @@ data class UpgradableRow(
 @Serializable
 data class LatestScreenshot(
 	val commandId: String = "",
-	val pngBase64: String = "",
 	val finishedAt: String? = null
 )
 
@@ -329,8 +355,19 @@ data class ActionCount(val count: Int = 0)
 data class CommandOptions(
 	val kinds: List<String> = emptyList(),
 	val scripts: List<ScriptOption> = emptyList(),
-	val releases: List<ReleaseOption> = emptyList()
+	val releases: List<ReleaseOption> = emptyList(),
+	val maxFileBytes: Long = 95L * 1024 * 1024
 )
+
+@Serializable
+data class UploadedFile(val id: String = "", val fileName: String = "")
+
+@Serializable
+data class IdResponse(val id: String? = null)
+
+/** Changing the password ends every session, so this device gets a new one. */
+@Serializable
+data class PasswordResponse(val token: String? = null)
 
 @Serializable
 data class ScriptOption(val id: String = "", val name: String = "", val version: Int = 1)
@@ -347,12 +384,19 @@ data class RemoteTicket(
 )
 
 @Serializable
+data class AutomationTarget(
+	val schoolIds: List<String> = emptyList(),
+	val groupIds: List<String> = emptyList(),
+	val deviceIds: List<String> = emptyList()
+)
+
+@Serializable
 data class AutomationRow(
 	val id: String = "",
 	val name: String = "",
 	val kind: String = "",
 	val args: JsonElement? = null,
-	val target: JsonElement? = null,
+	val target: AutomationTarget? = null,
 	val targetKind: String = "all",
 	val targetName: String? = null,
 	val frequency: String = "daily",
@@ -376,10 +420,12 @@ data class ScheduleRow(
 	val schoolId: String? = null,
 	val groupId: String? = null,
 	val targetName: String? = null,
-	val schedule: JsonElement? = null,
+	val schedule: PowerSchedule? = null,
 	val enabled: Boolean = false,
 	val createdAt: String? = null,
-	val manageable: Boolean = false
+	val manageable: Boolean = false,
+	/** Name of the newer schedule that applies instead of this one, if any. */
+	val shadowedBy: String? = null
 )
 
 @Serializable
@@ -411,31 +457,14 @@ data class SchoolRow(
 	val contactPhone: String? = null,
 	val devices: Int = 0,
 	val online: Int = 0,
+	/** Every board row, including revoked ones: a school with any cannot be deleted. */
+	val deviceRows: Int = 0,
 	val rooms: List<RoomRow> = emptyList(),
 	val groups: List<GroupFull> = emptyList()
 )
 
 @Serializable
-data class SchoolsResponse(val schools: List<SchoolRow> = emptyList())
-
-@Serializable
-data class PolicyRow(
-	val id: String = "",
-	val name: String = "",
-	val schoolId: String? = null,
-	val groupId: String? = null,
-	val required: List<String> = emptyList(),
-	val forbidden: List<String> = emptyList(),
-	val targetEtapVersion: String? = null,
-	val enabled: Boolean = true
-)
-
-@Serializable
-data class SoftwareResponse(
-	val policies: List<PolicyRow> = emptyList(),
-	val upgradable: Int = 0,
-	val packages: Int = 0
-)
+data class SchoolsResponse(val schools: List<SchoolRow> = emptyList(), val canCreate: Boolean = false)
 
 @Serializable
 data class ScriptRow(
@@ -450,6 +479,7 @@ data class ScriptRow(
 	val updatedAt: String? = null,
 	val updatedBy: String? = null,
 	val lines: Int = 0,
+	val sha256: String? = null,
 	val signed: Boolean = false,
 	val canEdit: Boolean = true
 )
@@ -463,6 +493,7 @@ data class ScriptDetail(
 	val description: String? = null,
 	val interpreter: String = "bash",
 	val body: String = "",
+	val sha256: String? = null,
 	val version: Int = 1,
 	val timeoutSec: Int = 300,
 	val updatedAt: String? = null,
@@ -479,8 +510,20 @@ data class AuditRow(
 	val action: String = "",
 	val targetType: String? = null,
 	val targetId: String? = null,
-	val details: JsonElement? = null,
 	val ip: String? = null
+)
+
+@Serializable
+data class AuditStrip(val total: Int = 0, val last24h: Int = 0, val actors: Int = 0)
+
+@Serializable
+data class AuditUser(val id: String = "", val name: String = "", val email: String = "")
+
+@Serializable
+data class AuditOptions(
+	val users: List<AuditUser> = emptyList(),
+	val actions: List<String> = emptyList(),
+	val targetTypes: List<String> = emptyList()
 )
 
 @Serializable
@@ -488,23 +531,20 @@ data class AuditResponse(
 	val items: List<AuditRow> = emptyList(),
 	val total: Int = 0,
 	val page: Int = 1,
-	val pageSize: Int = 40
+	val pageSize: Int = 40,
+	val strip: AuditStrip = AuditStrip(),
+	val options: AuditOptions = AuditOptions()
 )
 
 @Serializable
-data class UserRow(
-	val id: String = "",
-	val name: String = "",
-	val email: String = "",
-	val role: String = "viewer",
-	val locale: String? = null,
-	val createdAt: String? = null,
-	val schoolIds: List<String> = emptyList()
-)
+data class JobStrip(val running: Int = 0, val failures: Int = 0, val completed: Int = 0, val waiting: Int = 0)
 
 @Serializable
 data class JobsResponse(
 	val items: List<JobRow> = emptyList(),
+	val total: Int = 0,
+	val strip: JobStrip = JobStrip(),
+	val kinds: List<String> = emptyList(),
 	val page: Int = 1,
 	val pageSize: Int = 40
 )
@@ -513,19 +553,6 @@ data class JobsResponse(
 data class JobDetailResponse(
 	val job: JobRow = JobRow(),
 	val commands: List<CommandRow> = emptyList()
-)
-
-@Serializable
-data class CommandRequest(
-	val kind: String,
-	val args: Map<String, JsonElement> = emptyMap(),
-	val target: CommandTarget,
-	val name: String? = null
-)
-
-@Serializable
-data class CommandTarget(
-	@SerialName("deviceIds") val deviceIds: List<String>? = null
 )
 
 @Serializable

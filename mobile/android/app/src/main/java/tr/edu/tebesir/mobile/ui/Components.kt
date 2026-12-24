@@ -2,74 +2,72 @@ package tr.edu.tebesir.mobile.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import tr.edu.tebesir.mobile.data.DeviceSummary
+import androidx.compose.ui.unit.sp
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val tr = Locale.forLanguageTag("tr-TR")
+val tr: Locale = Locale.forLanguageTag("tr-TR")
 
 fun relativeTime(iso: String?): String {
-	if (iso.isNullOrBlank()) return "—"
-	val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return "—"
-	val diff = java.time.Duration.between(instant, Instant.now()).seconds.coerceAtLeast(0)
+	return relativeTime(parseTime(iso) ?: return "—")
+}
+
+fun relativeTime(instant: Instant): String {
+	// The web console clamps clock skew to "just now" instead of showing future times.
+	val diff = Duration.between(instant, Instant.now()).seconds.coerceAtLeast(0)
 	return when {
 		diff < 60 -> "az önce"
 		diff < 3600 -> "${diff / 60} dk önce"
 		diff < 86_400 -> "${diff / 3600} sa önce"
 		diff < 172_800 -> "dün"
 		diff < 7 * 86_400 -> "${diff / 86_400} gün önce"
-		else -> dateTime(iso)
+		else -> format(instant, "d MMM HH:mm")
 	}
 }
 
-fun dateTime(iso: String?): String {
-	if (iso.isNullOrBlank()) return "—"
-	val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return "—"
-	return DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", tr)
-		.withZone(ZoneId.systemDefault())
-		.format(instant)
-}
+fun parseTime(iso: String?): Instant? = iso?.let { runCatching { Instant.parse(it) }.getOrNull() }
 
-fun shortDate(iso: String?): String {
-	if (iso.isNullOrBlank()) return "—"
-	val instant = runCatching { Instant.parse(iso) }.getOrNull() ?: return "—"
-	return DateTimeFormatter.ofPattern("d MMM HH:mm", tr)
-		.withZone(ZoneId.systemDefault())
-		.format(instant)
-}
+fun format(instant: Instant, pattern: String): String =
+	DateTimeFormatter.ofPattern(pattern, tr).withZone(ZoneId.systemDefault()).format(instant)
+
+fun dateTime(iso: String?): String = parseTime(iso)?.let { format(it, "d MMM yyyy HH:mm") } ?: "—"
+
+fun shortDate(iso: String?): String = parseTime(iso)?.let { format(it, "d MMM HH:mm") } ?: "—"
+
+fun dayText(day: LocalDate): String = DateTimeFormatter.ofPattern("d MMM yyyy", tr).format(day)
 
 fun commandLabel(kind: String): String = when (kind) {
 	"reboot" -> "Yeniden başlat"
@@ -90,6 +88,8 @@ fun commandLabel(kind: String): String = when (kind) {
 	"wake_neighbor" -> "Komşudan uyandır"
 	"agent_update" -> "Ajanı güncelle"
 	"set_power_schedule" -> "Güç takvimi uygula"
+	"push_file" -> "Dosya gönder"
+	"play_video_url" -> "Video oynat (URL)"
 	else -> kind
 }
 
@@ -124,10 +124,21 @@ fun severityLabel(severity: String): String = when (severity) {
 	else -> severity
 }
 
+private val weekdays = listOf("Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi")
+
+/** The server counts weekdays from Sunday (0), like JavaScript. */
+fun weekdayName(weekday: Int): String = weekdays.getOrElse(weekday) { "—" }
+
+fun alertStatusLabel(status: String): String = when (status) {
+	"open" -> "Açık"
+	"acknowledged" -> "Onaylandı"
+	"resolved" -> "Çözüldü"
+	else -> status
+}
+
 fun scheduleText(frequency: String, time: String, weekday: Int?, dayOfMonth: Int?): String {
-	val days = listOf("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
 	return when (frequency) {
-		"weekly" -> "${days.getOrElse((weekday ?: 1) - 1) { "—" }} $time"
+		"weekly" -> "${weekdayName(weekday ?: 1)} $time"
 		"monthly" -> "Ayın ${dayOfMonth ?: 1}. günü $time"
 		else -> "Her gün $time"
 	}
@@ -145,132 +156,8 @@ fun StatusDot(online: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StatCard(
-	label: String,
-	value: String,
-	accent: Color? = null,
-	modifier: Modifier = Modifier
-) {
-	val palette = tebesirColors()
-	Column(
-		modifier
-			.clip(RoundedCornerShape(8.dp))
-			.background(palette.base100)
-			.border(1.dp, palette.base300, RoundedCornerShape(8.dp))
-			.padding(12.dp)
-	) {
-		Text(label, style = MaterialTheme.typography.labelSmall, color = palette.baseContent.copy(alpha = 0.7f))
-		Spacer(Modifier.height(2.dp))
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			if (accent != null) {
-				Box(Modifier.size(7.dp).clip(CircleShape).background(accent))
-				Spacer(Modifier.width(6.dp))
-			}
-			Text(
-				value,
-				style = MaterialTheme.typography.headlineSmall,
-				fontFamily = FontFamily.Monospace,
-				fontWeight = FontWeight.Medium
-			)
-		}
-	}
-}
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-	Text(
-		text,
-		modifier = modifier,
-		style = MaterialTheme.typography.titleSmall,
-		fontWeight = FontWeight.SemiBold
-	)
-}
-
-@Composable
 fun SeverityBadge(severity: String) {
-	val palette = tebesirColors()
-	WebBadge(severityLabel(severity), tone = severityColor(severity, palette))
-}
-
-@Composable
-fun DeviceCard(
-	device: DeviceSummary,
-	onClick: () -> Unit,
-	modifier: Modifier = Modifier
-) {
-	val palette = tebesirColors()
-	Row(
-		modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(8.dp))
-			.background(palette.base100)
-			.border(1.dp, palette.base300, RoundedCornerShape(8.dp))
-			.clickable(onClick = onClick)
-			.padding(12.dp),
-		verticalAlignment = Alignment.CenterVertically
-	) {
-		StatusDot(device.online)
-		Spacer(Modifier.width(10.dp))
-		Column(Modifier.weight(1f)) {
-			Text(device.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-			Text(
-				listOfNotNull(device.schoolName, device.place.takeIf { it.isNotBlank() })
-					.joinToString(" · "),
-				style = MaterialTheme.typography.bodySmall,
-				color = palette.baseContent.copy(alpha = 0.65f),
-				maxLines = 1,
-				overflow = TextOverflow.Ellipsis
-			)
-			val t = device.telemetry
-			if (t != null) {
-				Text(
-					buildString {
-						t.cpuPct?.let { append("CPU %${it.toInt()}  ") }
-						t.memPct?.let { append("RAM %${it.toInt()}") }
-						t.diskPct?.let { append("  Disk %${it.toInt()}") }
-					}.trim(),
-					style = MaterialTheme.typography.labelSmall,
-					fontFamily = FontFamily.Monospace,
-					color = palette.baseContent.copy(alpha = 0.6f)
-				)
-			}
-			Text(relativeTime(device.lastSeenAt), style = MaterialTheme.typography.labelSmall, color = palette.baseContent.copy(alpha = 0.5f))
-		}
-		if (device.openAlerts > 0) {
-			WebBadge(device.openAlerts.toString(), tone = palette.error, mono = true)
-		}
-		if (device.upgradableCount > 0) {
-			Spacer(Modifier.width(4.dp))
-			WebBadge(device.upgradableCount.toString(), tone = palette.info, mono = true)
-		}
-	}
-}
-
-@Composable
-fun LineChart(
-	values: List<Float>,
-	color: Color,
-	modifier: Modifier = Modifier,
-	height: Int = 72
-) {
-	Canvas(modifier.fillMaxWidth().height(height.dp)) {
-		if (values.size < 2) return@Canvas
-		val max = (values.maxOrNull() ?: 100f).coerceAtLeast(1f)
-		val step = size.width / (values.size - 1).coerceAtLeast(1)
-		val path = Path()
-		values.forEachIndexed { i, v ->
-			val x = i * step
-			val y = size.height - (v / max).coerceIn(0f, 1f) * size.height
-			if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-		}
-		drawLine(
-			color = color.copy(alpha = 0.18f),
-			start = Offset(0f, size.height),
-			end = Offset(size.width, size.height),
-			strokeWidth = 1f
-		)
-		drawPath(path, color = color, style = Stroke(width = 2.dp.toPx()))
-	}
+	WebBadge(severityLabel(severity), tone = severityColor(severity, tebesirColors()))
 }
 
 @Composable
@@ -280,31 +167,83 @@ fun LoadingBox(modifier: Modifier = Modifier) {
 	}
 }
 
+/** What a page shows until its data is there: a spinner, or the failure with a retry button. */
 @Composable
-fun EmptyBox(text: String, modifier: Modifier = Modifier) {
-	val palette = tebesirColors()
-	Box(
-		modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(8.dp))
-			.background(palette.base100)
-			.border(1.dp, palette.base300, RoundedCornerShape(8.dp))
-			.padding(24.dp),
-		contentAlignment = Alignment.Center
-	) {
-		Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.baseContent.copy(alpha = 0.65f))
+fun LoadingOrError(loading: Boolean, text: String, onRetry: () -> Unit) {
+	if (loading) LoadingBox() else WebLoadError(text, onRetry)
+}
+
+data class ChartLine(val color: Color, val values: List<Double?>)
+
+/**
+ * Lines over time on a 0–100 scale. A missing sample breaks the line instead of dropping to zero.
+ * [times] are the ISO timestamps of the values.
+ */
+@Composable
+fun LineChart(times: List<String>, lines: List<ChartLine>, description: String, height: Dp = 150.dp) {
+	val p = tebesirColors()
+	val measurer = rememberTextMeasurer()
+	val label = TextStyle(fontSize = 9.sp, color = p.baseContent.copy(alpha = 0.55f))
+	val seconds = remember(times) { times.map { parseTime(it)?.epochSecond } }
+	val start = seconds.firstNotNullOfOrNull { it } ?: return
+	val span = ((seconds.lastOrNull { it != null } ?: start) - start).coerceAtLeast(1)
+	val pattern = if (span > 36 * 3600) "d MMM" else "HH:mm"
+	Canvas(Modifier.fillMaxWidth().height(height).semantics { contentDescription = description }) {
+		val left = 26.dp.toPx()
+		val bottom = size.height - 16.dp.toPx()
+		val top = 6.dp.toPx()
+		val width = size.width - left - 6.dp.toPx()
+		fun x(second: Long) = left + width * (second - start) / span
+		fun y(value: Double) = bottom - (bottom - top) * (value.coerceIn(0.0, 100.0) / 100).toFloat()
+		for (mark in 0..100 step 25) {
+			val at = y(mark.toDouble())
+			drawLine(p.base300, Offset(left, at), Offset(left + width, at), 1.dp.toPx())
+			val text = measurer.measure("$mark", label)
+			drawText(text, topLeft = Offset(left - text.size.width - 4.dp.toPx(), at - text.size.height / 2f))
+		}
+		for (step in 0..3) {
+			val second = start + span * step / 3
+			val text = measurer.measure(format(Instant.ofEpochSecond(second), pattern), label)
+			val at = (x(second) - text.size.width / 2f).coerceIn(left, size.width - text.size.width)
+			drawText(text, topLeft = Offset(at, bottom + 3.dp.toPx()))
+		}
+		lines.forEach { line ->
+			val path = Path()
+			var open = false
+			line.values.forEachIndexed { index, value ->
+				val second = seconds.getOrNull(index)
+				if (value == null || second == null) {
+					open = false
+				} else {
+					if (open) path.lineTo(x(second), y(value)) else path.moveTo(x(second), y(value))
+					open = true
+				}
+			}
+			drawPath(path, line.color, style = Stroke(1.5.dp.toPx()))
+		}
 	}
 }
 
+/** One measured value over time, with its latest reading. */
 @Composable
-fun KeyValueRow(label: String, value: String, modifier: Modifier = Modifier) {
-	val palette = tebesirColors()
-	Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-		Text(label, style = MaterialTheme.typography.bodySmall, color = palette.baseContent.copy(alpha = 0.65f))
-		Text(
-			value,
-			style = MaterialTheme.typography.bodySmall,
-			fontFamily = FontFamily.Monospace
-		)
+fun MetricChart(title: String, unit: String, times: List<String>, values: List<Double?>, color: Color) {
+	val p = tebesirColors()
+	val last = values.lastOrNull { it != null }
+	Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+			Box(Modifier.size(8.dp).background(color, CircleShape))
+			Text(title, fontSize = 12.sp, color = p.baseContent.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
+			last?.let { WebMuted("Şu an ${metricText(it, unit)}", mono = true) }
+		}
+		if (values.count { it != null } > 1) LineChart(times, listOf(ChartLine(color, values)), "$title grafiği", 120.dp)
+		else WebMuted("Veri yok")
+	}
+}
+
+/** Thin progress bar; [fraction] is between 0 and 1. */
+@Composable
+fun WebBar(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+	Box(modifier.height(6.dp).clip(CircleShape).background(tebesirColors().base300)) {
+		Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).background(color))
 	}
 }

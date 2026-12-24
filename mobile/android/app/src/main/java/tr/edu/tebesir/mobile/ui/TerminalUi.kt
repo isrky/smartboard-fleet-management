@@ -1,87 +1,198 @@
 package tr.edu.tebesir.mobile.ui
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.LinkOff
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import kotlin.math.ceil
 import kotlin.math.min
-import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import tr.edu.tebesir.mobile.AppViewModel
+import tr.edu.tebesir.mobile.remote.RemoteKey
 import tr.edu.tebesir.mobile.remote.TermCell
-import tr.edu.tebesir.mobile.remote.TerminalSession
+import tr.edu.tebesir.mobile.remote.TerminalClient
 import tr.edu.tebesir.mobile.remote.TerminalSnapshot
+import tr.edu.tebesir.mobile.remote.TunnelEnd
 
-private enum class TermPhase { Idle, Starting, Connecting, Connected, Ended, Error }
+private const val DEFAULT_FG = 0xFFE9E8DF.toInt()
+private const val DEFAULT_BG = 0xFF1B302B.toInt()
+private const val CURSOR = 0x7374CCA9
 
-private val ansi = arrayOf(
-	Color(0xFF1B302B), Color(0xFFB74747), Color(0xFF3F9A64), Color(0xFFB48A2E),
-	Color(0xFF3C6E9A), Color(0xFF96619C), Color(0xFF35848C), Color(0xFFD7D7CF),
-	Color(0xFF60756E), Color(0xFFEF7770), Color(0xFF6DCC8E), Color(0xFFFAC053),
-	Color(0xFF6EA6D9), Color(0xFFC18CCB), Color(0xFF62C0C8), Color(0xFFF7F7EF)
+private val ANSI = longArrayOf(
+	0xFF1B302B, 0xFFB74747, 0xFF3F9A64, 0xFFB48A2E, 0xFF3C6E9A, 0xFF96619C, 0xFF35848C, 0xFFD7D7CF,
+	0xFF60756E, 0xFFEF7770, 0xFF6DCC8E, 0xFFFAC053, 0xFF6EA6D9, 0xFFC18CCB, 0xFF62C0C8, 0xFFF7F7EF
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The grid is laid out in cells of this font. */
+private class TermFont(size: Float) {
+	val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+		typeface = Typeface.MONOSPACE
+		textSize = size
+	}
+	val width = paint.measureText("M")
+	private val metrics = paint.fontMetrics
+	val height = ceil(metrics.descent - metrics.ascent)
+	val baseline = -metrics.ascent
+
+	fun grid(size: IntSize): Pair<Int, Int> =
+		(size.width / width).toInt().coerceIn(20, 200) to (size.height / height).toInt().coerceIn(10, 120)
+}
+
+/** Fetches the tunnel ticket and follows one [TerminalClient]. */
+private class TerminalController(private val vm: AppViewModel, private val deviceId: String, private val scope: CoroutineScope) : KeyTarget {
+	var phase by mutableStateOf(RemotePhase.Idle)
+		private set
+	var status by mutableStateOf<String?>(null)
+		private set
+
+	/** Kept after the end, so the last output can still be read. */
+	var snapshot by mutableStateOf<TerminalSnapshot?>(null)
+		private set
+
+	private var client: TerminalClient? = null
+	private var grid = 80 to 24
+
+	/** Counts sessions: a ticket or event of an earlier one is ignored. */
+	private var run = 0
+
+	fun start() {
+		close()
+		val current = run
+		phase = RemotePhase.Starting
+		status = null
+		snapshot = null
+		scope.launch {
+			val ticket = vm.remoteTicket(deviceId, terminal = true, cols = grid.first, rows = grid.second)
+			// The page was left, or the session stopped, while the ticket was on its way.
+			if (current != run) return@launch
+			if (ticket == null || ticket.url.isEmpty()) {
+				phase = RemotePhase.Error
+				status = vm.error ?: "Terminal açılamadı."
+				vm.clearError()
+				return@launch
+			}
+			phase = RemotePhase.Connecting
+			client = TerminalClient(grid.first, grid.second) { if (run == current) handle(it) }.also { it.connect(ticket.url) }
+		}
+	}
+
+	fun stop() {
+		if (!phase.isLive) return
+		close()
+		phase = RemotePhase.Ended
+		status = TunnelEnd.user.text
+	}
+
+	private fun close() {
+		run += 1
+		client?.close()
+		client = null
+	}
+
+	fun fit(size: Pair<Int, Int>) {
+		grid = size
+		client?.resize(size.first, size.second)
+	}
+
+	fun scroll(lines: Int) {
+		client?.scroll(lines)
+	}
+
+	fun jumpToBottom() {
+		client?.scrollToBottom()
+	}
+
+	override fun type(text: String) {
+		client?.send(text)
+	}
+
+	override fun key(key: RemoteKey) {
+		client?.press(key)
+	}
+
+	override fun control(codePoint: Int) {
+		client?.control(codePoint)
+	}
+
+	override val paste: (String) -> Unit = { client?.paste(it) }
+
+	private fun handle(event: TerminalClient.Event) {
+		when (event) {
+			TerminalClient.Event.Connected -> {
+				phase = RemotePhase.Connected
+				status = null
+			}
+			is TerminalClient.Event.Screen -> snapshot = event.snapshot
+			is TerminalClient.Event.Ended -> {
+				close()
+				phase = if (event.end.failed) RemotePhase.Error else RemotePhase.Ended
+				status = event.end.text
+			}
+		}
+	}
+}
+
 @Composable
 fun NativeTerminal(
 	vm: AppViewModel,
@@ -90,415 +201,195 @@ fun NativeTerminal(
 	online: Boolean,
 	hasPty: Boolean,
 	canTerminal: Boolean,
-	autoStart: Boolean = false
+	autoStart: Boolean
 ) {
-	val palette = tebesirColors()
-	val configuration = LocalConfiguration.current
-	val gridCols = ((configuration.screenWidthDp - 40) / 8).coerceIn(20, 200)
-	val gridRows = ((configuration.screenHeightDp * 0.62f) / 16).toInt().coerceIn(10, 120)
-	val terminalHeight = maxOf(256f, configuration.screenHeightDp * 0.65f).dp
+	val p = tebesirColors()
+	if (!canTerminal) return WebAlert("Terminali yalnızca süper yöneticiler açabilir.", p.error, Icons.Filled.Block)
+	if (!hasPty) return WebAlert("Bu tahtanın ajanı terminali desteklemiyor. Ajanı güncelleyin.", p.warning, Icons.Filled.Terminal)
 
-	var phase by remember { mutableStateOf(TermPhase.Idle) }
-	var status by remember { mutableStateOf<String?>(null) }
-	var session by remember { mutableStateOf<TerminalSession?>(null) }
-	var snapshot by remember { mutableStateOf<TerminalSnapshot?>(null) }
-	var tick by remember { mutableIntStateOf(0) }
-	var typed by remember { mutableStateOf("") }
-	var scroll by remember { mutableIntStateOf(0) }
+	val scope = rememberCoroutineScope()
+	val session = remember(deviceId) { TerminalController(vm, deviceId, scope) }
+	val keys = remember { KeyInputState() }
+	val fullKeys = remember { KeyInputState() }
 	var fullscreen by remember { mutableStateOf(false) }
-	var autoStarted by remember { mutableStateOf(false) }
-	val focus = remember { FocusRequester() }
-	val keyboard = LocalSoftwareKeyboardController.current
+	var autoStarted by rememberSaveable { mutableStateOf(false) }
+	val phase = session.phase
 
-	fun refreshSnapshot() {
-		val s = session ?: return
-		snapshot = s.snapshot(scroll)
+	LaunchedEffect(Unit) {
+		if (autoStart && !autoStarted && online) session.start()
+		autoStarted = true
 	}
+	LaunchedEffect(phase.isLive) { if (!phase.isLive) keys.hide() }
+	DisposableEffect(session) { onDispose { session.stop() } }
 
-	fun start() {
-		if (!online || !hasPty || !canTerminal) return
-		session?.close()
-		session = null
-		snapshot = null
-		scroll = 0
-		typed = ""
-		phase = TermPhase.Starting
-		status = null
-		vm.remoteTicket(
-			deviceId = deviceId,
-			terminal = true,
-			cols = gridCols,
-			rows = gridRows,
-			onReady = { ticket ->
-				val s = TerminalSession(
-					androidTunnelUrl(ticket.url),
-					gridCols,
-					gridRows,
-					object : TerminalSession.Listener {
-						override fun onState(state: TerminalSession.State, message: String?) {
-							when (state) {
-								TerminalSession.State.Connecting -> phase = TermPhase.Connecting
-								TerminalSession.State.Connected -> {
-									phase = TermPhase.Connected
-									status = null
-								}
-								TerminalSession.State.Ended -> {
-									phase = TermPhase.Ended
-									status = message
-								}
-								TerminalSession.State.Error -> {
-									phase = TermPhase.Error
-									status = message
-								}
-							}
-						}
-
-						override fun onScreen() {
-							tick++
-							snapshot = session?.snapshot(scroll)
-						}
+	WebPanel {
+		Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+			WebActions {
+				RemoteStatus(phase, session.status, "Kabuk kapandı.")
+				Box(Modifier.heightIn(min = 32.dp), contentAlignment = Alignment.Center) { WebBadge("root kabuğu", tone = p.warning) }
+				if (phase.isLive) {
+					WebButton("Tam ekran", Icons.Filled.Fullscreen) {
+						keys.hide()
+						fullscreen = true
 					}
-				)
-				session = s
-				snapshot = s.snapshot(0)
-				s.connect()
-			},
-			onError = { message ->
-				phase = TermPhase.Error
-				status = message
-			}
-		)
-	}
-
-	fun stop() {
-		session?.close()
-		session = null
-		phase = TermPhase.Ended
-		status = "Oturum kapandı"
-	}
-
-	fun sendText(text: String) {
-		val s = session ?: return
-		scroll = 0
-		s.sendText(text)
-	}
-
-	DisposableEffect(Unit) {
-		onDispose {
-			session?.close()
-			session = null
-		}
-	}
-
-	LaunchedEffect(autoStart, online, hasPty, canTerminal) {
-		if (autoStart && !autoStarted && online && hasPty && canTerminal) {
-			autoStarted = true
-			start()
-		}
-	}
-
-	val active = phase == TermPhase.Starting || phase == TermPhase.Connecting || phase == TermPhase.Connected
-
-	Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		if (!canTerminal) {
-			WebAlert("Terminali yalnızca süper yöneticiler açabilir.", palette.error, Icons.Filled.Terminal)
-			return@Column
-		}
-		if (!hasPty) {
-			WebAlert("Bu tahtanın ajanı terminali desteklemiyor. Ajanı güncelleyin.", palette.warning, Icons.Filled.Terminal)
-			return@Column
-		}
-
-		Column(
-			Modifier
-				.fillMaxWidth()
-				.clip(RoundedCornerShape(8.dp))
-				.background(palette.base100)
-				.border(1.dp, palette.base300, RoundedCornerShape(8.dp))
-				.padding(horizontal = 12.dp, vertical = 8.dp)
-		) {
-			FlowRow(
-				horizontalArrangement = Arrangement.spacedBy(8.dp),
-				verticalArrangement = Arrangement.spacedBy(8.dp)
-			) {
-				Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-					if (phase == TermPhase.Connecting || phase == TermPhase.Starting) {
-						CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
-					} else {
-						val color = when (phase) {
-							TermPhase.Connected -> palette.success
-							TermPhase.Error -> palette.error
-							else -> palette.baseContent.copy(alpha = 0.55f)
-						}
-						Box(Modifier.size(8.dp).background(color, androidx.compose.foundation.shape.CircleShape))
-					}
-					Text(
-						when (phase) {
-							TermPhase.Connected -> "Bağlı"
-							TermPhase.Connecting, TermPhase.Starting -> "Bağlanıyor…"
-							TermPhase.Error -> "Bağlantı kurulamadı"
-							TermPhase.Ended -> status ?: "Kabuk kapandı."
-							TermPhase.Idle -> "Bağlı değil"
-						},
-						fontSize = 13.sp,
-						color = palette.baseContent,
-						maxLines = 1
-					)
-				}
-				WebBadge("root kabuğu", palette.warning)
-				if (active) {
-					WebButton("Tam ekran", Icons.Filled.Fullscreen, onClick = { fullscreen = true })
-					WebButton("Bağlantıyı kes", Icons.Filled.LinkOff, onClick = { stop() })
+					WebButton("Bağlantıyı kes", Icons.Filled.LinkOff) { session.stop() }
 				} else {
 					WebButton(
-						if (phase == TermPhase.Ended) "Yeniden bağlan" else "Terminali aç",
+						if (phase == RemotePhase.Ended) "Yeniden bağlan" else "Terminali aç",
 						Icons.Filled.Terminal,
 						tone = WebTone.Primary,
-						enabled = online,
-						onClick = { start() }
-					)
+						enabled = online
+					) { session.start() }
 				}
 			}
 		}
-
-		if (phase == TermPhase.Error) {
-			WebAlert(status ?: "Terminal açılamadı.", palette.error, Icons.Filled.LinkOff)
-		}
-
-		Box(
-			Modifier
-				.fillMaxWidth()
-				.clip(RoundedCornerShape(8.dp))
-				.background(palette.neutral)
-				.border(1.dp, palette.base300, RoundedCornerShape(8.dp))
-				.padding(8.dp)
-		) {
-			if (snapshot != null) {
-				TerminalSurface(
-					snapshot = snapshot!!,
-					tick = tick,
-					modifier = Modifier.fillMaxWidth().height(terminalHeight),
-					onScroll = { delta ->
-						val max = snapshot?.scrollback ?: 0
-						val next = (scroll + delta).coerceIn(0, max)
-						if (next != scroll) {
-							scroll = next
-							refreshSnapshot()
-						}
-					},
-					onTap = {
-						focus.requestFocus()
-						keyboard?.show()
-					}
-				)
-			} else {
-				Box(
-					Modifier.fillMaxWidth().height(terminalHeight),
-					contentAlignment = Alignment.Center
-				) {
-					Text(
-						if (phase == TermPhase.Idle) {
-							if (online) "Tahtada SSH gibi bir root kabuğu açar. Öğretmene bildirim gösterilmez."
-							else "Tahta çevrimdışı. Tahta açılıp ağa bağlandığında yeniden deneyin."
-						} else "Bağlanıyor…",
-						fontSize = 13.sp,
-						color = Color(0xFFE9E8DF).copy(alpha = 0.8f),
-						textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-						modifier = Modifier.padding(20.dp)
-					)
-				}
-			}
-			if (scroll > 0) {
-				TextButton(
-					onClick = {
-						scroll = 0
-						refreshSnapshot()
-					},
-					modifier = Modifier.align(Alignment.TopEnd)
-				) {
-					Text("En alta dön", fontSize = 11.sp, color = Color(0xFFE9E8DF))
-				}
-			}
-		}
-
-		WebNotice("Yalnızca süper yöneticiler. Her oturum denetim kaydına yazılır (tahta ${deviceId.take(8)}…).")
-
-		BasicTextField(
-			value = typed,
-			onValueChange = { new ->
-				val old = typed
-				if (new.startsWith(old) && new.length > old.length) {
-					sendText(new.substring(old.length))
-					typed = if (new.length > 80) "" else new
-				} else if (old.startsWith(new) && new.length < old.length) {
-					repeat(old.length - new.length) { sendText("\u007f") }
-					typed = new
-				} else {
-					typed = new
-				}
-			},
-			modifier = Modifier.size(1.dp).focusRequester(focus),
-			textStyle = TextStyle(color = Color.Transparent),
-			keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-			keyboardActions = KeyboardActions(onSend = {
-				sendText("\r")
-				typed = ""
-			})
-		)
 	}
+	if (phase == RemotePhase.Error) WebAlert(session.status ?: "Terminal açılamadı.", p.error, Icons.Filled.LinkOff)
+
+	val shape = RoundedCornerShape(8.dp)
+	val screen = LocalConfiguration.current.screenHeightDp.dp
+	val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
+	// With the keyboard open, the key row and the whole terminal still fit between the top bar and the keyboard.
+	val height = if (keyboard > 0.dp) (screen - keyboard - 130.dp).coerceIn(140.dp, screen * 0.6f) else (screen * 0.6f).coerceAtLeast(256.dp)
+	KeyboardArea {
+		if (phase == RemotePhase.Connected) KeyRow(keys, session)
+		Box(
+			Modifier.fillMaxWidth().height(height).clip(shape).background(Color(DEFAULT_BG)).border(1.dp, p.base300, shape).padding(8.dp),
+			contentAlignment = Alignment.Center
+		) {
+			// The full-screen copy sets the size while it is open.
+			TerminalSurface(session, keys, fit = !fullscreen)
+			if (session.snapshot == null) {
+				Text(
+					when {
+						phase.isLive -> "Bağlanıyor…"
+						online -> "Tahtada SSH gibi bir root kabuğu açar. Öğretmene bildirim gösterilmez."
+						else -> "Tahta çevrimdışı. Tahta açılıp ağa bağlandığında yeniden deneyin."
+					},
+					fontSize = 13.sp,
+					textAlign = TextAlign.Center,
+					color = Color(DEFAULT_FG).copy(alpha = 0.8f)
+				)
+			}
+		}
+	}
+	WebNotice("Yalnızca süper yöneticiler. Her oturum denetim kaydına yazılır (tahta ${deviceId.take(8)}…).")
 
 	if (fullscreen) {
-		Dialog(
-			onDismissRequest = { fullscreen = false },
-			properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-		) {
-			Surface(color = palette.neutral, modifier = Modifier.fillMaxSize()) {
-				Box(Modifier.fillMaxSize()) {
-					snapshot?.let {
-						TerminalSurface(
-							snapshot = it,
-							tick = tick,
-							modifier = Modifier.fillMaxSize(),
-							onScroll = { delta ->
-								val max = snapshot?.scrollback ?: 0
-								val next = (scroll + delta).coerceIn(0, max)
-								if (next != scroll) {
-									scroll = next
-									refreshSnapshot()
-								}
-							},
-							onTap = {
-								focus.requestFocus()
-								keyboard?.show()
-							}
-						)
-					}
-					TextButton(
-						onClick = { fullscreen = false },
-						modifier = Modifier.align(Alignment.TopEnd)
-					) { Text("Kapat", color = Color(0xFFE9E8DF)) }
+		Fullscreen(Color(DEFAULT_BG), { fullscreen = false }) {
+			Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+				Text(
+					if (phase.isLive) deviceName else session.status ?: "Oturum kapandı",
+					fontSize = 13.sp,
+					color = Color(DEFAULT_FG),
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+					modifier = Modifier.weight(1f)
+				)
+				IconButton({ fullscreen = false }) {
+					Icon(Icons.Filled.Close, contentDescription = "Tam ekrandan çık", tint = Color.White)
 				}
 			}
+			Box(Modifier.weight(1f).fillMaxWidth().padding(4.dp)) { TerminalSurface(session, fullKeys, fit = true) }
+			if (phase.isLive) KeyRow(fullKeys, session, Modifier.fillMaxWidth().background(p.base100).padding(4.dp))
 		}
 	}
 }
 
 @Composable
-private fun TerminalSurface(
-	snapshot: TerminalSnapshot,
-	tick: Int,
-	modifier: Modifier,
-	onScroll: (Int) -> Unit,
-	onTap: () -> Unit
-) {
-	val bg = Color(0xFF1B302B)
-	BoxWithConstraints(
-		modifier
-			.clip(RoundedCornerShape(4.dp))
-			.background(bg)
-			.pointerInput(snapshot.cols, snapshot.rows) {
-				detectVerticalDragGestures { _, dragAmount ->
-					onScroll((dragAmount / 18f).roundToInt())
+private fun TerminalSurface(session: TerminalController, keys: KeyInputState, fit: Boolean) {
+	val p = tebesirColors()
+	val density = LocalDensity.current
+	val font = remember(density) { TermFont(with(density) { 12.5.sp.toPx() }) }
+	var size by remember { mutableStateOf(IntSize.Zero) }
+	var dragged by remember { mutableFloatStateOf(0f) }
+	LaunchedEffect(size, fit, font) {
+		if (!fit || size == IntSize.Zero) return@LaunchedEffect
+		// The keyboard slides in over many frames; the shell only needs the final size.
+		if (session.phase.isLive) delay(200)
+		session.fit(font.grid(size))
+	}
+
+	val snapshot = session.snapshot
+	Box(Modifier.fillMaxSize().onSizeChanged { size = it }) {
+		KeyInput(keys, session, Modifier.size(1.dp))
+		if (snapshot == null) return@Box
+		Canvas(
+			Modifier
+				.fillMaxSize()
+				.clipToBounds()
+				.draggable(
+					rememberDraggableState { delta ->
+						// Pulling the text down shows older lines.
+						dragged += delta
+						val lines = (dragged / font.height).toInt()
+						if (lines != 0) {
+							session.scroll(lines)
+							dragged -= lines * font.height
+						}
+					},
+					Orientation.Vertical,
+					onDragStopped = { dragged = 0f }
+				)
+				.pointerInput(Unit) { detectTapGestures { if (session.phase.isLive) keys.show() } }
+				.semantics {
+					contentDescription = "Terminal"
+					stateDescription = snapshot.lines
+						.map { line -> line.joinToString("") { it.text }.trim() }
+						.filter { it.isNotEmpty() }
+						.joinToString("\n")
 				}
+		) { drawTerminal(drawContext.canvas.nativeCanvas, snapshot, font) }
+		if (snapshot.offset > 0) {
+			Box(Modifier.align(Alignment.BottomEnd)) {
+				WebButton("En alta dön", tone = WebTone.Primary) { session.jumpToBottom() }
 			}
-			.pointerInput(Unit) { detectTapGestures { onTap() } }
-	) {
-		val density = LocalDensity.current
-		val cellWidthDp = maxWidth / snapshot.cols.toFloat()
-		val cellHeightDp = maxHeight / snapshot.rows.toFloat()
-		val fontSize = with(density) {
-			min(cellWidthDp.toPx() / 0.62f, cellHeightDp.toPx() * 0.94f).toSp()
-		}
-		val measurer = rememberTextMeasurer()
-		val defaultFg = Color(0xFFE9E8DF)
-		Canvas(Modifier.fillMaxSize()) {
-			val cellW = size.width / snapshot.cols
-			val cellH = size.height / snapshot.rows
-			for (row in 0 until snapshot.rows) {
-				val line = snapshot.lines.getOrNull(row) ?: emptyList()
-				var x = 0
-				while (x < snapshot.cols) {
-					val cell = line.getOrNull(x) ?: TermCell()
-					val key = styleKey(cell)
-					var end = x + 1
-					while (end < snapshot.cols && styleKey(line.getOrNull(end) ?: TermCell()) == key) end++
-					val run = buildString { for (i in x until end) append(line.getOrNull(i)?.char ?: " ") }
-					val (fgColor, bgColor, weight, underline, cursor) = termStyle(cell, bg, defaultFg)
-					if (bgColor != bg) drawRect(bgColor, Offset(x * cellW, row * cellH), Size((end - x) * cellW, cellH))
-					if (cursor) drawRect(Color(0xFF74CCA9).copy(alpha = 0.28f), Offset(x * cellW, row * cellH), Size(cellW, cellH))
-					val style = TextStyle(color = fgColor, fontFamily = FontFamily.Monospace, fontSize = fontSize, fontWeight = weight)
-					drawText(
-						textMeasurer = measurer,
-						text = run,
-						topLeft = Offset(x * cellW, row * cellH),
-						style = style,
-						overflow = TextOverflow.Clip
-					)
-					if (underline) {
-						drawLine(
-							fgColor,
-							Offset(x * cellW, (row + 1) * cellH - 1f),
-							Offset(end * cellW, (row + 1) * cellH - 1f),
-							1f
-						)
-					}
-					if (cursor) {
-						drawRect(
-							Color(0xFF74CCA9),
-							Offset(x * cellW, row * cellH),
-							Size(cellW, cellH),
-							style = Stroke(width = 1.4.dp.toPx())
-						)
-					}
-					x = end
-				}
-			}
-			if (tick < 0) drawRect(Color.Transparent)
 		}
 	}
 }
 
-private fun styleKey(cell: TermCell): Int =
-	(cell.fg * 31 + cell.bg * 17 + (if (cell.bold) 1 else 0) * 7 + (if (cell.underline) 2 else 0) * 13 + (if (cell.inverse) 4 else 0) * 19 + (if (cell.cursor) 8 else 0) * 23)
-
-private data class TermStyle(
-	val fg: Color,
-	val bg: Color,
-	val bold: FontWeight,
-	val underline: Boolean,
-	val cursor: Boolean
-)
-
-private fun termStyle(cell: TermCell, bgDefault: Color, fgDefault: Color): TermStyle {
-	var fg = colorOf(cell.fg, fgDefault)
-	var bg = colorOf(cell.bg, bgDefault)
-	if (cell.inverse) {
-		val tmp = fg
-		fg = if (bg == bgDefault) fgDefault else bg
-		bg = if (tmp == fgDefault) bgDefault else tmp
+private fun drawTerminal(canvas: android.graphics.Canvas, snapshot: TerminalSnapshot, font: TermFont) {
+	val paint = font.paint
+	val fill = Paint()
+	fun box(from: Int, to: Int, row: Int, color: Int) {
+		fill.color = color
+		canvas.drawRect(from * font.width, row * font.height, to * font.width, (row + 1) * font.height, fill)
 	}
-	return TermStyle(
-		fg = fg,
-		bg = bg,
-		bold = if (cell.bold) FontWeight.Bold else FontWeight.Normal,
-		underline = cell.underline,
-		cursor = cell.cursor
-	)
+	// Characters from another font may be wider, so each is placed on its own.
+	fun plain(cell: TermCell) = cell.text.all { it.code < 0x250 }
+
+	snapshot.lines.forEachIndexed { row, line ->
+		val count = minOf(line.size, snapshot.cols)
+		var x = 0
+		while (x < count) {
+			val first = line[x]
+			var end = x + 1
+			if (plain(first)) while (end < count && plain(line[end]) && line[end].sameStyle(first)) end += 1
+			var fg = colorOf(first.fg) ?: DEFAULT_FG
+			var bg = colorOf(first.bg) ?: DEFAULT_BG
+			if (first.inverse) fg = bg.also { bg = fg }
+			if (bg != DEFAULT_BG) box(x, end, row, bg)
+			val text = buildString { for (i in x until end) append(line[i].text) }
+			if (first.underline || text.isNotBlank()) {
+				paint.color = fg
+				paint.isFakeBoldText = first.bold
+				paint.isUnderlineText = first.underline
+				canvas.drawText(text, x * font.width, row * font.height + font.baseline, paint)
+			}
+			x = end
+		}
+	}
+	snapshot.cursor?.let { (x, y) -> box(x, x + 1, y, CURSOR) }
 }
 
-private fun colorOf(value: Int, default: Color): Color = when {
-	value < 0 -> default
-	value < 16 -> ansi[value]
-	value < 232 -> {
+private fun colorOf(value: Int): Int? = when (value) {
+	in Int.MIN_VALUE..-1 -> null
+	in 0..15 -> ANSI[value].toInt()
+	in 16..231 -> {
+		fun level(n: Int) = if (n == 0) 0 else 55 + n * 40
 		val n = value - 16
-		val r = if (n / 36 == 0) 0 else 55 + (n / 36) * 40
-		val g = if ((n / 6) % 6 == 0) 0 else 55 + ((n / 6) % 6) * 40
-		val b = if (n % 6 == 0) 0 else 55 + (n % 6) * 40
-		Color(r, g, b)
+		android.graphics.Color.rgb(level(n / 36), level(n / 6 % 6), level(n % 6))
 	}
-	value < 256 -> {
-		val v = 8 + (value - 232) * 10
-		Color(v, v, v)
-	}
-	else -> Color((value shr 16) and 0xFF, (value shr 8) and 0xFF, value and 0xFF)
+	in 232..255 -> (8 + (value - 232) * 10).let { android.graphics.Color.rgb(it, it, it) }
+	else -> 0xFF shl 24 or (value and 0xFFFFFF)
 }

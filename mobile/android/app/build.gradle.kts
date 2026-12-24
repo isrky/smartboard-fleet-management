@@ -20,15 +20,12 @@ android {
 		targetSdk = 35
 		versionCode = 2
 		versionName = "0.2.0"
+		buildConfigField("String", "MOBILE_API_URL", "\"$mobileApiUrl\"")
 	}
 
 	buildFeatures {
 		compose = true
 		buildConfig = true
-	}
-
-	defaultConfig {
-		buildConfigField("String", "MOBILE_API_URL", "\"$mobileApiUrl\"")
 	}
 
 	signingConfigs {
@@ -49,7 +46,15 @@ android {
 
 	kotlinOptions {
 		jvmTarget = "17"
+		freeCompilerArgs += listOf(
+			"-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
+			"-opt-in=androidx.compose.foundation.layout.ExperimentalLayoutApi",
+			"-opt-in=androidx.compose.material3.ExperimentalMaterial3Api"
+		)
 	}
+
+	// The app is always in Turkish, also on a phone set to another language.
+	bundle { language { enableSplit = false } }
 
 	packaging {
 		resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -57,7 +62,9 @@ android {
 
 	buildTypes {
 		release {
-			isMinifyEnabled = false
+			isMinifyEnabled = true
+			isShrinkResources = true
+			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 			if (releaseKeystore.exists()) signingConfig = signingConfigs.getByName("release")
 		}
 	}
@@ -83,7 +90,6 @@ dependencies {
 	implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 	implementation("com.squareup.okhttp3:okhttp:4.12.0")
 	implementation("com.squareup.okhttp3:okhttp-sse:4.12.0")
-	implementation("io.coil-kt:coil-compose:2.7.0")
 
 	debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -2,6 +2,6 @@
 <resources>
 	<style name="Theme.Tebesir" parent="android:Theme.Material.Light.NoActionBar">
 		<item name="android:windowActionModeOverlay">true</item>
-		<item name="android:windowNoTitle">true</item>
+		<item name="android:windowBackground">@color/window</item>
 	</style>
 </resources>

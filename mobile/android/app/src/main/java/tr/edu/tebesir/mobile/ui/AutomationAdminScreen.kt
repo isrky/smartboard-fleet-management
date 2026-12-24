@@ -1,74 +1,73 @@
 package tr.edu.tebesir.mobile.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDate
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.put
 import tr.edu.tebesir.mobile.AppViewModel
+import tr.edu.tebesir.mobile.data.AutomationOptions
 import tr.edu.tebesir.mobile.data.AutomationRow
 import tr.edu.tebesir.mobile.data.DayPlan
+import tr.edu.tebesir.mobile.data.EffectiveSchedule
 import tr.edu.tebesir.mobile.data.PowerSchedule
+import tr.edu.tebesir.mobile.data.ScheduleOptions
 import tr.edu.tebesir.mobile.data.ScheduleRow
-import tr.edu.tebesir.mobile.data.ScheduleWinner
+import tr.edu.tebesir.mobile.data.TargetGroup
+import tr.edu.tebesir.mobile.data.jsonOf
 
-private val json = Json { ignoreUnknownKeys = true }
+private val WEEK = listOf(1, 2, 3, 4, 5, 6, 0)
 
 @Composable
-fun AutomationAdminScreen(vm: AppViewModel, initialTab: Int = 0) {
-	val palette = tebesirColors()
-	var tab by remember { mutableStateOf(initialTab) }
-	var editAutomation by remember { mutableStateOf<AutomationRow?>(null) }
-	var newAutomation by remember { mutableStateOf(false) }
-	var deleteAutomation by remember { mutableStateOf<AutomationRow?>(null) }
-	var editSchedule by remember { mutableStateOf<ScheduleRow?>(null) }
-	var newSchedule by remember { mutableStateOf(false) }
-	var deleteSchedule by remember { mutableStateOf<ScheduleRow?>(null) }
-	var effectiveBoard by remember { mutableStateOf("") }
+fun AutomationAdminScreen(vm: AppViewModel, onJob: (String) -> Unit, initialTab: String = "automations") {
+	val canManage = vm.can("manage_alerts")
+	var tab by rememberSaveable { mutableStateOf(initialTab) }
+	var automation by remember { mutableStateOf<Editing<AutomationRow>?>(null) }
+	var schedule by remember { mutableStateOf<Editing<ScheduleRow>?>(null) }
 
 	LaunchedEffect(Unit) {
 		vm.loadAutomation()
@@ -76,541 +75,518 @@ fun AutomationAdminScreen(vm: AppViewModel, initialTab: Int = 0) {
 		vm.loadScheduleOptions()
 	}
 
-	val enabled = vm.automations.count { it.enabled }
-	val disabled = vm.automations.count { !it.enabled }
-	val failing = vm.automations.count { it.lastError != null }
-	val schedules = vm.schedules
-	val schedulesTab = tab == 1
-
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = "Otomasyonlar",
-				subtitle = "Zamanlanmış tekrarlayan komutlar ve güç takvimleri",
-				actions = {
-					if (schedulesTab) {
-						WebButton("Yeni takvim", Icons.Filled.Add, tone = WebTone.Primary) { newSchedule = true }
-					} else {
-						WebButton("Yeni otomasyon", Icons.Filled.Add, tone = WebTone.Primary) { newAutomation = true }
-					}
+	WebPage(onRefresh = { vm.loadAutomation() }) {
+		WebPageHeader(
+			"Otomasyonlar",
+			"Zamanlanmış tekrarlayan komutlar ve güç takvimleri",
+			actions = if (!canManage) null else ({
+				if (tab == "schedules") {
+					WebButton("Yeni takvim", Icons.Filled.Add, tone = WebTone.Primary, enabled = vm.scheduleOptions != null) { schedule = Editing(null) }
+				} else {
+					WebButton("Yeni otomasyon", Icons.Filled.Add, tone = WebTone.Primary, enabled = vm.automationOptions != null) { automation = Editing(null) }
 				}
-			)
-		}
-
-		item {
-			WebTabBar(
-				listOf(
-					WebTabItem("automations", "Komut otomasyonları", Icons.Filled.Repeat, vm.automations.size),
-					WebTabItem("schedules", "Güç takvimleri", Icons.Filled.CalendarMonth, schedules.size)
-				),
-				if (schedulesTab) "schedules" else "automations"
-			) { tab = if (it == "schedules") 1 else 0 }
-		}
-
-		if (schedulesTab) {
-			item {
-				WebStatusStrip(
-					listOf(
-						WebStatusCell("Grup", schedules.count { it.tier == "group" }.toString(), large = true),
-						WebStatusCell("Okul", schedules.count { it.tier == "school" }.toString(), large = true),
-						WebStatusCell("Genel", schedules.count { it.tier == "global" }.toString(), large = true),
-						WebStatusCell("Devre dışı", schedules.count { !it.enabled }.toString(), large = true)
-					)
-				)
-			}
-			item {
-				Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-					Text("Hangi takvim geçerli?", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.baseContent.copy(alpha = 0.7f))
-					Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-						WebBadge("Grup")
-						Text("›", color = palette.baseContent.copy(alpha = 0.5f))
-						WebBadge("Okul")
-						Text("›", color = palette.baseContent.copy(alpha = 0.5f))
-						WebBadge("Genel")
-					}
-					WebNotice("Bir tahtaya önce üyesi olduğu grubun takvimi, yoksa okulunun takvimi, o da yoksa genel takvim uygulanır. Aynı düzeyde birden çok takvim varsa en yeni oluşturulan geçerlidir.")
-				}
-			}
-
-			item {
-				WebSection("Tahta için geçerli takvim") {
-					Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-						WebNotice("Bir tahtanın hangi takvimi aldığını ve hangilerinin geçersiz kaldığını görün.")
-						val boards = vm.scheduleOptions?.boards ?: emptyList()
-						WebLabeledSelect(
-							label = "Tahta",
-							options = listOf("" to "Tahta seçin") + boards.map { it.id to "${it.name} · ${it.schoolName}" },
-							value = effectiveBoard,
-							onSelect = {
-								effectiveBoard = it
-								vm.loadEffectiveSchedule(it)
-							},
-							modifier = Modifier.fillMaxWidth()
-						)
-						vm.effectiveSchedule?.let { eff ->
-							HorizontalDivider(color = palette.base300)
-							Text(
-								listOfNotNull(eff.device.name, eff.device.roomName, eff.device.schoolName).joinToString(" · "),
-								fontSize = 13.sp,
-								fontWeight = FontWeight.Medium,
-								color = palette.baseContent
-							)
-							if (eff.groups.isNotEmpty()) {
-								Text("Gruplar: ${eff.groups.joinToString(", ") { it.name }}", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.6f))
-							} else {
-								WebNotice("Hiçbir gruba üye değil")
-							}
-							if (eff.winner != null) {
-								Text("Uygulanan takvim", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.7f))
-								Text(eff.winner.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-								WebBadge("${tierLabel(eff.winner.tier)} düzeyinden")
-								ScheduleMini(eff.winner.schedule)
-							} else {
-								WebAlert("Bu tahtaya uygulanan etkin bir takvim yok; tahta kendiliğinden açılıp kapanmaz.", palette.warning)
-							}
-							if (eff.shadowed.isNotEmpty()) {
-								Text("Geçersiz kalan takvimler", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.7f))
-								Text(eff.shadowed.joinToString(" · ") { it.name }, fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.55f))
-							}
-						}
-					}
-				}
-			}
-
-			item {
-				WebSection(
-					"Güç takvimleri",
-					trailing = { WebBadge(schedules.size.toString(), mono = true) }
-				) {
-					if (schedules.isEmpty()) {
-						WebEmpty("Henüz güç takvimi yok.")
-						Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-							WebNotice("Takvimi olmayan tahtalar kendiliğinden açılıp kapanmaz. Tüm okullar için genel bir takvimle başlayın.")
-							Spacer(Modifier.height(6.dp))
-							WebButton("Yeni takvim", Icons.Filled.Add, tone = WebTone.Primary) { newSchedule = true }
-						}
-					} else {
-						schedules.sortedBy { listOf("group", "school", "global").indexOf(it.tier) }.forEachIndexed { index, row ->
-							ScheduleListRow(
-								row = row,
-								onToggle = { vm.toggleSchedule(row.id, it) },
-								onEdit = { editSchedule = row },
-								onDelete = { deleteSchedule = row }
-							)
-							if (index < schedules.lastIndex) HorizontalDivider(color = palette.base300)
-						}
-					}
-				}
-			}
-			item { WebNotice("Her değişiklik çevrimiçi tahtalara hemen gönderilir; çevrimdışı tahtalar yeniden bağlandıklarında alır.") }
-		} else {
-			item {
-				WebStatusStrip(
-					listOf(
-						WebStatusCell("Otomasyon", vm.automations.size.toString(), large = true),
-						WebStatusCell("Etkin", enabled.toString(), large = true, tint = palette.success),
-						WebStatusCell("Pasif", disabled.toString(), large = true),
-						WebStatusCell("Son çalışma hatalı", failing.toString(), large = true, tint = if (failing > 0) palette.error else palette.baseContent)
-					)
-				)
-			}
-
-			item {
-				WebSection(
-					"Otomasyonlar",
-					trailing = { WebBadge(vm.automations.size.toString(), mono = true) }
-				) {
-					if (vm.automations.isEmpty()) {
-						WebEmpty("Henüz otomasyon yok")
-						Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-							WebNotice("Örneğin tüm tahtalar için haftalık paket güncellemesi gibi tekrarlayan bir komut zamanlayın.")
-							Spacer(Modifier.height(6.dp))
-							WebButton("Yeni otomasyon", Icons.Filled.Add, tone = WebTone.Primary) { newAutomation = true }
-						}
-					} else {
-						vm.automations.forEachIndexed { index, row ->
-							AutomationListRow(
-								row = row,
-								onToggle = { vm.toggleAutomation(row.id, it) },
-								onRun = { vm.runAutomation(row.id) },
-								onEdit = { editAutomation = row },
-								onDelete = { deleteAutomation = row }
-							)
-							if (index < vm.automations.lastIndex) HorizontalDivider(color = palette.base300)
-						}
-					}
-				}
-			}
-			item { WebNotice("Çalışmalar normal işler olarak oluşturulur. Çevrimdışı tahtalar komutu yeniden bağlandıklarında, komutun kuyruk süresi içinde alır.") }
-		}
+			})
+		)
+		WebTabBar(
+			listOf(
+				WebTabItem("automations", "Komut otomasyonları", Icons.Filled.Repeat, vm.automations?.size),
+				WebTabItem("schedules", "Güç takvimleri", Icons.Filled.CalendarMonth, vm.schedules?.size)
+			),
+			tab
+		) { tab = it }
+		if (tab == "schedules") SchedulesTab(vm) { schedule = Editing(it) }
+		else AutomationsTab(vm, onJob) { automation = Editing(it) }
 	}
 
-	if (newAutomation) AutomationDialog(vm, null, { newAutomation = false })
-	editAutomation?.let { AutomationDialog(vm, it, { editAutomation = null }) }
-	deleteAutomation?.let { row ->
-		ConfirmDelete("“${row.name}” otomasyonunu sil", "Zamanlama silinir. Daha önce gönderilen komutlar etkilenmez.", { deleteAutomation = null }) {
-			vm.deleteAutomation(row.id)
-			deleteAutomation = null
-		}
-	}
-	if (newSchedule) ScheduleDialog(vm, null, { newSchedule = false })
-	editSchedule?.let { ScheduleDialog(vm, it, { editSchedule = null }) }
-	deleteSchedule?.let { row ->
-		ConfirmDelete("“${row.name}” takvimini sil", "Takvim silinir ve çevrimiçi tahtalara yeni ayar hemen gönderilir. Bu işlem geri alınamaz.", { deleteSchedule = null }) {
-			vm.deleteSchedule(row.id)
-			deleteSchedule = null
-		}
-	}
+	val automationOptions = vm.automationOptions
+	val scheduleOptions = vm.scheduleOptions
+	if (automationOptions != null) automation?.let { AutomationDialog(vm, automationOptions, it.item) { automation = null } }
+	if (scheduleOptions != null) schedule?.let { ScheduleDialog(vm, scheduleOptions, it.item) { schedule = null } }
 }
 
+/** An open edit dialog; [item] is null for a new record. */
+data class Editing<T>(val item: T?)
+
+// ---------------------------------------------------------------------------
+// Automations
+// ---------------------------------------------------------------------------
+
 @Composable
-private fun AutomationListRow(
-	row: AutomationRow,
-	onToggle: (Boolean) -> Unit,
-	onRun: () -> Unit,
-	onEdit: () -> Unit,
-	onDelete: () -> Unit
-) {
-	val palette = tebesirColors()
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Column(Modifier.weight(1f)) {
-				Text(row.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-				Text(row.timezone, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.55f))
-			}
-			if (row.manageable) {
-				WebToggle(checked = row.enabled, onChange = onToggle)
-			} else {
-				WebBadge(if (row.enabled) "Etkin" else "Pasif")
-			}
-		}
-		Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-			WebBadge(commandLabel(row.kind))
-			WebBadge(row.targetName ?: "Tüm tahtalar")
-		}
-		Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-			Text("◷", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.6f))
-			Text(scheduleText(row.frequency, row.time, row.weekday, row.dayOfMonth), fontSize = 12.sp, color = palette.baseContent)
-		}
-		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-			Text(
-				if (row.enabled && row.nextRunAt != null) "Sonraki: ${dateTime(row.nextRunAt)}" else "Sonraki: —",
-				fontSize = 11.sp,
-				fontFamily = FontFamily.Monospace,
-				color = palette.baseContent.copy(alpha = 0.6f)
-			)
-			Text(
-				if (row.lastRunAt != null) "Son çalışma: ${relativeTime(row.lastRunAt)}" else "Hiç çalışmadı",
-				fontSize = 11.sp,
-				color = palette.baseContent.copy(alpha = 0.55f)
-			)
-		}
-		row.lastError?.let {
-			Text(it, fontSize = 11.sp, color = palette.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
-		}
-		if (row.manageable) {
-			Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				WebButton("Şimdi çalıştır", Icons.Filled.PlayArrow, tone = WebTone.Ghost, onClick = onRun)
-				WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, onClick = onEdit)
-				WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = onDelete)
-			}
-		}
+private fun AutomationsTab(vm: AppViewModel, onJob: (String) -> Unit, onEdit: (AutomationRow) -> Unit) {
+	val p = tebesirColors()
+	val rows = vm.automations
+	var deleting by remember { mutableStateOf<AutomationRow?>(null) }
+	var running by remember { mutableStateOf<AutomationRow?>(null) }
+
+	if (rows == null) {
+		LoadingOrError(vm.loading, "Otomasyonlar yüklenemedi.") { vm.loadAutomation() }
+		return
 	}
-}
-
-@Composable
-private fun ScheduleListRow(
-	row: ScheduleRow,
-	onToggle: (Boolean) -> Unit,
-	onEdit: () -> Unit,
-	onDelete: () -> Unit
-) {
-	val palette = tebesirColors()
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Column(Modifier.weight(1f)) {
-				Text(row.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-				Text("${tierLabel(row.tier)} · ${row.targetName ?: "Tüm okullar"}", fontSize = 11.sp, color = palette.baseContent.copy(alpha = 0.6f))
-			}
-			if (row.manageable) {
-				WebToggle(checked = row.enabled, onChange = onToggle)
-			} else {
-				WebBadge(if (row.enabled) "Etkin" else "Devre dışı", tone = if (row.enabled) palette.success else null)
-			}
-		}
-		ScheduleMini(row.schedule)
-		val holidays = scheduleHolidayCount(row.schedule)
-		Text("$holidays tatil günü", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.55f))
-		if (row.manageable) {
-			Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-				WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, onClick = onEdit)
-				WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = onDelete)
-			}
-		}
-	}
-}
-
-private fun scheduleHolidayCount(element: JsonElement?): Int =
-	runCatching { json.decodeFromJsonElement(PowerSchedule.serializer(), element ?: return 0).holidays.size }.getOrDefault(0)
-
-@Composable
-private fun ConfirmDelete(title: String, body: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-	androidx.compose.material3.AlertDialog(
-		onDismissRequest = onDismiss,
-		title = { Text(title) },
-		text = { Text(body) },
-		confirmButton = { TextButton(onClick = onConfirm) { Text("Sil", color = tebesirColors().error) } },
-		dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } }
+	val enabled = rows.count { it.enabled }
+	val failing = rows.count { it.lastError != null }
+	WebStatusStrip(
+		listOf(
+			WebStatusCell("Otomasyon", "${rows.size}", large = true),
+			WebStatusCell("Etkin", "$enabled", large = true, tint = p.success),
+			WebStatusCell("Pasif", "${rows.size - enabled}", large = true),
+			WebStatusCell("Son çalışma hatalı", "$failing", large = true, tint = p.error.takeIf { failing > 0 })
+		)
 	)
-}
-
-@Composable
-private fun ScheduleMini(element: JsonElement?) {
-	val palette = tebesirColors()
-	val s = runCatching { json.decodeFromJsonElement(PowerSchedule.serializer(), element ?: return) }.getOrNull() ?: return
-	val days = s.days.sortedBy { WEEK_ORDER.indexOf(it.weekday).let { i -> if (i < 0) 9 else i } }
-	val summary = days.groupBy { it.on to it.off }.map { (pair, list) ->
-		val names = list.joinToString(", ") { dayName(it.weekday) }
-		when {
-			pair.first == null && pair.second == null -> "$names kapalı"
-			pair.first == null -> "$names yalnızca ${pair.second} kapat"
-			pair.second == null -> "$names yalnızca ${pair.first} aç"
-			else -> "$names ${pair.first}–${pair.second}"
+	if (rows.isEmpty()) {
+		WebEmptyPanel(
+			"Henüz otomasyon yok",
+			"Örneğin tüm tahtalar için haftalık paket güncellemesi gibi tekrarlayan bir komut zamanlayın."
+		)
+		return
+	}
+	WebPanel {
+		rows.forEach { row ->
+			WebTableRow {
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					Row {
+						WebRowText(row.name, row.timezone, titleLines = 2)
+						if (row.manageable) {
+							WebToggle(checked = row.enabled, name = "${row.name}: etkin", enabled = !vm.busy) { vm.toggleAutomation(row.id, it) }
+						}
+					}
+					WebActions {
+						WebBadge(commandLabel(row.kind))
+						WebBadge(row.targetName ?: "Tüm tahtalar")
+					}
+					WebMuted(scheduleText(row.frequency, row.time, row.weekday, row.dayOfMonth), mono = true)
+					if (row.enabled && row.nextRunAt != null) WebMuted("Sonraki çalışma: ${dateTime(row.nextRunAt)}", mono = true)
+					WebMuted(row.lastRunAt?.let { "Son çalışma: ${relativeTime(it)}" } ?: "Hiç çalışmadı")
+					row.lastError?.let { Text(it, fontSize = 11.sp, color = p.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+					WebActions {
+						row.lastJobId?.let { id -> WebButton("Çalışmayı aç", tone = WebTone.Ghost) { onJob(id) } }
+						if (row.manageable) {
+							WebButton("Şimdi çalıştır", Icons.Filled.PlayArrow, tone = WebTone.Ghost, enabled = !vm.busy) { running = row }
+							WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, enabled = vm.automationOptions != null) { onEdit(row) }
+							WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger) { deleting = row }
+						}
+					}
+				}
+			}
 		}
-	}.joinToString(" · ")
-	Text(
-		summary.ifBlank { "Program tanımsız" },
-		style = MaterialTheme.typography.labelSmall,
-		fontFamily = FontFamily.Monospace,
-		color = palette.baseContent.copy(alpha = 0.6f)
-	)
+	}
+	WebNotice("Çalışmalar normal işler olarak oluşturulur. Çevrimdışı tahtalar komutu yeniden bağlandıklarında, komutun kuyruk süresi içinde alır.")
+
+	ConfirmDialog(
+		deleting,
+		title = { "“${it.name}” otomasyonunu sil" },
+		message = { "Zamanlama silinir. Daha önce gönderilen komutlar etkilenmez." },
+		onDismiss = { deleting = null }
+	) { vm.deleteAutomation(it.id) }
+	ConfirmDialog(
+		running,
+		title = { "Otomasyonu şimdi çalıştır" },
+		message = { "“${commandLabel(it.kind)}” komutu şu hedefe hemen gönderilir: ${it.targetName ?: "Tüm tahtalar"}." },
+		confirmLabel = "Şimdi çalıştır",
+		destructive = false,
+		onDismiss = { running = null }
+	) { vm.runAutomation(it.id) }
 }
 
+private fun groupOption(group: TargetGroup) = group.id to "${group.name} · ${group.schoolName ?: "tüm okullar"}"
+
 @Composable
-private fun AutomationDialog(vm: AppViewModel, row: AutomationRow?, onDismiss: () -> Unit) {
-	val options = vm.automationOptions
-	var name by remember { mutableStateOf(row?.name ?: "") }
+private fun AutomationDialog(vm: AppViewModel, options: AutomationOptions, row: AutomationRow?, close: () -> Unit) {
+	val p = tebesirColors()
+	val saved = row?.args
+	fun list(key: String) = (saved.child(key) as? JsonArray)?.mapNotNull { it.text() }.orEmpty().joinToString(" ")
+	fun number(key: String, default: Int) = saved.child(key).text()?.toDoubleOrNull()?.toInt()?.toString() ?: "$default"
+
+	var name by remember { mutableStateOf(row?.name.orEmpty()) }
 	var kind by remember { mutableStateOf(row?.kind ?: "reboot") }
-	var targetKind by remember { mutableStateOf(row?.targetKind ?: "all") }
-	var schoolId by remember { mutableStateOf("") }
-	var groupId by remember { mutableStateOf("") }
+	var target by remember { mutableStateOf(row?.targetKind ?: if (options.canManageGlobal) "all" else "school") }
+	var school by remember { mutableStateOf(if (row != null) row.target?.schoolIds?.firstOrNull().orEmpty() else options.schools.singleOrNull()?.id.orEmpty()) }
+	var group by remember { mutableStateOf(row?.target?.groupIds?.firstOrNull().orEmpty()) }
 	var frequency by remember { mutableStateOf(row?.frequency ?: "daily") }
 	var time by remember { mutableStateOf(row?.time ?: "03:00") }
-	var weekday by remember { mutableStateOf((row?.weekday ?: 1).toString()) }
-	var dayOfMonth by remember { mutableStateOf((row?.dayOfMonth ?: 1).toString()) }
+	var weekday by remember { mutableIntStateOf(row?.weekday ?: 1) }
+	var dayOfMonth by remember { mutableStateOf("${row?.dayOfMonth ?: 1}") }
 	var enabled by remember { mutableStateOf(row?.enabled ?: true) }
-	var messageTitle by remember { mutableStateOf("Duyuru") }
-	var messageBody by remember { mutableStateOf("") }
-	var pct by remember { mutableStateOf("50") }
-	var packages by remember { mutableStateOf("") }
-	var scriptId by remember { mutableStateOf("") }
-	var version by remember { mutableStateOf("") }
-	var sinceHours by remember { mutableStateOf("24") }
-	var macs by remember { mutableStateOf("") }
-	var delaySec by remember { mutableStateOf("0") }
+	var title by remember { mutableStateOf(saved.child("title").text().orEmpty()) }
+	var body by remember { mutableStateOf(saved.child("body").text().orEmpty()) }
+	var style by remember { mutableStateOf(saved.child("style").text() ?: "toast") }
+	var duration by remember { mutableStateOf(number("durationSec", 15)) }
+	var percent by remember { mutableFloatStateOf(number("pct", 50).toFloat()) }
+	var packages by remember { mutableStateOf(list("packages")) }
+	var script by remember { mutableStateOf(saved.child("scriptId").text().orEmpty()) }
+	var version by remember { mutableStateOf(saved.child("version").text().orEmpty()) }
+	var hours by remember { mutableStateOf(number("sinceHours", 24)) }
+	var macs by remember { mutableStateOf(list("macs")) }
+	var delay by remember { mutableStateOf(number("delaySec", 0)) }
 
-	val schoolOptions = options?.schools ?: emptyList()
-	val groupOptions = options?.groups ?: emptyList()
-	val scriptOptions = options?.scripts ?: emptyList()
-	val releaseOptions = options?.releases ?: emptyList()
+	fun within(value: String, range: IntRange) = value.toIntOrNull()?.let { it in range } ?: false
+	val argsValid = when (kind) {
+		"message" -> title.isNotBlank() && body.isNotBlank() && within(duration, 1..3600)
+		"apt_install", "apt_remove" -> words(packages).isNotEmpty()
+		"run_script" -> script.isNotEmpty()
+		"agent_update" -> version.isNotEmpty()
+		"collect_logs" -> within(hours, 1..168)
+		"wake_neighbor" -> words(macs).isNotEmpty()
+		"reboot", "shutdown" -> within(delay, 0..3600)
+		else -> true
+	}
+	val valid = name.isNotBlank() && argsValid &&
+		(target != "school" || school.isNotEmpty()) &&
+		(target != "group" || group.isNotEmpty()) &&
+		(frequency != "monthly" || within(dayOfMonth, 1..31))
 
-	FormDialog(
-		title = if (row == null) "Yeni otomasyon" else "Otomasyonu düzenle",
-		onDismiss = onDismiss,
-		saving = vm.busy,
-		onSave = {
-			val args = buildJsonObject {
-				when (kind) {
-					"message" -> {
-						put("title", messageTitle)
-						put("body", messageBody)
-						put("style", "toast")
-						put("durationSec", 15)
-					}
-					"set_volume", "set_brightness" -> put("pct", pct.toIntOrNull() ?: 50)
-					"apt_install", "apt_remove", "apt_upgrade" -> put("packages", buildJsonArray {
-						packages.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
-					})
-					"run_script" -> put("scriptId", scriptId)
-					"agent_update" -> put("version", version)
-					"collect_logs" -> put("sinceHours", sinceHours.toIntOrNull() ?: 24)
-					"wake_neighbor" -> put("macs", buildJsonArray {
-						macs.split(",", " ").map { it.trim() }.filter { it.isNotBlank() }.forEach { add(it) }
-					})
-					"reboot", "shutdown" -> put("delaySec", delaySec.toIntOrNull() ?: 0)
-				}
-			}
-			val target = buildJsonObject {
-				put("kind", targetKind)
-				if (targetKind == "school") put("schoolId", schoolId)
-				if (targetKind == "group") put("groupId", groupId)
-			}
-			val body = buildJsonObject {
-				put("name", name)
-				put("kind", kind)
-				put("args", args)
-				put("target", target)
-				put("schedule", buildJsonObject {
+	fun save() {
+		val args: Map<String, Any?> = when (kind) {
+			"message" -> mapOf("title" to title, "body" to body, "style" to style, "durationSec" to duration.toInt())
+			"set_volume", "set_brightness" -> mapOf("pct" to percent.roundToInt())
+			"apt_install", "apt_remove", "apt_upgrade" -> mapOf("packages" to words(packages))
+			"run_script" -> mapOf("scriptId" to script)
+			"agent_update" -> mapOf("version" to version)
+			"collect_logs" -> mapOf("sinceHours" to hours.toInt())
+			"wake_neighbor" -> mapOf("macs" to words(macs))
+			"reboot", "shutdown" -> mapOf("delaySec" to delay.toInt())
+			else -> emptyMap()
+		}
+		vm.saveAutomation(
+			row?.id,
+			jsonOf(
+				"name" to name,
+				"kind" to kind,
+				"args" to args,
+				"target" to buildMap {
+					put("kind", target)
+					if (target == "school") put("schoolId", school)
+					if (target == "group") put("groupId", group)
+				},
+				"schedule" to buildMap<String, Any> {
 					put("frequency", frequency)
 					put("time", time)
-					if (frequency == "weekly") put("weekday", weekday.toIntOrNull() ?: 1)
-					if (frequency == "monthly") put("dayOfMonth", dayOfMonth.toIntOrNull() ?: 1)
-				})
-				put("enabled", enabled)
-			}.toString()
-			vm.saveAutomation(row?.id, body) { onDismiss() }
-		},
-		content = {
-			FormText("Ad", name, { name = it })
-			FormChoice(
-				"Komut",
-				((options?.kinds ?: emptyList()).ifEmpty { listOf("reboot", "shutdown", "message", "screenshot", "lock_screen", "unlock_screen") })
-					.map { it to commandLabel(it) },
-				kind
-			) { kind = it }
-			FormChoice("Hedef", listOf("all" to "Tüm tahtalar", "school" to "Okul", "group" to "Grup"), targetKind) { targetKind = it }
-			if (targetKind == "school") {
-				FormChoice("Okul", schoolOptions.map { it.id to it.name }, schoolId) { schoolId = it }
-			}
-			if (targetKind == "group") {
-				FormChoice("Grup", groupOptions.map { it.id to it.name }, groupId) { groupId = it }
-			}
-			when (kind) {
-				"message" -> {
-					FormText("Başlık", messageTitle, { messageTitle = it })
-					FormText("Mesaj", messageBody, { messageBody = it }, singleLine = false, lines = 3)
-				}
-				"set_volume", "set_brightness" -> FormNumber("Yüzde", pct, { pct = it })
-				"apt_install", "apt_remove" -> FormText("Paketler", packages, { packages = it }, placeholder = "Virgülle ayırın")
-				"apt_upgrade" -> FormText("Paketler (boş = tümü)", packages, { packages = it }, placeholder = "İsteğe bağlı")
-				"run_script" -> FormChoice("Betik", scriptOptions.map { it.id to "${it.name} · v${it.version}" }, scriptId) { scriptId = it }
-				"agent_update" -> FormChoice("Sürüm", releaseOptions.map { it.version to "${it.version} · ${it.channel}" }, version) { version = it }
-				"collect_logs" -> FormNumber("Son kaç saat", sinceHours, { sinceHours = it })
-				"wake_neighbor" -> FormText("MAC adresleri", macs, { macs = it }, placeholder = "aa:bb:cc:dd:ee:ff")
-				"reboot", "shutdown" -> FormNumber("Gecikme (sn)", delaySec, { delaySec = it })
-			}
-			FormChoice("Sıklık", listOf("daily" to "Her gün", "weekly" to "Haftalık", "monthly" to "Aylık"), frequency) { frequency = it }
-			FormText("Saat", time, { time = it }, placeholder = "03:00", monospace = true)
-			if (frequency == "weekly") FormNumber("Gün (0=Pazar … 6=Cumartesi)", weekday, { weekday = it })
-			if (frequency == "monthly") FormNumber("Ayın günü (1–28)", dayOfMonth, { dayOfMonth = it })
-			FormSwitch("Etkin", enabled, { enabled = it })
-		}
-	)
-}
-
-@Composable
-private fun ScheduleDialog(vm: AppViewModel, row: ScheduleRow?, onDismiss: () -> Unit) {
-	val options = vm.scheduleOptions
-	val existing = row?.schedule?.let { runCatching { json.decodeFromJsonElement(PowerSchedule.serializer(), it) }.getOrNull() }
-	var name by remember { mutableStateOf(row?.name ?: "") }
-	var scopeKind by remember { mutableStateOf(row?.tier ?: "school") }
-	var schoolId by remember { mutableStateOf(row?.schoolId ?: "") }
-	var groupId by remember { mutableStateOf(row?.groupId ?: "") }
-	var enabled by remember { mutableStateOf(row?.enabled ?: true) }
-	var timezone by remember { mutableStateOf(existing?.timezone ?: "Europe/Istanbul") }
-	var holidays by remember { mutableStateOf(existing?.holidays?.joinToString(", ") ?: "") }
-	var days by remember {
-		mutableStateOf(
-			WEEK_ORDER.map { weekday ->
-				val day = existing?.days?.firstOrNull { it.weekday == weekday }
-				Triple(weekday, day?.on ?: "", day?.off ?: "")
-			}
+					if (frequency == "weekly") put("weekday", weekday)
+					if (frequency == "monthly") put("dayOfMonth", dayOfMonth.toInt())
+				},
+				"enabled" to enabled
+			),
+			close
 		)
 	}
 
 	FormDialog(
-		title = if (row == null) "Yeni güç takvimi" else "Güç takvimini düzenle",
-		onDismiss = onDismiss,
-		saving = vm.busy,
-		onSave = {
-			val payload = buildJsonObject {
-				put("name", name)
-				put("enabled", enabled)
-				put("scope", buildJsonObject {
-					put("kind", scopeKind)
-					if (scopeKind == "school") put("schoolId", schoolId)
-					if (scopeKind == "group") put("groupId", groupId)
-				})
-				put("schedule", buildJsonObject {
-					put("enabled", enabled)
-					put("timezone", timezone)
-					put("days", buildJsonArray {
-						days.forEach { (weekday, on, off) ->
-							add(buildJsonObject {
-								put("weekday", weekday)
-								put("on", if (on.isBlank()) null else on)
-								put("off", if (off.isBlank()) null else off)
-							})
-						}
-					})
-					put("holidays", buildJsonArray {
-						holidays.split(",", " ").map { it.trim() }.filter { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }.forEach { add(it) }
-					})
-				})
-			}.toString()
-			vm.saveSchedule(row?.id, payload) { onDismiss() }
-		},
-		content = {
-			FormText("Takvim adı", name, { name = it }, placeholder = "ör. Normal öğretim (07:45–17:30)")
-			FormChoice(
-				"Kapsam",
-				listOfNotNull(
-					"global".takeIf { options?.canManageGlobal == true }?.let { it to "Tüm kurum" },
-					"school" to "Okul",
-					"group".takeIf { options?.groups?.isNotEmpty() == true }?.let { it to "Grup" }
-				),
-				scopeKind
-			) { scopeKind = it }
-			if (scopeKind == "school") {
-				FormChoice(
-					"Okul",
-					(options?.schools ?: emptyList()).filter { options?.manageableSchoolIds?.contains(it.id) != false }.map { it.id to it.name },
-					schoolId
-				) { schoolId = it }
+		title = if (row == null) "Yeni otomasyon" else "Otomasyonu düzenle",
+		subtitle = "Bir komut, hedef ve çalışma zamanı seçin.",
+		saveLabel = "Otomasyonu kaydet",
+		saveEnabled = valid,
+		onDismiss = close,
+		onSave = ::save
+	) {
+		FormText("Ad", name, { name = it })
+		WebLabeledSelect(
+			"Komut",
+			(if (kind in options.kinds) options.kinds else listOf(kind) + options.kinds).map { it to commandLabel(it) },
+			kind,
+			{ kind = it }
+		)
+		WebLabeledSelect(
+			"Hedef",
+			listOfNotNull(
+				// Only organisation-wide administrators may target every school.
+				("all" to "Tüm tahtalar").takeIf { options.canManageGlobal || row?.targetKind == "all" },
+				"school" to "Okul",
+				"group" to "Grup"
+			),
+			target,
+			{ target = it }
+		)
+		if (target == "school") WebLabeledSelect("Okul", listOf("" to "Seçin") + options.schools.map { it.id to it.name }, school, { school = it })
+		if (target == "group") WebLabeledSelect("Grup", listOf("" to "Seçin") + options.groups.map(::groupOption), group, { group = it })
+
+		Text("Komut ayarları", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.baseContent)
+		when (kind) {
+			"message" -> {
+				FormText("Başlık", title, { title = it })
+				FormText("Mesaj", body, { body = it }, lines = 2)
+				MessageLook(style, { style = it }, duration) { duration = it }
 			}
-			if (scopeKind == "group") {
-				FormChoice("Grup", (options?.groups ?: emptyList()).map { it.id to it.name }, groupId) { groupId = it }
+			"set_volume", "set_brightness" -> FormSlider("Yüzde", percent) { percent = it }
+			"apt_install", "apt_remove", "apt_upgrade" -> {
+				FormText("Paketler (boşlukla ayırın)", packages, { packages = it }, placeholder = "firefox-esr libreoffice-calc", mono = true)
+				if (kind == "apt_upgrade") WebNotice("Boş bırakılırsa tüm paketler güncellenir.")
 			}
-			FormSwitch("Etkin", enabled, { enabled = it })
-			FormText("Saat dilimi", timezone, { timezone = it }, monospace = true)
-			Text("Haftalık program", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tebesirColors().baseContent.copy(alpha = 0.7f))
-			days.forEachIndexed { index, (weekday, on, off) ->
-				Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-					Text(dayName(weekday), modifier = Modifier.width(76.dp), style = MaterialTheme.typography.bodySmall)
-					Column(Modifier.weight(1f)) {
-						FormText("Açılış", on, { value ->
-							days = days.toMutableList().also { it[index] = Triple(weekday, value, off) }
-						}, placeholder = "07:45", monospace = true)
+			"run_script" -> WebLabeledSelect("Betik", listOf("" to "Seçin") + options.scripts.map { it.id to "${it.name} · v${it.version}" }, script, { script = it })
+			"agent_update" -> WebLabeledSelect(
+				"Sürüm",
+				listOf("" to "Seçin") + options.releases.map { it.version to "${it.version} · ${it.channel}" },
+				version,
+				{ version = it }
+			)
+			"collect_logs" -> FormNumber("Son kaç saat", hours, { hours = it })
+			"wake_neighbor" -> FormText("MAC adresleri", macs, { macs = it }, mono = true)
+			"reboot", "shutdown" -> FormNumber("Gecikme (sn)", delay, { delay = it })
+			else -> WebNotice("Bu komutun ayarı yok.")
+		}
+
+		Text("Zamanlama", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.baseContent)
+		WebLabeledSelect("Sıklık", listOf("daily" to "Her gün", "weekly" to "Haftalık", "monthly" to "Aylık"), frequency, { frequency = it })
+		WebField("Saat") { WebTimeField("Saat", time, initial = "03:00") { time = it } }
+		if (frequency == "weekly") WebLabeledSelect("Hafta günü", WEEK.map { "$it" to weekdayName(it) }, "$weekday", { weekday = it.toInt() })
+		if (frequency == "monthly") FormNumber("Ayın günü", dayOfMonth, { dayOfMonth = it })
+		WebNotice("Saatler Europe/Istanbul’a göredir. Kaçırılan çalışmalar, sunucu yeniden açıldığında bir kez çalıştırılır.")
+		WebToggle("Etkin", enabled) { enabled = it }
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Power schedules
+// ---------------------------------------------------------------------------
+
+private val TIERS = listOf("group", "school", "global")
+
+private fun tierIcon(tier: String): ImageVector = when (tier) {
+	"group" -> Icons.Filled.Layers
+	"school" -> Icons.Filled.Business
+	else -> Icons.Filled.Public
+}
+
+private fun scheduleSummary(schedule: PowerSchedule): String = WEEK.mapNotNull { weekday ->
+	val day = schedule.days.firstOrNull { it.weekday == weekday } ?: return@mapNotNull null
+	val name = weekdayName(weekday)
+	when {
+		day.on == null && day.off == null -> "$name kapalı"
+		day.on == null -> "$name yalnızca ${day.off} kapat"
+		day.off == null -> "$name yalnızca ${day.on} aç"
+		else -> "$name ${day.on}–${day.off}"
+	}
+}.joinToString(" · ").ifEmpty { "Program tanımsız" }
+
+private fun nextHolidays(schedule: PowerSchedule): List<String> {
+	val today = LocalDate.now().toString()
+	return schedule.holidays.filter { it >= today }.sorted().take(4)
+}
+
+private fun day(value: String): String = runCatching { dayText(LocalDate.parse(value)) }.getOrDefault(value)
+
+@Composable
+private fun SchedulesTab(vm: AppViewModel, onEdit: (ScheduleRow) -> Unit) {
+	val p = tebesirColors()
+	val all = vm.schedules
+	var deleting by remember { mutableStateOf<ScheduleRow?>(null) }
+	var board by rememberSaveable { mutableStateOf("") }
+	LaunchedEffect(board) { vm.loadEffectiveSchedule(board) }
+
+	if (all == null) {
+		LoadingOrError(vm.loading, "Güç takvimleri yüklenemedi.") { vm.loadAutomation() }
+		return
+	}
+	val disabled = all.count { !it.enabled }
+	WebStatusStrip(
+		TIERS.map { tier -> WebStatusCell(tierLabel(tier), "${all.count { it.tier == tier }}", large = true) } +
+			WebStatusCell("Devre dışı", "$disabled", large = true, tint = p.warning.takeIf { disabled > 0 })
+	)
+	WebColumns(listOf(3f, 2f), minWidth = 860.dp) {
+		WebSection("Hangi takvim geçerli?") {
+			Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+					TIERS.forEachIndexed { index, tier ->
+						if (index > 0) Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = p.baseContent.copy(alpha = 0.5f), modifier = Modifier.size(14.dp))
+						WebBadge(tierLabel(tier), icon = tierIcon(tier))
 					}
-					Spacer(Modifier.width(6.dp))
-					Column(Modifier.weight(1f)) {
-						FormText("Kapanış", off, { value ->
-							days = days.toMutableList().also { it[index] = Triple(weekday, on, value) }
-						}, placeholder = "17:30", monospace = true)
+				}
+				WebNotice("Bir tahtaya önce üyesi olduğu grubun takvimi, yoksa okulunun takvimi, o da yoksa genel takvim uygulanır. Aynı düzeyde birden çok takvim varsa en yeni oluşturulan geçerlidir.")
+			}
+		}
+
+		if (all.isEmpty()) {
+			WebEmptyPanel(
+				"Henüz güç takvimi yok.",
+				"Takvimi olmayan tahtalar kendiliğinden açılıp kapanmaz. Tüm okullar için genel bir takvimle başlayın."
+			)
+		} else {
+			WebPanel {
+				all.sortedWith(
+					compareBy<ScheduleRow> { TIERS.indexOf(it.tier) }.thenBy { it.targetName.orEmpty() }.thenByDescending { it.createdAt.orEmpty() }
+				).forEach { row -> ScheduleItem(vm, row, { onEdit(row) }, { deleting = row }) }
+			}
+			WebNotice("Her değişiklik çevrimiçi tahtalara hemen gönderilir; çevrimdışı tahtalar yeniden bağlandıklarında alır.")
+		}
+
+		WebSection("Tahta için geçerli takvim", Modifier.webColumn(1)) {
+			Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				val boards = vm.scheduleOptions?.boards.orEmpty()
+				WebLabeledSelect(
+					"Tahta",
+					listOf("" to "Tahta seçin") + boards.map { it.id to listOfNotNull(it.name, it.roomName, it.schoolName).joinToString(" · ") },
+					board,
+					{ board = it }
+				)
+				vm.effectiveSchedule?.takeIf { it.device.id == board }?.let { EffectiveView(it) }
+				if (vm.scheduleOptions != null && boards.isEmpty()) WebNotice("Kayıtlı tahta yok.")
+			}
+		}
+	}
+
+	ConfirmDialog(
+		deleting,
+		title = { "“${it.name}” takvimini sil" },
+		message = { "Takvim silinir ve çevrimiçi tahtalara yeni ayar hemen gönderilir. Bu işlem geri alınamaz." },
+		onDismiss = { deleting = null }
+	) { vm.deleteSchedule(it.id) }
+}
+
+@Composable
+private fun ScheduleItem(vm: AppViewModel, row: ScheduleRow, onEdit: () -> Unit, onDelete: () -> Unit) {
+	WebTableRow {
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				WebRowText(row.name, row.schedule?.timezone, titleLines = 2)
+				if (row.manageable) {
+					WebToggle(checked = row.enabled, name = "${row.name}: etkin", enabled = !vm.busy) { vm.toggleSchedule(row.id, it) }
+				}
+				if (!row.enabled) WebBadge("Devre dışı")
+			}
+			WebBadge(listOfNotNull(tierLabel(row.tier), row.targetName).joinToString(" · "), icon = tierIcon(row.tier))
+			row.schedule?.let { schedule ->
+				WebMuted(scheduleSummary(schedule), mono = true)
+				WebMuted(
+					"${schedule.holidays.size} tatil günü" + (nextHolidays(schedule).firstOrNull()?.let { " · sıradaki: ${day(it)}" } ?: ""),
+					mono = true
+				)
+			}
+			row.shadowedBy?.let { WebNotice("Aynı düzeyde daha yeni olan “$it” takvimi uygulanıyor.") }
+			if (row.manageable) {
+				WebActions {
+					WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, enabled = vm.scheduleOptions != null, onClick = onEdit)
+					WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger, onClick = onDelete)
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun EffectiveView(effective: EffectiveSchedule) {
+	val p = tebesirColors()
+	WebMuted(effective.groups.joinToString(" · ") { it.name }.ifEmpty { "Hiçbir gruba üye değil" })
+	val winner = effective.winner
+	if (winner == null) {
+		WebAlert("Bu tahtaya uygulanan etkin bir takvim yok; tahta kendiliğinden açılıp kapanmaz.", p.warning, Icons.Filled.Warning)
+	} else {
+		WebMuted("Uygulanan takvim")
+		Text(winner.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = p.baseContent)
+		WebMuted("${tierLabel(winner.tier)} düzeyinden")
+		winner.schedule?.let { schedule ->
+			WebMuted(scheduleSummary(schedule), mono = true)
+			WebMuted("${schedule.holidays.size} tatil günü", mono = true)
+			WebActions { nextHolidays(schedule).forEach { WebBadge(day(it), mono = true) } }
+		}
+	}
+	if (effective.shadowed.isNotEmpty()) {
+		WebMuted("Geçersiz kalan takvimler")
+		effective.shadowed.forEach {
+			Text(
+				it.name,
+				fontSize = 11.sp,
+				color = p.baseContent.copy(alpha = 0.55f),
+				textDecoration = TextDecoration.LineThrough
+			)
+		}
+	}
+}
+
+@Composable
+private fun ScheduleDialog(vm: AppViewModel, options: ScheduleOptions, row: ScheduleRow?, close: () -> Unit) {
+	val p = tebesirColors()
+	// Only the schools and groups the caller may set a schedule for.
+	val schools = options.schools.filter { options.canManageGlobal || it.id in options.manageableSchoolIds }
+	val groups = options.groups.filter { options.canManageGlobal || it.schoolId in options.manageableSchoolIds }
+	var name by remember { mutableStateOf(row?.name.orEmpty()) }
+	var scope by remember { mutableStateOf(row?.tier ?: "school") }
+	var school by remember { mutableStateOf(row?.schoolId ?: schools.singleOrNull()?.id.orEmpty()) }
+	var group by remember { mutableStateOf(row?.groupId.orEmpty()) }
+	var enabled by remember { mutableStateOf(row?.enabled ?: true) }
+	var timezone by remember { mutableStateOf(row?.schedule?.timezone ?: "Europe/Istanbul") }
+	var holidays by remember { mutableStateOf(row?.schedule?.holidays.orEmpty().sorted()) }
+	var days by remember {
+		mutableStateOf(
+			WEEK.map { weekday ->
+				if (row != null) {
+					// An empty time means the board stays off (or on) that day; never fill it in.
+					row.schedule?.days?.firstOrNull { it.weekday == weekday } ?: DayPlan(weekday)
+				} else if (weekday == 0 || weekday == 6) {
+					DayPlan(weekday)
+				} else {
+					DayPlan(weekday, "07:45", "17:30")
+				}
+			}
+		)
+	}
+
+	fun update(plan: DayPlan) {
+		days = days.map { if (it.weekday == plan.weekday) plan else it }
+	}
+
+	FormDialog(
+		title = if (row == null) "Yeni güç takvimi" else "Güç takvimini düzenle",
+		saveEnabled = name.isNotBlank() && (scope != "school" || school.isNotEmpty()) && (scope != "group" || group.isNotEmpty()),
+		onDismiss = close,
+		onSave = {
+			vm.saveSchedule(
+				row?.id,
+				jsonOf(
+					"name" to name,
+					"enabled" to enabled,
+					"scope" to buildMap {
+						put("kind", scope)
+						if (scope == "school") put("schoolId", school)
+						if (scope == "group") put("groupId", group)
+					},
+					"schedule" to jsonOf(
+						"enabled" to enabled,
+						"timezone" to timezone,
+						"days" to days.map { jsonOf("weekday" to it.weekday, "on" to it.on, "off" to it.off) },
+						"holidays" to holidays
+					)
+				),
+				close
+			)
+		}
+	) {
+		FormText("Takvim adı", name, { name = it }, placeholder = "ör. Normal öğretim (07:45–17:30)")
+		WebLabeledSelect(
+			"Kapsam",
+			listOfNotNull(
+				("global" to "Genel").takeIf { options.canManageGlobal },
+				"school" to "Okul",
+				("group" to "Grup").takeIf { groups.isNotEmpty() }
+			),
+			scope,
+			{ scope = it }
+		)
+		if (scope == "school") WebLabeledSelect("Okul", listOf("" to "Seçin") + schools.map { it.id to it.name }, school, { school = it })
+		if (scope == "group") WebLabeledSelect("Grup", listOf("" to "Seçin") + groups.map(::groupOption), group, { group = it })
+		FormText("Saat dilimi", timezone, { timezone = it }, placeholder = "Europe/Istanbul", mono = true)
+		WebToggle("Etkin", enabled) { enabled = it }
+
+		Text("Haftalık program", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.baseContent)
+		days.forEach { plan ->
+			val label = weekdayName(plan.weekday)
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				Text(label, fontSize = 12.sp, color = p.baseContent, modifier = Modifier.width(72.dp))
+				WebTimeField("$label açılış", plan.on.orEmpty(), clearable = true, initial = "07:45") { update(plan.copy(on = it.ifEmpty { null })) }
+				Text("–", color = p.baseContent.copy(alpha = 0.4f))
+				WebTimeField("$label kapanış", plan.off.orEmpty(), clearable = true, initial = "17:30") { update(plan.copy(off = it.ifEmpty { null })) }
+			}
+		}
+		WebNotice("Açılış veya kapanıştan birini boş bırakabilirsiniz. Saatler seçilen saat dilimine göre uygulanır; tatil günlerinde tahta açılmaz.")
+
+		WebField("Tatil günleri") {
+			Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				WebDayField("Tatil günü ekle", "") { if (it.isNotEmpty() && it !in holidays) holidays = (holidays + it).sorted() }
+				WebActions {
+					holidays.forEach { value ->
+						Box(Modifier.clickable(onClickLabel = "Tatili kaldır") { holidays = holidays - value }) {
+							WebBadge(day(value), icon = Icons.Filled.Close, mono = true)
+						}
 					}
 				}
 			}
-			Text(
-				"Bir günü kapatmak için iki alanı da boş bırakın.",
-				style = MaterialTheme.typography.labelSmall,
-				color = tebesirColors().baseContent.copy(alpha = 0.5f)
-			)
-			FormText("Tatil günleri", holidays, { holidays = it }, placeholder = "2026-01-01, 2026-04-23", singleLine = false, lines = 2, monospace = true)
 		}
-	)
-}
-
-private val WEEK_ORDER = listOf(1, 2, 3, 4, 5, 6, 0)
-
-private fun dayName(weekday: Int): String = when (weekday) {
-	1 -> "Pazartesi"
-	2 -> "Salı"
-	3 -> "Çarşamba"
-	4 -> "Perşembe"
-	5 -> "Cuma"
-	6 -> "Cumartesi"
-	else -> "Pazar"
+	}
 }

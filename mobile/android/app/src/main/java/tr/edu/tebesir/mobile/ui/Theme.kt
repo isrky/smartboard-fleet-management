@@ -1,5 +1,6 @@
 package tr.edu.tebesir.mobile.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,7 +10,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 
 /**
  * Exact daisyUI palette from src/routes/layout.css, converted from OKLCH to sRGB by
@@ -91,12 +96,19 @@ fun TebesirTheme(
 			surface = palette.base100,
 			onSurface = palette.baseContent,
 			surfaceVariant = palette.base200,
+			surfaceContainerLowest = palette.base100,
+			surfaceContainerLow = palette.base100,
+			surfaceContainer = palette.base100,
+			surfaceContainerHigh = palette.base100,
+			surfaceContainerHighest = palette.base200,
+			surfaceTint = palette.base100,
 			onSurfaceVariant = palette.baseContent.copy(alpha = 0.72f),
 			primaryContainer = palette.primary.copy(alpha = 0.12f),
 			onPrimaryContainer = palette.primary,
 			secondaryContainer = palette.primary.copy(alpha = 0.14f),
 			onSecondaryContainer = palette.primary,
 			outline = palette.base300,
+			outlineVariant = palette.base300,
 			error = palette.error,
 			onError = palette.errorContent
 		)
@@ -113,19 +125,37 @@ fun TebesirTheme(
 			surface = palette.base100,
 			onSurface = palette.baseContent,
 			surfaceVariant = palette.base200,
+			surfaceContainerLowest = palette.base100,
+			surfaceContainerLow = palette.base100,
+			surfaceContainer = palette.base100,
+			surfaceContainerHigh = palette.base100,
+			surfaceContainerHighest = palette.base200,
+			surfaceTint = palette.base100,
 			onSurfaceVariant = palette.baseContent.copy(alpha = 0.72f),
 			primaryContainer = palette.primary.copy(alpha = 0.12f),
 			onPrimaryContainer = palette.primary,
 			secondaryContainer = palette.primary.copy(alpha = 0.14f),
 			onSecondaryContainer = palette.primary,
 			outline = palette.base300,
+			outlineVariant = palette.base300,
 			error = palette.error,
 			onError = palette.errorContent
 		)
 	}
 	CompositionLocalProvider(LocalTebesirPalette provides palette) {
-		MaterialTheme(colorScheme = scheme, typography = Typography(), content = content)
+		MaterialTheme(colorScheme = scheme, typography = typography, content = content)
 	}
+}
+
+/** Screens set their own sizes, so line height and letter spacing must follow the font, not a fixed style. */
+private val typography = Typography().let {
+	fun TextStyle.plain() = copy(lineHeight = TextUnit.Unspecified, letterSpacing = 0.sp)
+	it.copy(
+		bodyLarge = it.bodyLarge.plain(),
+		bodyMedium = it.bodyMedium.plain(),
+		labelLarge = it.labelLarge.plain(),
+		labelMedium = it.labelMedium.plain()
+	)
 }
 
 /** Status colours used across fleet cards, alerts and gauges. */
@@ -137,3 +167,21 @@ fun severityColor(tone: String, palette: TebesirPalette): Color = when (tone) {
 	"acknowledged" -> palette.secondary
 	else -> palette.baseContent.copy(alpha = 0.6f)
 }
+
+/** Colour of a device group, stored by name so it follows the theme. */
+fun groupColor(name: String?, palette: TebesirPalette): Color = when (name) {
+	"primary" -> palette.primary
+	"secondary" -> palette.secondary
+	"accent" -> palette.accent
+	"info" -> palette.info
+	"success" -> palette.success
+	"warning" -> palette.warning
+	"error" -> palette.error
+	else -> palette.neutral
+}
+
+/** Colour names a device group can have (`src/lib/components/schools/colors.ts`). */
+val groupColors = listOf(
+	"neutral" to "Koyu", "primary" to "Yeşil", "secondary" to "Mavi gri", "accent" to "Sarı",
+	"info" to "Mavi", "success" to "Açık yeşil", "warning" to "Turuncu", "error" to "Kırmızı"
+)

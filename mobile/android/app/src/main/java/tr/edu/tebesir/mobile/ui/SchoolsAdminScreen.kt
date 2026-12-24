@@ -1,539 +1,390 @@
 package tr.edu.tebesir.mobile.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import tr.edu.tebesir.mobile.AppViewModel
 import tr.edu.tebesir.mobile.data.RoomRow
-import tr.edu.tebesir.mobile.data.SchoolBoard
+import tr.edu.tebesir.mobile.data.SchoolDetail
 import tr.edu.tebesir.mobile.data.SchoolGroup
 import tr.edu.tebesir.mobile.data.SchoolRow
+import tr.edu.tebesir.mobile.data.jsonOf
+
+private fun town(school: SchoolRow): String =
+	listOfNotNull(school.district, school.city).filter { it.isNotBlank() }.joinToString(" / ")
 
 @Composable
-fun SchoolsAdminScreen(vm: AppViewModel, onSchool: (String) -> Unit) {
-	val palette = tebesirColors()
-	var newSchool by remember { mutableStateOf(false) }
-	var editSchool by remember { mutableStateOf<SchoolRow?>(null) }
-	var query by remember { mutableStateOf("") }
-	LaunchedEffect(Unit) { vm.loadMore() }
+fun SchoolsAdminScreen(vm: AppViewModel, onOpen: (String) -> Unit) {
+	val p = tebesirColors()
+	var query by rememberSaveable { mutableStateOf("") }
+	var editing by remember { mutableStateOf<Editing<SchoolRow>?>(null) }
+	LaunchedEffect(Unit) { vm.loadSchools() }
 
-	val all = vm.schools.schools
-	val schools = if (query.isBlank()) all else all.filter { school ->
-		listOfNotNull(school.name, school.code, school.city, school.district)
-			.any { it.contains(query, ignoreCase = true) }
+	val data = vm.schools
+	val all = data?.schools.orEmpty()
+	val needle = query.trim().lowercase(tr)
+	val rows = all.filter { school ->
+		listOfNotNull(school.name, school.code, school.city, school.district).any { needle in it.lowercase(tr) }
 	}
-	val totalRooms = schools.sumOf { it.rooms.size }
-	val totalBoards = schools.sumOf { it.devices }
-	val totalOnline = schools.sumOf { it.online }
-	val totalGroups = schools.sumOf { it.groups.size }
+	val boards = all.sumOf { it.devices }
+	val online = all.sumOf { it.online }
 
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
-		item {
-			WebPageHeader(
-				title = "Okullar ve sınıflar",
-				subtitle = "Kapsamınızdaki okullar, sınıfları ve tahtaları",
-				actions = {
-					if (vm.me?.can("manage_users") == true) {
-						WebButton("Okul ekle", Icons.Filled.Add, tone = WebTone.Primary) { newSchool = true }
-					}
-				}
-			)
-		}
-
-		item {
-			WebStatusStrip(
-				listOf(
-					WebStatusCell("Okul", schools.size.toString(), large = true),
-					WebStatusCell("Sınıf", totalRooms.toString(), large = true),
-					WebStatusCell("Tahta", totalBoards.toString(), large = true),
-					WebStatusCell("Çevrimiçi", totalOnline.toString(), large = true, tint = palette.success, dot = true),
-					WebStatusCell("Çevrimdışı", (totalBoards - totalOnline).toString(), large = true, tint = palette.error, dot = true),
-					WebStatusCell("Grup", totalGroups.toString(), large = true)
-				)
-			)
-		}
-
-		item {
-			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				Text("Okullar", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = palette.baseContent)
-				Text(
-					if (query.isBlank()) "${schools.size} okul" else "${all.size} okuldan ${schools.size} tanesi",
-					fontSize = 11.sp,
-					fontFamily = FontFamily.Monospace,
-					color = palette.baseContent.copy(alpha = 0.6f)
-				)
-				Spacer(Modifier.weight(1f))
-			}
-			Spacer(Modifier.height(4.dp))
-			WebSearchField(
-				value = query,
-				placeholder = "Okul adı, MEB kodu, il veya ilçe",
-				onValueChange = { query = it },
-				modifier = Modifier.fillMaxWidth()
-			)
-		}
-
-		if (schools.isEmpty()) {
-			item {
-				WebPanel {
-					WebEmpty(if (query.isNotBlank()) "“$query” ile eşleşen okul yok" else "Henüz okul yok")
-					if (vm.moreLoading) LoadingBox()
-				}
-			}
-		} else {
-			item {
-				WebPanel {
-					schools.forEachIndexed { index, school ->
-						SchoolListRow(
-							school = school,
-							canEdit = vm.me?.can("manage_school") == true || vm.me?.canManageGlobal == true,
-							onOpen = { onSchool(school.id) },
-							onEdit = { editSchool = school }
-						)
-						if (index < schools.lastIndex) HorizontalDivider(color = palette.base300)
-					}
-				}
-			}
-			item { WebNotice("Tahta sayıları iptal edilmemiş kayıtları gösterir; çevrimiçi durumu canlı güncellenir.") }
-		}
-	}
-
-	if (newSchool) SchoolDialog(vm, null, { newSchool = false })
-	editSchool?.let { SchoolDialog(vm, it, { editSchool = null }) }
-}
-
-@Composable
-private fun SchoolListRow(school: SchoolRow, canEdit: Boolean, onOpen: () -> Unit, onEdit: () -> Unit) {
-	val palette = tebesirColors()
-	Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Column(Modifier.weight(1f)) {
-				Text(school.name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					Text(
-						school.code?.let { "MEB $it" } ?: "MEB kodu yok",
-						fontSize = 11.sp,
-						fontFamily = FontFamily.Monospace,
-						color = palette.baseContent.copy(alpha = 0.6f)
-					)
-					Text(
-						"${school.rooms.size} sınıf",
-						fontSize = 11.sp,
-						fontFamily = FontFamily.Monospace,
-						color = palette.baseContent.copy(alpha = 0.6f)
-					)
-				}
-			}
-			WebBadge("${school.online}/${school.devices}", tone = if (school.online > 0) palette.success else null, mono = true)
-		}
-		Text(
-			listOfNotNull(school.district, school.city).joinToString(" / ").ifBlank { "—" },
-			fontSize = 12.sp,
-			color = palette.baseContent.copy(alpha = 0.7f)
+	WebPage(onRefresh = { vm.loadSchools() }) {
+		WebPageHeader(
+			"Okullar ve sınıflar",
+			"Kapsamınızdaki okullar, sınıfları ve tahtaları",
+			actions = if (data?.canCreate == true) ({
+				WebButton("Okul ekle", Icons.Filled.Add, tone = WebTone.Primary) { editing = Editing(null) }
+			}) else null
 		)
-		if (school.groups.isNotEmpty()) {
-			Text(
-				school.groups.joinToString(" · ") { it.name },
-				fontSize = 11.sp,
-				color = palette.baseContent.copy(alpha = 0.55f),
-				maxLines = 2,
-				overflow = TextOverflow.Ellipsis
-			)
+		if (data == null) {
+			LoadingOrError(vm.loading, "Okullar yüklenemedi.") { vm.loadSchools() }
+			return@WebPage
 		}
-		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			WebButton("Binayı aç", tone = WebTone.Ghost, onClick = onOpen)
-			if (canEdit) WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost, onClick = onEdit)
+		WebStatusStrip(
+			listOf(
+				WebStatusCell("Okul", "${all.size}", large = true),
+				WebStatusCell("Sınıf", "${all.sumOf { it.rooms.size }}", large = true),
+				WebStatusCell("Tahta", "$boards", large = true),
+				WebStatusCell("Çevrimiçi", "$online", large = true, tint = p.success),
+				WebStatusCell("Çevrimdışı", "${boards - online}", large = true, tint = p.error)
+			)
+		)
+		WebSearchField(query, "Okul adı, MEB kodu, il veya ilçe", { query = it }, Modifier.fillMaxWidth())
+		WebMuted(if (needle.isEmpty()) "${all.size} okul" else "${all.size} okuldan ${rows.size} tanesi", mono = true)
+		when {
+			all.isEmpty() -> WebEmptyPanel(
+				"Henüz okul yok",
+				if (data.canCreate) "İlk okulu ekleyin; ardından sınıfları tanımlayıp tahtaları kaydedebilirsiniz."
+				else "Kapsamınıza atanmış okul bulunmuyor. İl/ilçe BT yöneticinizden okul yetkisi isteyin."
+			)
+			rows.isEmpty() -> WebEmptyPanel(
+				"“${query.trim()}” ile eşleşen okul yok",
+				"Okul adının bir kısmını, 6 haneli MEB kurum kodunu ya da il/ilçe adını deneyin."
+			) { WebButton("Filtreleri temizle", Icons.Filled.Close) { query = "" } }
+			else -> {
+				WebPanel {
+					rows.forEach { school ->
+						WebTableRow({ onOpen(school.id) }) {
+							WebRowText(
+								school.name,
+								listOf(school.code?.let { "MEB $it" } ?: "MEB kodu yok", "${school.rooms.size} sınıf", town(school))
+									.filter { it.isNotBlank() }.joinToString(" · "),
+								listOfNotNull(school.contactName, school.contactPhone).filter { it.isNotBlank() }.joinToString(" · ")
+							)
+							if (school.devices > 0) WebBadge("${school.online}/${school.devices}", tone = p.success, mono = true)
+							if (vm.can("manage_school")) WebIconButton(Icons.Filled.Edit, "${school.name} bilgilerini düzenle") { editing = Editing(school) }
+						}
+					}
+				}
+				WebNotice("Tahta sayıları iptal edilmemiş kayıtları gösterir; çevrimiçi durumu canlı güncellenir.")
+			}
 		}
 	}
+	editing?.let { SchoolDialog(vm, it.item) { editing = null } }
 }
 
 @Composable
-fun SchoolDetailScreen(vm: AppViewModel, schoolId: String) {
-	val palette = tebesirColors()
-	val detail = vm.schoolDetail?.takeIf { it.school.id == schoolId }
+fun SchoolDetailScreen(vm: AppViewModel, schoolId: String, onDevice: (String) -> Unit, onClose: () -> Unit) {
+	val p = tebesirColors()
 	var editSchool by remember { mutableStateOf(false) }
-	var roomDialog by remember { mutableStateOf<RoomRow?>(null) }
-	var newRoom by remember { mutableStateOf(false) }
-	var groupDialog by remember { mutableStateOf<SchoolGroup?>(null) }
-	var newGroup by remember { mutableStateOf(false) }
+	var room by remember { mutableStateOf<Editing<RoomRow>?>(null) }
+	var group by remember { mutableStateOf<Editing<SchoolGroup>?>(null) }
+	var assign by remember { mutableStateOf(false) }
 	var deleteRoom by remember { mutableStateOf<RoomRow?>(null) }
 	var deleteGroup by remember { mutableStateOf<SchoolGroup?>(null) }
-	var assignOpen by remember { mutableStateOf(false) }
-
+	var deleteSchool by remember { mutableStateOf<SchoolRow?>(null) }
 	LaunchedEffect(schoolId) { vm.loadSchool(schoolId) }
 
-	LazyColumn(
-		contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp)
-	) {
+	// Another school may still be loaded from the previous page.
+	val detail = vm.schoolDetail?.takeIf { it.school.id == schoolId }
+	WebPage(onRefresh = { vm.loadSchool(schoolId) }) {
 		if (detail == null) {
-			item { LoadingBox() }
-		} else {
-			item {
-				WebPageHeader(
-					title = detail.school.name,
-					subtitle = listOfNotNull(
-						detail.school.code?.let { "MEB $it" },
-						listOfNotNull(detail.school.district, detail.school.city).joinToString(" / ")
-					).joinToString(" · "),
-					actions = {
-						if (detail.canManage) {
-							WebButton("Okulu düzenle", Icons.Filled.Edit, onClick = { editSchool = true })
-						}
-					}
-				)
-			}
+			LoadingOrError(vm.loading, "Okul yüklenemedi.") { vm.loadSchool(schoolId) }
+			return@WebPage
+		}
+		val school = detail.school
+		val manage = detail.canManage
+		fun add(label: String, onClick: () -> Unit): (@Composable RowScope.() -> Unit)? =
+			if (manage) ({ WebButton(label, Icons.Filled.Add, tone = WebTone.Ghost, onClick = onClick) }) else null
 
-			item {
-				WebStatusStrip(
+		WebPageHeader(
+			school.name,
+			town(school),
+			actions = if (manage) ({ WebButton("Düzenle", Icons.Filled.Edit) { editSchool = true } }) else null
+		)
+		WebStatusStrip(
+			listOf(
+				WebStatusCell("Tahta", "${detail.boards.size}", large = true),
+				WebStatusCell("Çevrimiçi", "${detail.boards.count { it.online }}", large = true, tint = p.success),
+				WebStatusCell("Sınıf", "${detail.rooms.size}", large = true),
+				WebStatusCell("Grup", "${detail.groups.size}", large = true)
+			)
+		)
+		WebColumns(listOf(2f, 1f), minWidth = 760.dp) {
+			WebSection("Okul bilgileri", Modifier.webColumn(1)) {
+				WebKVRows(
 					listOf(
-						WebStatusCell("Tahta", detail.boards.size.toString(), large = true),
-						WebStatusCell("Çevrimiçi", detail.boards.count { it.online }.toString(), large = true, tint = palette.success, dot = true),
-						WebStatusCell("Çevrimdışı", detail.boards.count { !it.online }.toString(), large = true, tint = palette.error, dot = true),
-						WebStatusCell("Sınıf", detail.rooms.size.toString(), large = true),
-						WebStatusCell("Grup", detail.groups.size.toString(), large = true)
+						Triple("Kurum kodu", school.code?.ifBlank { null } ?: "—", true),
+						Triple("İlçe / İl", town(school).ifBlank { "—" }, false),
+						Triple("Adres", school.address?.ifBlank { null } ?: "—", false),
+						Triple("İletişim", listOfNotNull(school.contactName, school.contactPhone).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" }, false)
 					)
 				)
 			}
-
-			if (!detail.school.address.isNullOrBlank() || !detail.school.contactName.isNullOrBlank()) {
-				item {
-					WebPanel {
-						if (!detail.school.address.isNullOrBlank()) WebKVRow("Adres", detail.school.address ?: "")
-						if (!detail.school.contactName.isNullOrBlank()) {
-							WebKVRow("İletişim kişisi", detail.school.contactName ?: "")
-							WebKVRow("Telefon", detail.school.contactPhone ?: "—", mono = true)
+			WebSection("Sınıflar", trailing = add("Sınıf ekle") { room = Editing(null) }) {
+				if (detail.rooms.isEmpty()) WebEmpty("Bu okulda henüz sınıf yok.")
+				detail.rooms.forEach { row ->
+					WebTableRow {
+						WebRowText(
+							row.name,
+							listOfNotNull(
+								row.block?.ifBlank { null },
+								row.floor?.let { "$it. kat" },
+								"${detail.boards.count { it.roomId == row.id }} tahta"
+							).joinToString(" · ")
+						)
+						if (manage) {
+							WebIconButton(Icons.Filled.Edit, "Sınıfı düzenle") { room = Editing(row) }
+							WebIconButton(Icons.Filled.Delete, "Sınıfı sil", tone = WebTone.Danger) { deleteRoom = row }
 						}
 					}
 				}
 			}
-
-			item {
-				WebSection(
-					"Sınıflar",
-					trailing = {
-						if (detail.canManage) WebButton("Sınıf ekle", Icons.Filled.Add, tone = WebTone.Ghost) { newRoom = true }
-					}
-				) {
-					if (detail.rooms.isEmpty()) {
-						WebEmpty("Bu okulda henüz sınıf yok")
-					} else {
-						detail.rooms.forEachIndexed { index, room ->
-							Row(
-								Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-								verticalAlignment = Alignment.CenterVertically
-							) {
-								Column(Modifier.weight(1f)) {
-									Text(room.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-									Text(
-										listOfNotNull(room.block, room.floor?.let { "$it. kat" }).joinToString(" · ").ifBlank { "Blok belirtilmemiş" },
-										fontSize = 11.sp,
-										color = palette.baseContent.copy(alpha = 0.6f)
-									)
-									Text(
-										"${detail.boards.count { it.roomId == room.id }} tahta",
-										fontSize = 11.sp,
-										fontFamily = FontFamily.Monospace,
-										color = palette.baseContent.copy(alpha = 0.5f)
-									)
-								}
-								if (detail.canManage) {
-									WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost) { roomDialog = room }
-									WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger) { deleteRoom = room }
-								}
-							}
-							if (index < detail.rooms.lastIndex) HorizontalDivider(color = palette.base300)
+			WebSection("Tahta grupları", Modifier.webColumn(1), trailing = add("Grup") { group = Editing(null) }) {
+				if (detail.groups.isEmpty()) {
+					WebEmpty("Henüz grup yok. Gruplar; komut, yazılım politikası ve güç takvimi hedefi olarak kullanılır (ör. “Laboratuvarlar”, “Sınav salonları”).")
+				}
+				detail.groups.forEach { row ->
+					WebTableRow {
+						Box(Modifier.align(Alignment.CenterVertically).size(10.dp).background(groupColor(row.color, p), CircleShape))
+						WebRowText(row.name, "${row.members.size} tahta")
+						if (manage) {
+							WebIconButton(Icons.Filled.Edit, "Adı ve rengi düzenle") { group = Editing(row) }
+							WebIconButton(Icons.Filled.Delete, "Grubu sil", tone = WebTone.Danger) { deleteGroup = row }
 						}
 					}
 				}
 			}
-
-			item {
-				WebSection(
-					"Tahta grupları",
-					trailing = {
-						if (detail.canManage) WebButton("Grup", Icons.Filled.Add, tone = WebTone.Ghost) { newGroup = true }
-					}
-				) {
-					if (detail.groups.isEmpty()) {
-						WebEmpty("Henüz grup yok. Gruplar; komut, yazılım politikası ve güç takvimi hedefi olarak kullanılır.")
-					} else {
-						detail.groups.forEachIndexed { index, group ->
-							Row(
-								Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-								verticalAlignment = Alignment.CenterVertically
-							) {
-								Column(Modifier.weight(1f)) {
-									Text(group.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent)
-									Text("${group.members.size} tahta", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = palette.baseContent.copy(alpha = 0.6f))
-								}
-								if (detail.canManage) {
-									WebButton("Düzenle", Icons.Filled.Edit, tone = WebTone.Ghost) { groupDialog = group }
-									WebButton("Sil", Icons.Filled.Delete, tone = WebTone.Danger) { deleteGroup = group }
-								}
-							}
-							if (index < detail.groups.lastIndex) HorizontalDivider(color = palette.base300)
-						}
+			WebSection(
+				"Bina görünümü",
+				trailing = if (manage && detail.boards.isNotEmpty()) ({
+					WebButton("Tahta ata / taşı", Icons.Filled.SwapHoriz, tone = WebTone.Ghost) { assign = true }
+				}) else null
+			) {
+				if (detail.boards.isEmpty()) WebEmpty("Bu okulda kayıtlı tahta yok.")
+				detail.boards.forEach { board ->
+					WebTableRow({ onDevice(board.id) }) {
+						StatusDot(board.online, Modifier.align(Alignment.CenterVertically))
+						WebRowText(
+							board.name,
+							listOfNotNull(board.roomName, board.hostname, board.etapVersion?.let { "ETAP $it" }).filter { it.isNotBlank() }.joinToString(" · ")
+						)
 					}
 				}
 			}
-
-			item {
-				WebSection(
-					"Tahtalar",
-					trailing = {
-						if (detail.canManage) WebButton("Sınıfa ata", tone = WebTone.Ghost) { assignOpen = true }
-					}
-				) {
-					if (detail.boards.isEmpty()) {
-						WebEmpty("Bu okulda kayıtlı tahta yok.")
-					} else {
-						detail.boards.forEachIndexed { index, board ->
-							Row(
-								Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-								verticalAlignment = Alignment.CenterVertically,
-								horizontalArrangement = Arrangement.spacedBy(8.dp)
-							) {
-								Box(
-									Modifier
-										.size(8.dp)
-										.clip(CircleShape)
-										.background(if (board.online) palette.success else palette.error)
-								)
-								Column(Modifier.weight(1f)) {
-									Text(board.name.ifBlank { "—" }, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = palette.baseContent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-									Text(
-										listOfNotNull(board.roomName ?: "Atanmamış", board.hostname, board.etapVersion?.let { "ETAP $it" }).joinToString(" · "),
-										fontSize = 11.sp,
-										color = palette.baseContent.copy(alpha = 0.6f),
-										maxLines = 1,
-										overflow = TextOverflow.Ellipsis
-									)
-								}
-							}
-							if (index < detail.boards.lastIndex) HorizontalDivider(color = palette.base300)
-						}
+			if (detail.canDelete) {
+				WebSection("Okulu sil", Modifier.webColumn(1)) {
+					Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+						val empty = detail.boards.isEmpty()
+						WebNotice(
+							if (empty) "Okul; sınıfları, grupları ve kendine ait kurallarıyla birlikte kalıcı olarak silinir."
+							else "Kayıtlı tahtası olan okul silinemez. Önce tahtaları başka bir okula taşıyın ya da kayıtlarını silin."
+						)
+						WebButton("Okulu sil", Icons.Filled.Delete, tone = WebTone.Danger, enabled = empty && !vm.busy) { deleteSchool = school }
 					}
 				}
 			}
 		}
 	}
 
-	if (editSchool && detail != null) SchoolDialog(vm, detail.school, { editSchool = false })
-	if (newRoom && detail != null) RoomDialog(vm, schoolId, null, { newRoom = false })
-	roomDialog?.let { RoomDialog(vm, schoolId, it, { roomDialog = null }) }
-	if (newGroup && detail != null) GroupDialog(vm, schoolId, null, detail, { newGroup = false })
-	groupDialog?.let { group -> detail?.let { d -> GroupDialog(vm, schoolId, group, d, { groupDialog = null }) } }
-	if (assignOpen && detail != null) AssignDialog(vm, schoolId, detail.rooms, detail.boards, { assignOpen = false })
-	deleteRoom?.let { room ->
-		androidx.compose.material3.AlertDialog(
-			onDismissRequest = { deleteRoom = null },
-			title = { Text("“${room.name}” sınıfı silinsin mi?") },
-			text = { Text("Sınıftaki ${detail?.boards?.count { it.roomId == room.id } ?: 0} tahta silinmez, “Sınıfa atanmamış tahtalar” bölümüne taşınır.") },
-			confirmButton = {
-				TextButton(onClick = {
-					vm.deleteRoom(schoolId, room.id)
-					deleteRoom = null
-				}) { Text("Sil", color = palette.error) }
-			},
-			dismissButton = { TextButton(onClick = { deleteRoom = null }) { Text("Vazgeç") } }
-		)
+	if (detail != null) {
+		if (editSchool) SchoolDialog(vm, detail.school) { editSchool = false }
+		room?.let { RoomDialog(vm, schoolId, it.item) { room = null } }
+		group?.let { GroupDialog(vm, detail, it.item) { group = null } }
+		if (assign) AssignDialog(vm, detail) { assign = false }
 	}
-	deleteGroup?.let { group ->
-		androidx.compose.material3.AlertDialog(
-			onDismissRequest = { deleteGroup = null },
-			title = { Text("“${group.name}” grubu silinsin mi?") },
-			text = { Text("Grup ve bu gruba bağlı politika ile güç takvimleri silinir. ${group.members.size} tahta silinmez; yalnızca gruptan çıkar.") },
-			confirmButton = {
-				TextButton(onClick = {
-					vm.deleteGroup(schoolId, group.id)
-					deleteGroup = null
-				}) { Text("Sil", color = palette.error) }
-			},
-			dismissButton = { TextButton(onClick = { deleteGroup = null }) { Text("Vazgeç") } }
-		)
-	}
+	ConfirmDialog(
+		deleteRoom,
+		title = { "${it.name} sınıfını sil" },
+		message = { "Sınıftaki tahtalar silinmez, “Sınıfa atanmamış tahtalar” bölümüne taşınır." },
+		onDismiss = { deleteRoom = null }
+	) { vm.deleteRoom(schoolId, it.id) }
+	ConfirmDialog(
+		deleteGroup,
+		title = { "${it.name} grubunu sil" },
+		message = { "Grup ve bu gruba bağlı politika ile güç takvimleri silinir. Tahtalar silinmez; yalnızca gruptan çıkar." },
+		onDismiss = { deleteGroup = null }
+	) { vm.deleteGroup(schoolId, it.id) }
+	ConfirmDialog(
+		deleteSchool,
+		title = { "${it.name} silinsin mi?" },
+		message = { "Okul; sınıfları, grupları ve kendine ait kurallarıyla birlikte kalıcı olarak silinir. Bu işlem geri alınamaz." },
+		onDismiss = { deleteSchool = null }
+	) { vm.deleteSchool(it.id, onClose) }
 }
 
 @Composable
-private fun SchoolDialog(vm: AppViewModel, school: SchoolRow?, onDismiss: () -> Unit) {
-	var name by remember { mutableStateOf(school?.name ?: "") }
-	var code by remember { mutableStateOf(school?.code ?: "") }
-	var city by remember { mutableStateOf(school?.city ?: "") }
-	var district by remember { mutableStateOf(school?.district ?: "") }
-	var address by remember { mutableStateOf(school?.address ?: "") }
-	var contactName by remember { mutableStateOf(school?.contactName ?: "") }
-	var contactPhone by remember { mutableStateOf(school?.contactPhone ?: "") }
+private fun Heading(text: String) {
+	Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = tebesirColors().baseContent)
+}
 
+@Composable
+private fun SchoolDialog(vm: AppViewModel, school: SchoolRow?, close: () -> Unit) {
+	var name by remember { mutableStateOf(school?.name.orEmpty()) }
+	var code by remember { mutableStateOf(school?.code.orEmpty()) }
+	var city by remember { mutableStateOf(school?.city.orEmpty()) }
+	var district by remember { mutableStateOf(school?.district.orEmpty()) }
+	var address by remember { mutableStateOf(school?.address.orEmpty()) }
+	var contactName by remember { mutableStateOf(school?.contactName.orEmpty()) }
+	var contactPhone by remember { mutableStateOf(school?.contactPhone.orEmpty()) }
 	FormDialog(
 		title = if (school == null) "Yeni okul" else "${school.name} bilgileri",
-		onDismiss = onDismiss,
-		saving = vm.busy,
+		subtitle = if (school == null) "Okulu ekledikten sonra sınıfları tanımlayın ve tahta kayıt anahtarı oluşturun." else null,
+		saveLabel = if (school == null) "Okulu ekle" else "Kaydet",
+		saveEnabled = name.isNotBlank(),
+		onDismiss = close,
 		onSave = {
 			vm.saveSchool(
 				school?.id,
-				buildJsonObject {
-					put("name", name)
-					put("code", code)
-					put("city", city)
-					put("district", district)
-					put("address", address)
-					put("contactName", contactName)
-					put("contactPhone", contactPhone)
-				}.toString()
-			) { onDismiss() }
-		},
-		content = {
-			FormText("Okul adı", name, { name = it }, placeholder = "Atatürk Anadolu Lisesi")
-			FormText("MEB kurum kodu", code, { code = it }, placeholder = "6–8 hane", monospace = true)
-			FormText("İl", city, { city = it })
-			FormText("İlçe", district, { district = it })
-			FormText("Adres", address, { address = it }, singleLine = false, lines = 2)
-			FormText("İletişim kişisi", contactName, { contactName = it }, placeholder = "Müdür yardımcısı / BT sorumlusu")
-			FormText("Telefon", contactPhone, { contactPhone = it })
+				jsonOf(
+					"name" to name, "code" to code, "city" to city, "district" to district, "address" to address,
+					"contactName" to contactName, "contactPhone" to contactPhone
+				),
+				close
+			)
 		}
-	)
+	) {
+		Heading("Kurum")
+		FormText("Okul adı", name, { name = it }, placeholder = "Atatürk Anadolu Lisesi")
+		FormNumber("MEB kurum kodu", code, { code = it })
+		Heading("Konum")
+		FormText("İl", city, { city = it })
+		FormText("İlçe", district, { district = it })
+		FormText("Adres", address, { address = it }, lines = 2)
+		Heading("Okuldaki iletişim kişisi")
+		FormText("İletişim kişisi", contactName, { contactName = it }, placeholder = "Müdür yardımcısı / BT sorumlusu")
+		FormText("Telefon", contactPhone, { contactPhone = it }, keyboard = KeyboardType.Phone)
+	}
 }
 
 @Composable
-private fun RoomDialog(vm: AppViewModel, schoolId: String, room: RoomRow?, onDismiss: () -> Unit) {
-	var name by remember { mutableStateOf(room?.name ?: "") }
-	var block by remember { mutableStateOf(room?.block ?: "") }
-	var floor by remember { mutableStateOf(room?.floor?.toString() ?: "") }
+private fun RoomDialog(vm: AppViewModel, schoolId: String, room: RoomRow?, close: () -> Unit) {
+	val p = tebesirColors()
+	var name by remember { mutableStateOf(room?.name.orEmpty()) }
+	var block by remember { mutableStateOf(room?.block.orEmpty()) }
+	var floor by remember { mutableStateOf(room?.floor?.toString().orEmpty()) }
+	val floorValid = floor.isBlank() || floor.trim().toIntOrNull()?.let { it in -99..99 } == true
 	FormDialog(
 		title = if (room == null) "Yeni sınıf" else "${room.name} sınıfını düzenle",
-		onDismiss = onDismiss,
-		saving = vm.busy,
+		subtitle = "Tahtalar konsolda bu sınıf adıyla görünür (ör. 9-A, Fizik Lab).",
+		saveLabel = if (room == null) "Sınıfı ekle" else "Kaydet",
+		saveEnabled = name.isNotBlank() && floorValid,
+		onDismiss = close,
 		onSave = {
-			vm.saveRoom(
-				schoolId,
-				room?.id,
-				buildJsonObject {
-					put("name", name)
-					put("block", block)
-					put("floor", floor.toIntOrNull())
-				}.toString()
-			) { onDismiss() }
-		},
-		content = {
-			FormText("Sınıf adı", name, { name = it }, placeholder = "9-A")
-			FormText("Blok", block, { block = it })
-			FormNumber("Kat", floor, { floor = it }, placeholder = "Zemin 0")
+			vm.saveRoom(schoolId, room?.id, jsonOf("name" to name, "block" to block, "floor" to floor.trim().toIntOrNull()), close)
 		}
-	)
+	) {
+		FormText("Sınıf adı", name, { name = it }, placeholder = "9-A")
+		FormText("Blok", block, { block = it })
+		// Number keyboards of many phones have no minus sign, and basements need one.
+		FormText("Kat", floor, { floor = it }, placeholder = "Zemin 0", mono = true)
+		if (!floorValid) WebAlert("Kat bir tam sayı olmalı (zemin 0, bodrum −1).", p.error, Icons.Filled.Error)
+	}
 }
 
 @Composable
-private fun GroupDialog(
-	vm: AppViewModel,
-	schoolId: String,
-	group: SchoolGroup?,
-	detail: tr.edu.tebesir.mobile.data.SchoolDetail,
-	onDismiss: () -> Unit
-) {
-	var name by remember { mutableStateOf(group?.name ?: "") }
-	var color by remember { mutableStateOf(group?.color ?: "") }
-	var members by remember { mutableStateOf(group?.members ?: emptyList()) }
+private fun GroupDialog(vm: AppViewModel, detail: SchoolDetail, group: SchoolGroup?, close: () -> Unit) {
+	val p = tebesirColors()
+	var name by remember { mutableStateOf(group?.name.orEmpty()) }
+	var color by remember { mutableStateOf(group?.color ?: "primary") }
+	var members by remember { mutableStateOf(group?.members.orEmpty()) }
 	FormDialog(
 		title = if (group == null) "Yeni tahta grubu" else "${group.name} grubunu düzenle",
-		onDismiss = onDismiss,
-		saving = vm.busy,
+		subtitle = "Grup yalnızca bu okulun tahtalarını içerir.",
+		saveLabel = if (group == null) "Grubu oluştur" else "Kaydet",
+		saveEnabled = name.isNotBlank(),
+		onDismiss = close,
 		onSave = {
-			vm.saveGroup(
-				schoolId,
-				group?.id,
-				buildJsonObject {
-					put("name", name)
-					put("color", color)
-					put("deviceIds", buildJsonArray { members.forEach { add(it) } })
-				}.toString()
-			) { onDismiss() }
-		},
-		content = {
-			FormText("Grup adı", name, { name = it }, placeholder = "Laboratuvarlar")
-			FormText("Renk", color, { color = it }, placeholder = "#19604E", monospace = true)
-			FormMultiChoice(
-				"Gruba eklenecek tahtalar",
-				detail.boards.map { it.id to (it.name.ifBlank { "—" }) },
-				members
-			) { id -> members = if (members.contains(id)) members - id else members + id }
+			vm.saveGroup(detail.school.id, group?.id, jsonOf("name" to name, "color" to color, "deviceIds" to members), close)
 		}
-	)
+	) {
+		FormText("Grup adı", name, { name = it }, placeholder = "Laboratuvarlar")
+		WebField("Renk") {
+			WebActions {
+				groupColors.forEach { (id, label) ->
+					Box(
+						Modifier
+							.size(32.dp)
+							.border(2.dp, if (color == id) p.baseContent else Color.Transparent, CircleShape)
+							.padding(4.dp)
+							.background(groupColor(id, p), CircleShape)
+							.selectable(color == id, role = Role.RadioButton) { color = id }
+							.semantics { contentDescription = label }
+					)
+				}
+			}
+		}
+		Heading("Gruba eklenecek tahtalar")
+		if (detail.boards.isEmpty()) WebNotice("Bu okulda kayıtlı tahta yok.")
+		FormMultiChoice(detail.boards.map { it.id to it.name }, members) { members = members.toggled(it) }
+	}
 }
 
 @Composable
-private fun AssignDialog(
-	vm: AppViewModel,
-	schoolId: String,
-	rooms: List<RoomRow>,
-	boards: List<SchoolBoard>,
-	onDismiss: () -> Unit
-) {
-	var roomId by remember { mutableStateOf("") }
-	var selected by remember { mutableStateOf(emptyList<String>()) }
+private fun AssignDialog(vm: AppViewModel, detail: SchoolDetail, close: () -> Unit) {
+	var room by remember { mutableStateOf("") }
+	var selected by remember { mutableStateOf(listOf<String>()) }
 	FormDialog(
 		title = "Tahtaları sınıfa ata",
-		onDismiss = onDismiss,
-		saving = vm.busy,
-		saveLabel = "Taşı",
-		onSave = {
-			vm.assignBoards(
-				schoolId,
-				buildJsonObject {
-					put("roomId", roomId.ifBlank { null as String? })
-					put("deviceIds", buildJsonArray { selected.forEach { add(it) } })
-				}.toString()
-			) { onDismiss() }
-		},
-		content = {
-			FormChoice(
-				"Hedef sınıf",
-				listOf("" to "— Sınıftan çıkar (atanmamış)") + rooms.map { it.id to it.name },
-				roomId
-			) { roomId = it }
-			FormMultiChoice("Seç", boards.map { it.id to (it.name.ifBlank { "—" }) }, selected) { id ->
-				selected = if (selected.contains(id)) selected - id else selected + id
-			}
-		}
-	)
+		subtitle = "Seçtiğiniz tahtalar hedef sınıfa taşınır. Tahta adı ve ayarları değişmez.",
+		saveLabel = if (selected.isEmpty()) "Ata" else "${selected.size} tahtayı taşı",
+		saveEnabled = selected.isNotEmpty(),
+		onDismiss = close,
+		onSave = { vm.assignBoards(detail.school.id, jsonOf("roomId" to room, "deviceIds" to selected), close) }
+	) {
+		WebLabeledSelect(
+			"Hedef sınıf",
+			listOf("" to "— Sınıftan çıkar (atanmamış)") + detail.rooms.map { it.id to it.name },
+			room,
+			{ room = it }
+		)
+		Heading("Tahtalar")
+		FormMultiChoice(detail.boards.map { it.id to it.name }, selected) { selected = selected.toggled(it) }
+	}
 }
