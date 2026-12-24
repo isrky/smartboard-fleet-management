@@ -424,9 +424,7 @@ suite('mobile API', () => {
 				.from(schema.command)
 				.where(eq(schema.command.id, sent.body.commandIds[0]));
 			// Boards fetch it from the web console.
-			expect(String((cmd.args as Json).url)).toStartWith(
-				process.env.WEB_ORIGIN ?? 'http://localhost'
-			);
+			expect(String((cmd.args as Json).url)).toStartWith('https://console.test/api/agent/files/');
 			const job = await call('admin', 'GET', `/api/v1/jobs/${sent.body.jobId ?? ''}`);
 			if (sent.body.jobId) {
 				expect(job.body.job.args).toBeUndefined();

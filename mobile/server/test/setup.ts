@@ -2,3 +2,4 @@
 // `bun test` runs them all in one process.
 process.env.BETTER_AUTH_SECRET ??= 'mobile-api-tests-only-secret-0123456789';
 process.env.ADDRESS_HEADER = 'x-test-ip';
+process.env.WEB_ORIGIN = 'https://console.test';
