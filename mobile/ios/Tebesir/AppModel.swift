@@ -1,12 +1,62 @@
 import Foundation
 import Observation
 
+/// Screens that follow the live event stream while they are visible.
+enum LiveScreen: Hashable {
+	case overview
+	case boards
+	case device
+	case alerts
+	case jobs
+	case job
+}
+
+/// Filters of a paged list. The model keeps the last one, so a refresh or an action reloads what the
+/// user is looking at instead of the unfiltered first page.
+struct DeviceQuery: Equatable {
+	var text = ""
+	var status = ""
+	var school = ""
+	var page = 1
+}
+
+struct AlertQuery: Equatable {
+	var tab = "active"
+	var severity = ""
+	var status = ""
+	var school = ""
+	var rule = ""
+	var page = 1
+}
+
+struct JobQuery: Equatable {
+	var kind = ""
+	var status = ""
+	var mine = false
+	var page = 1
+}
+
+struct AuditQuery: Equatable {
+	var text = ""
+	var user = ""
+	var action = ""
+	var target = ""
+	var from = ""
+	var to = ""
+	var page = 1
+}
+
 @MainActor
 @Observable
 final class AppModel {
 	var token: String?
 	var me: Me?
+	/// Shown as an alert, or inside the open sheet (see `WebSheet`).
 	var error: String?
+	/// Short confirmation shown at the bottom of the screen.
+	var notice: String?
+	/// Sheets currently open; the root alert stays quiet while one of them can show the error.
+	var openSheets = 0
 	var busy = false
 	var loading = false
 
@@ -14,16 +64,14 @@ final class AppModel {
 	var devices: DevicesResponse?
 	var device: DeviceDetail?
 	var alerts: AlertsResponse?
-	var automations: [AutomationRow] = []
-	var schedules: [ScheduleRow] = []
+	var automations: [AutomationRow]?
+	var schedules: [ScheduleRow]?
 	var jobs: JobsResponse?
 	var jobDetail: JobDetailResponse?
 	var schools: SchoolsResponse?
-	var software: SoftwareResponse?
-	var scripts: [ScriptRow] = []
+	var scripts: [ScriptRow]?
 	var scriptDetail: ScriptDetail?
 	var audit: AuditResponse?
-	var users: [UserRow] = []
 	var commandOptions: CommandOptions?
 	var enrollment: EnrollmentResponse?
 	var settings: SettingsResponse?
@@ -35,22 +83,30 @@ final class AppModel {
 	var schoolDetail: SchoolDetail?
 	var debugRoute: String?
 
+	private(set) var deviceQuery = DeviceQuery()
+	private(set) var alertQuery = AlertQuery()
+	private(set) var jobQuery = JobQuery()
+	private(set) var auditQuery = AuditQuery()
+
 	private var currentDeviceId: String?
 	private var currentRange = "6h"
+	private var currentJobId: String?
+	private var softwareQuery: (tab: String, text: String) = ("updates", "")
+
+	private var visible: [LiveScreen: Int] = [:]
 	private var liveTask: Task<Void, Never>?
 	private var liveRefresh: Task<Void, Never>?
+	private var pending: Set<LiveScreen> = []
+	private var noticeTask: Task<Void, Never>?
 
 	init() {
 		token = Keychain.load()
 		#if DEBUG
-		debugRoute = ProcessInfo.processInfo.environment["TEBESIR_ROUTE"]
-		#endif
-		#if DEBUG
-		// Test hook: lets the simulator be driven without typing credentials.
-		if token == nil,
-			let injected = ProcessInfo.processInfo.environment["TEBESIR_TOKEN"],
-			!injected.isEmpty
-		{
+		// Test hooks: let the simulator be driven without typing credentials.
+		let env = ProcessInfo.processInfo.environment
+		debugRoute = env["TEBESIR_ROUTE"]
+		if let server = env["TEBESIR_SERVER"], !server.isEmpty { ServerConfig.save(server) }
+		if let injected = env["TEBESIR_TOKEN"], !injected.isEmpty {
 			token = injected
 			Keychain.save(injected)
 		}
@@ -62,16 +118,53 @@ final class AppModel {
 
 	private var api: APIClient { APIClient(token: token) }
 
-	/// `quiet` is for automatic refreshes: show no alert, but still sign out on 401.
+	func can(_ action: String) -> Bool { me?.can(action) == true }
+	var canManageGlobal: Bool { me?.canManageGlobal == true }
+
+	/// `quiet` is for automatic refreshes: show no alert, but still sign out when the session ended.
 	private func handle(_ err: Error, quiet: Bool = false) {
-		if let apiError = err as? APIError {
-			if apiError.status == 401 {
-				signOut()
-				return
-			}
-			if !quiet { error = apiError.message }
+		if err is CancellationError { return }
+		guard let apiError = err as? APIError else {
+			if !quiet { error = "Beklenmeyen bir hata oluştu" }
+			return
+		}
+		if apiError.status == 401 {
+			// Several requests can fail together; only the first one ends the session.
+			guard token != nil else { return }
+			clearSession()
+			error = apiError.message
 		} else if !quiet {
-			error = "Sunucuya ulaşılamadı"
+			error = apiError.message
+		}
+	}
+
+	/// Runs a change and reports whether it worked, so a sheet closes only on success.
+	@discardableResult
+	private func change(_ notice: String? = nil, _ work: () async throws -> Void) async -> Bool {
+		error = nil
+		do {
+			try await work()
+			if let notice { show(notice) }
+			return true
+		} catch {
+			handle(error)
+			return false
+		}
+	}
+
+	private func fetch(quiet: Bool = false, _ work: () async throws -> Void) async {
+		if !quiet { loading = true }
+		defer { if !quiet { loading = false } }
+		do { try await work() } catch { handle(error, quiet: quiet) }
+	}
+
+	func show(_ text: String) {
+		notice = text
+		noticeTask?.cancel()
+		noticeTask = Task { [weak self] in
+			try? await Task.sleep(for: .seconds(3))
+			guard !Task.isCancelled else { return }
+			self?.notice = nil
 		}
 	}
 
@@ -79,15 +172,21 @@ final class AppModel {
 		error = nil
 	}
 
+	// -----------------------------------------------------------------------
+	// Session
+	// -----------------------------------------------------------------------
+
 	func bootstrap() async {
 		guard token != nil else { return }
+		error = nil
 		do {
 			me = try await api.get("/api/v1/me")
-			await loadOverview()
 			connectLive()
 		} catch {
 			handle(error)
+			return
 		}
+		await loadOverview()
 	}
 
 	func login(email: String, password: String) async {
@@ -98,23 +197,36 @@ final class AppModel {
 		do {
 			let res = try await APIClient().login(email: email, password: password)
 			guard let newToken = res.token, !newToken.isEmpty else {
-				throw APIError(status: 401, message: "Giriş başarısız")
+				throw APIError(status: 0, message: "Oturum açılamadı. Lütfen tekrar deneyin.")
 			}
 			token = newToken
-			Keychain.save(newToken)
-			me = try await api.get("/api/v1/me")
-			await loadOverview()
-			connectLive()
+			if !Keychain.save(newToken) {
+				show("Oturum bu cihazda saklanamadı; uygulama kapanınca yeniden giriş gerekir.")
+			}
+		} catch let apiError as APIError {
+			// Also a wrong password: that is a 401, but there is no session to end.
+			error = apiError.message
+			return
 		} catch {
-			handle(error)
+			return
 		}
+		await bootstrap()
 	}
 
 	func signOut() {
+		let old = api
+		// Best effort: without a connection the session still ends on this device.
+		Task { let _: ActionOK? = try? await old.post("/api/v1/logout") }
+		clearSession()
+		error = nil
+	}
+
+	private func clearSession() {
 		liveTask?.cancel()
 		liveTask = nil
 		liveRefresh?.cancel()
 		liveRefresh = nil
+		pending = []
 		Keychain.delete()
 		token = nil
 		me = nil
@@ -122,16 +234,15 @@ final class AppModel {
 		devices = nil
 		device = nil
 		alerts = nil
-		automations = []
-		schedules = []
+		automations = nil
+		schedules = nil
 		jobs = nil
 		jobDetail = nil
 		schools = nil
-		software = nil
-		scripts = []
+		scripts = nil
 		scriptDetail = nil
 		audit = nil
-		users = []
+		commandOptions = nil
 		enrollment = nil
 		settings = nil
 		alertMeta = nil
@@ -140,190 +251,328 @@ final class AppModel {
 		effectiveSchedule = nil
 		softwareDetail = nil
 		schoolDetail = nil
+		deviceQuery = DeviceQuery()
+		alertQuery = AlertQuery()
+		jobQuery = JobQuery()
+		auditQuery = AuditQuery()
+		currentDeviceId = nil
+		currentJobId = nil
 	}
+
+	// -----------------------------------------------------------------------
+	// Overview and boards
+	// -----------------------------------------------------------------------
 
 	func loadOverview(quiet: Bool = false) async {
-		do { overview = try await api.get("/api/v1/overview") } catch { handle(error, quiet: quiet) }
+		await fetch(quiet: quiet) { overview = try await api.get("/api/v1/overview") }
 	}
 
-	func loadDevices(query: String = "", status: String = "", page: Int = 1) async {
-		loading = true
-		defer { loading = false }
-		var parts: [String] = []
-		if !query.isEmpty,
-			let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-		{
-			parts.append("q=\(encoded)")
+	func loadDevices(_ query: DeviceQuery? = nil, quiet: Bool = false) async {
+		if let query { deviceQuery = query }
+		let q = deviceQuery
+		await fetch(quiet: quiet) {
+			let result: DevicesResponse = try await api.get(
+				APIClient.path("/api/v1/devices", [
+					("q", q.text), ("status", q.status), ("school", q.school), ("page", pageText(q.page))
+				])
+			)
+			// A slower answer to an older filter must not replace the current one.
+			if q == deviceQuery { devices = result }
 		}
-		if !status.isEmpty { parts.append("status=\(status)") }
-		if page > 1 { parts.append("page=\(page)") }
-		let path = parts.isEmpty ? "/api/v1/devices" : "/api/v1/devices?\(parts.joined(separator: "&"))"
-		do { devices = try await api.get(path) } catch { handle(error) }
 	}
 
-	func loadDevice(id: String, range: String = "6h", quiet: Bool = false) async {
+	func loadDevice(id: String, range: String? = nil, quiet: Bool = false) async {
+		if currentDeviceId != id { device = nil }
 		currentDeviceId = id
-		currentRange = range
-		loading = true
-		defer { loading = false }
-		do { device = try await api.get("/api/v1/devices/\(id)?range=\(range)") } catch { handle(error, quiet: quiet) }
+		if let range { currentRange = range }
+		let range = currentRange
+		await fetch(quiet: quiet) {
+			let result: DeviceDetail = try await api.get("/api/v1/devices/\(id)?range=\(range)")
+			if currentDeviceId == id && currentRange == range { device = result }
+		}
 	}
 
-	func loadAlerts(tab: String = "active", severity: String = "", quiet: Bool = false) async {
-		loading = true
-		defer { loading = false }
-		var parts = ["tab=\(tab)"]
-		if !severity.isEmpty { parts.append("severity=\(severity)") }
-		do { alerts = try await api.get("/api/v1/alerts?\(parts.joined(separator: "&"))") } catch { handle(error, quiet: quiet) }
+	func deviceAction(_ deviceId: String, _ object: [String: Any], notice: String? = nil) async -> Bool {
+		await change(notice) {
+			let _: ActionOK = try await api.post("/api/v1/devices/\(deviceId)/action", body: payload(object))
+			await loadDevice(id: deviceId, quiet: true)
+		}
+	}
+
+	private func pageText(_ page: Int) -> String { page > 1 ? String(page) : "" }
+
+	// -----------------------------------------------------------------------
+	// Alerts
+	// -----------------------------------------------------------------------
+
+	func loadAlerts(_ query: AlertQuery? = nil, quiet: Bool = false) async {
+		if let query { alertQuery = query }
+		let q = alertQuery
+		await fetch(quiet: quiet) {
+			let result: AlertsResponse = try await api.get(
+				APIClient.path("/api/v1/alerts", [
+					("tab", q.tab), ("severity", q.severity), ("status", q.status),
+					("school", q.school), ("rule", q.rule), ("page", pageText(q.page))
+				])
+			)
+			if q == alertQuery { alerts = result }
+		}
 	}
 
 	func acknowledge(_ ids: [String]) async {
 		guard !ids.isEmpty else { return }
-		do {
+		await change("\(ids.count) uyarı onaylandı") {
 			_ = try await api.acknowledge(ids: ids)
-			await loadAlerts()
-			await loadOverview()
-		} catch { handle(error) }
+			await loadAlerts(quiet: true)
+		}
 	}
 
 	func deleteAlerts(_ ids: [String]) async {
 		guard !ids.isEmpty else { return }
-		do {
+		await change("\(ids.count) uyarı silindi") {
 			_ = try await api.deleteAlerts(ids: ids)
-			await loadAlerts()
-			await loadOverview()
-		} catch { handle(error) }
+			await loadAlerts(quiet: true)
+		}
 	}
 
-	func loadAutomation() async {
-		loading = true
-		defer { loading = false }
-		do {
-			automations = try await api.get("/api/v1/automations")
-			schedules = try await api.get("/api/v1/schedules")
-		} catch { handle(error) }
+	func loadAlertMeta() async {
+		guard can("manage_alerts") else { return }
+		await fetch { alertMeta = try await api.get("/api/v1/alerts/meta") }
 	}
 
-	func toggleAutomation(id: String, enabled: Bool) async {
-		do {
-			_ = try await api.toggleAutomation(id: id, enabled: enabled)
-			await loadAutomation()
-		} catch { handle(error) }
+	func saveRule(_ id: String?, _ object: [String: Any]) async -> Bool {
+		await change(id == nil ? "Kural oluşturuldu" : "Kural kaydedildi") {
+			try await save("/api/v1/alerts/rules", id, object)
+			await loadAlertMeta()
+			await loadAlerts(quiet: true)
+		}
 	}
 
-	func toggleSchedule(id: String, enabled: Bool) async {
-		do {
-			_ = try await api.toggleSchedule(id: id, enabled: enabled)
-			await loadAutomation()
-		} catch { handle(error) }
+	func toggleRule(_ id: String, enabled: Bool) async {
+		await change {
+			let _: ActionOK = try await api.post("/api/v1/alerts/rules/\(id)/toggle", body: payload(["enabled": enabled]))
+			await loadAlertMeta()
+		}
 	}
 
-	func loadJobs(page: Int = 1) async {
-		loading = true
-		defer { loading = false }
-		let path = page > 1 ? "/api/v1/jobs?page=\(page)" : "/api/v1/jobs"
-		do { jobs = try await api.get(path) } catch { handle(error) }
+	func deleteRule(_ id: String) async {
+		await change("Kural silindi") {
+			let _: ActionOK = try await api.delete("/api/v1/alerts/rules/\(id)")
+			await loadAlertMeta()
+			await loadAlerts(quiet: true)
+		}
 	}
 
-	func loadJob(id: String) async {
-		loading = true
-		defer { loading = false }
-		do { jobDetail = try await api.get("/api/v1/jobs/\(id)") } catch { handle(error) }
+	func saveChannel(_ id: String?, _ object: [String: Any]) async -> Bool {
+		await change(id == nil ? "Kanal oluşturuldu" : "Kanal kaydedildi") {
+			try await save("/api/v1/alerts/channels", id, object)
+			await loadAlertMeta()
+		}
 	}
 
-	func loadSchools() async {
-		do { schools = try await api.get("/api/v1/schools") } catch { handle(error) }
+	func testChannel(_ id: String) async {
+		await change("Test bildirimi gönderildi") {
+			let _: ActionOK = try await api.post("/api/v1/alerts/channels/\(id)/test")
+		}
 	}
 
-	func loadMore() async {
-		loading = true
-		defer { loading = false }
-		do {
-			schools = try await api.get("/api/v1/schools")
-			software = try await api.get("/api/v1/software")
-			if me?.can("manage_scripts") == true || me?.can("manage_software") == true {
-				scripts = try await api.get("/api/v1/scripts")
-			}
-			if me?.can("audit") == true {
-				audit = try await api.get("/api/v1/audit")
-			}
-			if me?.can("manage_users") == true {
-				users = try await api.get("/api/v1/users")
-			}
-		} catch { handle(error) }
+	func deleteChannel(_ id: String) async {
+		await change("Kanal silindi") {
+			let _: ActionOK = try await api.delete("/api/v1/alerts/channels/\(id)")
+			await loadAlertMeta()
+		}
 	}
 
-	func loadAudit(page: Int = 1) async {
-		loading = true
-		defer { loading = false }
-		let path = page > 1 ? "/api/v1/audit?page=\(page)" : "/api/v1/audit"
-		do { audit = try await api.get(path) } catch { handle(error) }
-	}
-
-	func loadScript(id: String) async {
-		do { scriptDetail = try await api.get("/api/v1/scripts/\(id)") } catch { handle(error) }
-	}
+	// -----------------------------------------------------------------------
+	// Commands and jobs
+	// -----------------------------------------------------------------------
 
 	func loadCommandOptions() async {
-		do { commandOptions = try await api.get("/api/v1/commands/options") } catch { handle(error) }
+		guard can("command") else { return }
+		await fetch(quiet: commandOptions != nil) {
+			commandOptions = try await api.get("/api/v1/commands/options")
+		}
 	}
 
-	func sendCommand(deviceId: String, kind: String, args: [String: JSONValue] = [:]) async {
-		do {
-			_ = try await api.sendCommand(deviceId: deviceId, kind: kind, args: args)
-			await loadDevice(id: deviceId)
-		} catch { handle(error) }
+	/// Sends a command, uploading `file` first for `push_file`. Returns the created command ids.
+	func sendCommand(
+		deviceIds: [String],
+		kind: String,
+		args: [String: JSONValue] = [:],
+		file: URL? = nil,
+		notify: Bool = true
+	) async -> [String]? {
+		var ids: [String]?
+		await change {
+			var args = args
+			if let file {
+				let saved: UploadedFile = try await api.upload("/api/v1/files", file: file)
+				args["fileId"] = .string(saved.id)
+			}
+			let result = try await api.sendCommand(deviceIds: deviceIds, kind: kind, args: args, name: commandLabel(kind))
+			ids = result.commandIds ?? []
+			if notify { show("\(result.count ?? deviceIds.count) tahtaya komut gönderildi") }
+			if let currentDeviceId, deviceIds.contains(currentDeviceId) {
+				await loadDevice(id: currentDeviceId, quiet: true)
+			}
+		}
+		return ids
+	}
+
+	/// Waits until a command finishes; nil when it cannot be followed any more.
+	func waitForCommand(_ commandId: String, on deviceId: String, timeout: TimeInterval = 90) async -> CommandRow? {
+		let deadline = Date().addingTimeInterval(timeout)
+		var last: CommandRow?
+		while Date() < deadline {
+			do {
+				last = try await commandDetail(commandId, on: deviceId)
+				if ["succeeded", "failed", "expired", "cancelled"].contains(last?.status ?? "") { return last }
+				try await Task.sleep(for: .milliseconds(1200))
+			} catch is CancellationError {
+				return nil
+			} catch {
+				handle(error, quiet: true)
+				if token == nil { return nil }
+				try? await Task.sleep(for: .seconds(2))
+				if Task.isCancelled { return nil }
+			}
+		}
+		return last
+	}
+
+	func commandDetail(_ commandId: String, on deviceId: String) async throws -> CommandRow {
+		try await api.get("/api/v1/devices/\(deviceId)/commands/\(commandId)")
+	}
+
+	func loadJobs(_ query: JobQuery? = nil, quiet: Bool = false) async {
+		if let query { jobQuery = query }
+		let q = jobQuery
+		await fetch(quiet: quiet) {
+			let result: JobsResponse = try await api.get(
+				APIClient.path("/api/v1/jobs", [
+					("kind", q.kind), ("status", q.status), ("mine", q.mine ? "1" : ""), ("page", pageText(q.page))
+				])
+			)
+			if q == jobQuery { jobs = result }
+		}
+	}
+
+	func loadJob(id: String, quiet: Bool = false) async {
+		if currentJobId != id { jobDetail = nil }
+		currentJobId = id
+		await fetch(quiet: quiet) {
+			let result: JobDetailResponse = try await api.get("/api/v1/jobs/\(id)")
+			if currentJobId == id { jobDetail = result }
+		}
+	}
+
+	/// Retrying creates a new job; its id is returned so the screen can open it.
+	func jobAction(_ jobId: String, _ action: String) async -> Bool {
+		await change(action == "retry" ? "Komutlar yeniden gönderildi" : "Bekleyen komutlar iptal edildi") {
+			let _: ActionOK = try await api.post("/api/v1/jobs/\(jobId)/\(action)")
+			await loadJob(id: jobId, quiet: true)
+		}
 	}
 
 	// -----------------------------------------------------------------------
 	// Live updates (SSE)
 	// -----------------------------------------------------------------------
 
+	func screenAppeared(_ screen: LiveScreen) { visible[screen, default: 0] += 1 }
+	func screenDisappeared(_ screen: LiveScreen) { visible[screen] = max(0, (visible[screen] ?? 0) - 1) }
+	private func isVisible(_ screen: LiveScreen) -> Bool { (visible[screen] ?? 0) > 0 }
+
 	func connectLive() {
-		guard liveTask == nil, let token, !token.isEmpty else { return }
+		guard liveTask == nil, token != nil else { return }
 		liveTask = Task { [weak self] in
+			var delay = 2.0
 			while !Task.isCancelled {
-				guard let self, let current = self.token else { return }
+				guard let api = self?.api, api.token != nil else { return }
 				do {
-					var request = URLRequest(url: URL(string: "/api/v1/stream", relativeTo: APIClient.baseURL)!)
-					request.setValue("text/event-stream", forHTTPHeaderField: "accept")
-					request.setValue("Bearer \(current)", forHTTPHeaderField: "authorization")
-					let (bytes, response) = try await URLSession.shared.bytes(for: request)
-					guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-						try await Task.sleep(for: .seconds(5))
-						continue
+					let (bytes, status) = try await api.events()
+					if status == 401 {
+						self?.handle(APIError(status: 401, message: "Oturumunuz sona erdi. Yeniden giriş yapın."))
+						return
 					}
-					for try await line in bytes.lines {
-						if Task.isCancelled { return }
-						guard line.hasPrefix("data: ") else { continue }
-						self.scheduleLiveRefresh(line.dropFirst(6))
+					if status == 200 {
+						delay = 2
+						for try await line in bytes.lines {
+							if Task.isCancelled { return }
+							guard line.hasPrefix("data:") else { continue }
+							self?.received(line.dropFirst(5))
+						}
 					}
 				} catch {
 					if Task.isCancelled { return }
 				}
-				try? await Task.sleep(for: .seconds(4))
+				try? await Task.sleep(for: .seconds(delay))
+				delay = min(delay * 2, 60)
 			}
 		}
 	}
 
-	private func scheduleLiveRefresh(_ payload: Substring) {
-		// Coalesce a burst without starving the refresh: with a busy fleet the events arrive
-		// faster than 900 ms, and cancelling/re-arming on every one meant the screen never
-		// refreshed at all.
+	/// iOS cuts the stream while the app is in the background: reconnect and catch up.
+	func becameActive() {
+		guard me != nil else { return }
+		liveTask?.cancel()
+		liveTask = nil
+		connectLive()
+		pending.formUnion([.overview, .boards, .device, .alerts, .jobs, .job])
+		scheduleRefresh(after: 0.2)
+	}
+
+	private struct LiveEvent: Decodable {
+		let type: String
+		let deviceId: String?
+		let jobId: String?
+	}
+
+	private func received(_ payload: Substring) {
+		guard let event = try? JSONDecoder().decode(LiveEvent.self, from: Data(payload.utf8)) else { return }
+		let here = event.deviceId != nil && event.deviceId == currentDeviceId
+		var delay = 1.0
+		switch event.type {
+		case "device.telemetry":
+			// Every board reports all the time: follow the open one, and the list only now and then.
+			if here { pending.insert(.device) }
+			else if isVisible(.boards) { pending.insert(.boards); delay = 10 }
+		case "device.status", "device.inventory":
+			pending.formUnion([.overview, .boards])
+			if here { pending.insert(.device) }
+		case "device.event":
+			if here { pending.insert(.device) }
+		case "command.update":
+			pending.formUnion([.overview, .jobs])
+			if here { pending.insert(.device) }
+			if let jobId = event.jobId, jobId == currentJobId { pending.insert(.job) }
+		case "alert":
+			pending.formUnion([.overview, .alerts, .boards])
+			if here { pending.insert(.device) }
+		default:
+			return
+		}
+		pending = pending.filter(isVisible)
+		if !pending.isEmpty { scheduleRefresh(after: delay) }
+	}
+
+	/// Coalesces a burst without starving the refresh: re-arming on every event would mean a busy
+	/// fleet never refreshes the screen at all.
+	private func scheduleRefresh(after delay: Double) {
 		guard liveRefresh == nil else { return }
-		let data = Data(payload.utf8)
-		let deviceId = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["deviceId"] as? String
 		liveRefresh = Task { [weak self] in
-			try? await Task.sleep(for: .milliseconds(900))
+			try? await Task.sleep(for: .seconds(delay))
 			guard let self, !Task.isCancelled else { return }
-			await self.loadOverview(quiet: true)
-			if let deviceId, deviceId == self.currentDeviceId {
-				await self.loadDevice(id: deviceId, range: self.currentRange, quiet: true)
-			}
-			if !(self.alerts?.items ?? []).isEmpty {
-				await self.loadAlerts(quiet: true)
-			}
+			let due = self.pending.filter(self.isVisible)
+			self.pending = []
+			if due.contains(.overview) { await self.loadOverview(quiet: true) }
+			if due.contains(.boards) { await self.loadDevices(quiet: true) }
+			if due.contains(.alerts) { await self.loadAlerts(quiet: true) }
+			if due.contains(.jobs) { await self.loadJobs(quiet: true) }
+			if due.contains(.device), let id = self.currentDeviceId { await self.loadDevice(id: id, quiet: true) }
+			if due.contains(.job), let id = self.currentJobId { await self.loadJob(id: id, quiet: true) }
+			guard !Task.isCancelled else { return }
 			self.liveRefresh = nil
+			if !self.pending.isEmpty { self.scheduleRefresh(after: 1) }
 		}
 	}
 
@@ -335,6 +584,18 @@ final class AppModel {
 		try JSONSerialization.data(withJSONObject: object, options: [])
 	}
 
+	/// POST to create, PATCH to update; returns the record's id.
+	@discardableResult
+	private func save(_ path: String, _ id: String?, _ object: [String: Any]) async throws -> String? {
+		let body = try payload(object)
+		let result: IDResponse = if let id {
+			try await api.patch("\(path)/\(id)", body: body)
+		} else {
+			try await api.post(path, body: body)
+		}
+		return id ?? result.id
+	}
+
 	func remoteTicket(
 		deviceId: String,
 		terminal: Bool,
@@ -344,6 +605,7 @@ final class AppModel {
 		cols: Int = 80,
 		rows: Int = 24
 	) async -> RemoteTicket? {
+		error = nil
 		do {
 			return try await api.remoteTicket(
 				deviceId: deviceId,
@@ -360,404 +622,328 @@ final class AppModel {
 		}
 	}
 
-	func deviceAction(_ deviceId: String, _ object: [String: Any]) async {
-		do {
-			let _: ActionOK = try await api.post("/api/v1/devices/\(deviceId)/action", body: payload(object))
-			await loadDevice(id: deviceId, range: currentRange)
-			await loadOverview()
-		} catch { handle(error) }
-	}
-
-	func jobAction(_ jobId: String, _ action: String) async {
-		do {
-			let _: ActionOK = try await api.post("/api/v1/jobs/\(jobId)/\(action)")
-			await loadJob(id: jobId)
-		} catch { handle(error) }
-	}
-
 	// -----------------------------------------------------------------------
 	// Enrollment
 	// -----------------------------------------------------------------------
 
-	func loadEnrollment() async {
-		do { enrollment = try await api.get("/api/v1/enrollment") } catch { handle(error) }
+	func loadEnrollment(quiet: Bool = false) async {
+		await fetch(quiet: quiet) { enrollment = try await api.get("/api/v1/enrollment") }
 	}
 
 	func createEnrollment(_ object: [String: Any]) async -> CreatedEnrollment? {
-		do {
-			let created: CreatedEnrollment = try await api.post("/api/v1/enrollment", body: payload(object))
-			await loadEnrollment()
-			return created
-		} catch {
-			handle(error)
-			return nil
+		var created: CreatedEnrollment?
+		await change {
+			created = try await api.post("/api/v1/enrollment", body: payload(object))
+			await loadEnrollment(quiet: true)
 		}
+		return created
 	}
 
 	func revokeEnrollment(_ id: String) async {
-		do {
+		await change("Kayıt kodu iptal edildi") {
 			let _: ActionOK = try await api.post("/api/v1/enrollment/\(id)/revoke")
-			await loadEnrollment()
-		} catch { handle(error) }
-	}
-
-	// -----------------------------------------------------------------------
-	// Settings & users
-	// -----------------------------------------------------------------------
-
-	func loadSettings() async {
-		do { settings = try await api.get("/api/v1/settings") } catch { handle(error) }
-	}
-
-	func updateProfile(_ object: [String: Any]) async {
-		do {
-			let _: ActionOK = try await api.patch("/api/v1/settings/profile", body: payload(object))
-			me = try await api.get("/api/v1/me")
-			await loadSettings()
-		} catch { handle(error) }
-	}
-
-	func changePassword(_ object: [String: Any]) async -> Bool {
-		do {
-			let _: ActionOK = try await api.post("/api/v1/settings/password", body: payload(object))
-			return true
-		} catch {
-			handle(error)
-			return false
+			await loadEnrollment(quiet: true)
 		}
 	}
 
-	func saveAgentSettings(_ object: [String: Any]) async {
-		do {
+	// -----------------------------------------------------------------------
+	// Settings, users and audit
+	// -----------------------------------------------------------------------
+
+	func loadSettings() async {
+		await fetch { settings = try await api.get("/api/v1/settings") }
+	}
+
+	func updateProfile(_ object: [String: Any]) async -> Bool {
+		await change("Profil kaydedildi") {
+			let _: ActionOK = try await api.patch("/api/v1/settings/profile", body: payload(object))
+			me = try await api.get("/api/v1/me")
+			await loadSettings()
+		}
+	}
+
+	func changePassword(_ object: [String: Any]) async -> Bool {
+		await change("Şifre değiştirildi") {
+			let result: PasswordResponse = try await api.post("/api/v1/settings/password", body: payload(object))
+			guard let fresh = result.token, !fresh.isEmpty else { return }
+			token = fresh
+			Keychain.save(fresh)
+			// The old stream was opened with a session that no longer exists.
+			liveTask?.cancel()
+			liveTask = nil
+			connectLive()
+		}
+	}
+
+	func saveAgentSettings(_ object: [String: Any]) async -> Bool {
+		await change("Ajan ayarları kaydedildi") {
 			let _: ActionOK = try await api.patch("/api/v1/settings/agent", body: payload(object))
 			await loadSettings()
-		} catch { handle(error) }
+		}
 	}
 
 	func createUser(_ object: [String: Any]) async -> Bool {
-		do {
+		await change("Kullanıcı oluşturuldu") {
 			let _: ActionOK = try await api.post("/api/v1/users", body: payload(object))
 			await loadSettings()
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func updateUser(_ id: String, _ object: [String: Any]) async -> Bool {
-		do {
+		await change("Kullanıcı kaydedildi") {
 			let _: ActionOK = try await api.patch("/api/v1/users/\(id)", body: payload(object))
 			await loadSettings()
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func userAction(_ id: String, _ action: String, _ object: [String: Any] = [:]) async -> Bool {
-		do {
+		let done = switch action {
+		case "delete": "Kullanıcı silindi"
+		case "lock": "Kullanıcının oturumları kapatıldı"
+		default: "Şifre sıfırlandı"
+		}
+		return await change(done) {
 			if action == "delete" {
 				let _: ActionOK = try await api.delete("/api/v1/users/\(id)", body: payload(object))
 			} else {
 				let _: ActionOK = try await api.post("/api/v1/users/\(id)/\(action)", body: payload(object))
 			}
 			await loadSettings()
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
-	// -----------------------------------------------------------------------
-	// Alert rules & channels
-	// -----------------------------------------------------------------------
-
-	func loadAlertMeta() async {
-		do { alertMeta = try await api.get("/api/v1/alerts/meta") } catch { handle(error) }
-	}
-
-	func saveRule(_ id: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let id {
-				let _: ActionOK = try await api.patch("/api/v1/alerts/rules/\(id)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/alerts/rules", body: payload(object))
-			}
-			await loadAlertMeta()
-			await loadAlerts()
-			return true
-		} catch {
-			handle(error)
-			return false
+	func loadAudit(_ query: AuditQuery? = nil) async {
+		if let query { auditQuery = query }
+		let q = auditQuery
+		await fetch {
+			let result: AuditResponse = try await api.get(
+				APIClient.path("/api/v1/audit", [
+					("q", q.text), ("user", q.user), ("action", q.action), ("target", q.target),
+					("from", q.from), ("to", q.to), ("page", pageText(q.page))
+				])
+			)
+			if q == auditQuery { audit = result }
 		}
-	}
-
-	func toggleRule(_ id: String, enabled: Bool) async {
-		do {
-			let _: ActionOK = try await api.post("/api/v1/alerts/rules/\(id)/toggle", body: payload(["enabled": enabled]))
-			await loadAlertMeta()
-		} catch { handle(error) }
-	}
-
-	func deleteRule(_ id: String) async {
-		do {
-			let _: ActionOK = try await api.delete("/api/v1/alerts/rules/\(id)")
-			await loadAlertMeta()
-		} catch { handle(error) }
-	}
-
-	func saveChannel(_ id: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let id {
-				let _: ActionOK = try await api.patch("/api/v1/alerts/channels/\(id)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/alerts/channels", body: payload(object))
-			}
-			await loadAlertMeta()
-			return true
-		} catch {
-			handle(error)
-			return false
-		}
-	}
-
-	func deleteChannel(_ id: String) async {
-		do {
-			let _: ActionOK = try await api.delete("/api/v1/alerts/channels/\(id)")
-			await loadAlertMeta()
-		} catch { handle(error) }
 	}
 
 	// -----------------------------------------------------------------------
 	// Software
 	// -----------------------------------------------------------------------
 
-	func loadSoftware(tab: String = "updates", query: String = "") async {
-		var path = "/api/v1/software/detail?tab=\(tab)"
-		if !query.isEmpty,
-			let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
-		{
-			path += "&q=\(encoded)"
+	func loadSoftware(tab: String? = nil, query: String = "") async {
+		if let tab { softwareQuery = (tab, query) }
+		let q = softwareQuery
+		await fetch {
+			let result: SoftwareDetail = try await api.get(
+				APIClient.path("/api/v1/software/detail", [("tab", q.tab), ("q", q.text)])
+			)
+			if q == softwareQuery { softwareDetail = result }
 		}
-		do { softwareDetail = try await api.get(path) } catch { handle(error) }
 	}
 
 	func savePolicy(_ id: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let id {
-				let _: ActionOK = try await api.patch("/api/v1/software/policies/\(id)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/software/policies", body: payload(object))
-			}
+		await change("Politika kaydedildi") {
+			try await save("/api/v1/software/policies", id, object)
 			await loadSoftware(tab: "policies")
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func togglePolicy(_ id: String, enabled: Bool) async {
-		do {
+		await change {
 			let _: ActionOK = try await api.post("/api/v1/software/policies/\(id)/toggle", body: payload(["enabled": enabled]))
 			await loadSoftware(tab: "policies")
-		} catch { handle(error) }
+		}
 	}
 
 	func deletePolicy(_ id: String) async {
-		do {
+		await change("Politika silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/software/policies/\(id)")
 			await loadSoftware(tab: "policies")
-		} catch { handle(error) }
+		}
 	}
 
 	// -----------------------------------------------------------------------
 	// Scripts
 	// -----------------------------------------------------------------------
 
+	func loadScripts() async {
+		await fetch { scripts = try await api.get("/api/v1/scripts") }
+	}
+
+	func loadScript(id: String) async {
+		if scriptDetail?.id != id { scriptDetail = nil }
+		await fetch { scriptDetail = try await api.get("/api/v1/scripts/\(id)") }
+	}
+
 	func saveScript(_ id: String?, _ object: [String: Any]) async -> String? {
-		do {
-			let result: IDResponse
-			if let id {
-				result = try await api.patch("/api/v1/scripts/\(id)", body: payload(object))
-			} else {
-				result = try await api.post("/api/v1/scripts", body: payload(object))
-			}
-			await loadMore()
-			let scriptId = id ?? result.id
-			if let scriptId { await loadScript(id: scriptId) }
-			return scriptId
-		} catch {
-			handle(error)
-			return nil
+		var saved: String?
+		await change("Betik kaydedildi") {
+			saved = try await save("/api/v1/scripts", id, object)
+			await loadScripts()
+			if let saved { await loadScript(id: saved) }
 		}
+		return saved
 	}
 
 	func deleteScript(_ id: String) async -> Bool {
-		do {
+		await change("Betik silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/scripts/\(id)")
-			await loadMore()
-			return true
-		} catch {
-			handle(error)
-			return false
+			await loadScripts()
 		}
 	}
 
 	func seedScripts() async {
-		do {
+		await change("Örnek betikler eklendi") {
 			let _: ActionOK = try await api.post("/api/v1/scripts/seed")
-			await loadMore()
-		} catch { handle(error) }
+			await loadScripts()
+		}
 	}
 
 	// -----------------------------------------------------------------------
 	// Automation & power schedules
 	// -----------------------------------------------------------------------
 
+	func loadAutomation() async {
+		await fetch {
+			async let rows: [AutomationRow] = api.get("/api/v1/automations")
+			async let plans: [ScheduleRow] = api.get("/api/v1/schedules")
+			automations = try await rows
+			schedules = try await plans
+		}
+	}
+
 	func loadAutomationOptions() async {
-		do { automationOptions = try await api.get("/api/v1/automations/options") } catch { handle(error) }
+		guard can("manage_alerts") else { return }
+		await fetch { automationOptions = try await api.get("/api/v1/automations/options") }
+	}
+
+	func toggleAutomation(id: String, enabled: Bool) async {
+		await change {
+			_ = try await api.toggleAutomation(id: id, enabled: enabled)
+			await loadAutomation()
+		}
 	}
 
 	func saveAutomation(_ id: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let id {
-				let _: ActionOK = try await api.patch("/api/v1/automations/\(id)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/automations", body: payload(object))
-			}
+		await change("Otomasyon kaydedildi") {
+			try await save("/api/v1/automations", id, object)
 			await loadAutomation()
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func deleteAutomation(_ id: String) async {
-		do {
+		await change("Otomasyon silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/automations/\(id)")
 			await loadAutomation()
-		} catch { handle(error) }
+		}
 	}
 
 	func runAutomation(_ id: String) async {
-		do {
+		await change("Otomasyon çalıştırıldı") {
 			let _: ActionOK = try await api.post("/api/v1/automations/\(id)/run")
 			await loadAutomation()
-			await loadOverview()
-		} catch { handle(error) }
+		}
 	}
 
 	func loadScheduleOptions() async {
-		do { scheduleOptions = try await api.get("/api/v1/schedules/options") } catch { handle(error) }
+		await fetch { scheduleOptions = try await api.get("/api/v1/schedules/options") }
 	}
 
 	func loadEffectiveSchedule(_ boardId: String?) async {
 		guard let boardId, !boardId.isEmpty else { effectiveSchedule = nil; return }
-		do { effectiveSchedule = try await api.get("/api/v1/schedules/effective?board=\(boardId)") } catch { handle(error) }
+		await fetch {
+			effectiveSchedule = try await api.get(APIClient.path("/api/v1/schedules/effective", [("board", boardId)]))
+		}
+	}
+
+	func toggleSchedule(id: String, enabled: Bool) async {
+		await change {
+			_ = try await api.toggleSchedule(id: id, enabled: enabled)
+			await reloadSchedules()
+		}
 	}
 
 	func saveSchedule(_ id: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let id {
-				let _: ActionOK = try await api.patch("/api/v1/schedules/\(id)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/schedules", body: payload(object))
-			}
-			await loadAutomation()
-			await loadEffectiveSchedule(effectiveSchedule?.device?.id)
-			return true
-		} catch {
-			handle(error)
-			return false
+		await change("Güç takvimi kaydedildi") {
+			try await save("/api/v1/schedules", id, object)
+			await reloadSchedules()
 		}
 	}
 
 	func deleteSchedule(_ id: String) async {
-		do {
+		await change("Güç takvimi silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/schedules/\(id)")
-			await loadAutomation()
-		} catch { handle(error) }
+			await reloadSchedules()
+		}
+	}
+
+	private func reloadSchedules() async {
+		await loadAutomation()
+		if let board = effectiveSchedule?.device?.id { await loadEffectiveSchedule(board) }
 	}
 
 	// -----------------------------------------------------------------------
 	// Schools
 	// -----------------------------------------------------------------------
 
+	func loadSchools() async {
+		await fetch { schools = try await api.get("/api/v1/schools") }
+	}
+
 	func loadSchool(_ id: String) async {
-		do { schoolDetail = try await api.get("/api/v1/schools/\(id)") } catch { handle(error) }
+		if schoolDetail?.school?.id != id { schoolDetail = nil }
+		await fetch { schoolDetail = try await api.get("/api/v1/schools/\(id)") }
 	}
 
 	func saveSchool(_ id: String?, _ object: [String: Any]) async -> String? {
-		do {
-			let result: IDResponse
-			if let id {
-				result = try await api.patch("/api/v1/schools/\(id)", body: payload(object))
-			} else {
-				result = try await api.post("/api/v1/schools", body: payload(object))
-			}
-			await loadMore()
-			let schoolId = id ?? result.id
-			if let schoolId { await loadSchool(schoolId) }
-			return schoolId
-		} catch {
-			handle(error)
-			return nil
+		var saved: String?
+		await change("Okul kaydedildi") {
+			saved = try await save("/api/v1/schools", id, object)
+			await loadSchools()
+			if id != nil, let saved { await loadSchool(saved) }
+		}
+		return saved
+	}
+
+	func deleteSchool(_ id: String) async -> Bool {
+		await change("Okul silindi") {
+			let _: ActionOK = try await api.delete("/api/v1/schools/\(id)")
+			await loadSchools()
 		}
 	}
 
 	func saveRoom(_ schoolId: String, _ roomId: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let roomId {
-				let _: ActionOK = try await api.patch("/api/v1/schools/\(schoolId)/rooms/\(roomId)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/schools/\(schoolId)/rooms", body: payload(object))
-			}
+		await change("Sınıf kaydedildi") {
+			try await save("/api/v1/schools/\(schoolId)/rooms", roomId, object)
 			await loadSchool(schoolId)
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func deleteRoom(_ schoolId: String, _ roomId: String) async {
-		do {
+		await change("Sınıf silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/schools/\(schoolId)/rooms/\(roomId)")
 			await loadSchool(schoolId)
-		} catch { handle(error) }
+		}
 	}
 
 	func saveGroup(_ schoolId: String, _ groupId: String?, _ object: [String: Any]) async -> Bool {
-		do {
-			if let groupId {
-				let _: ActionOK = try await api.patch("/api/v1/schools/\(schoolId)/groups/\(groupId)", body: payload(object))
-			} else {
-				let _: ActionOK = try await api.post("/api/v1/schools/\(schoolId)/groups", body: payload(object))
-			}
+		await change("Grup kaydedildi") {
+			try await save("/api/v1/schools/\(schoolId)/groups", groupId, object)
 			await loadSchool(schoolId)
-			return true
-		} catch {
-			handle(error)
-			return false
 		}
 	}
 
 	func deleteGroup(_ schoolId: String, _ groupId: String) async {
-		do {
+		await change("Grup silindi") {
 			let _: ActionOK = try await api.delete("/api/v1/schools/\(schoolId)/groups/\(groupId)")
 			await loadSchool(schoolId)
-		} catch { handle(error) }
+		}
 	}
 
-	func assignBoards(_ schoolId: String, _ object: [String: Any]) async {
-		do {
+	func assignBoards(_ schoolId: String, _ object: [String: Any]) async -> Bool {
+		await change("Tahtalar kaydedildi") {
 			let _: ActionOK = try await api.post("/api/v1/schools/\(schoolId)/assign", body: payload(object))
 			await loadSchool(schoolId)
-		} catch { handle(error) }
+		}
 	}
 }

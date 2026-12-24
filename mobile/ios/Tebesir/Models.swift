@@ -31,6 +31,8 @@ struct Me: Codable {
 	let canManageGlobal: Bool?
 	let webOrigin: String?
 	let gateway: String?
+	/// Short id of the key that signs scripts, as shown on the web's script page.
+	let scriptKey: String?
 
 	func can(_ action: String) -> Bool { permissions?.contains(action) == true }
 }
@@ -87,9 +89,12 @@ struct OverviewCounts: Codable {
 	let devices: Int?
 	let online: Int?
 	let offline: Int?
+	let offlineLong: Int?
 	let pendingUpdates: Int?
+	let pendingPackages: Int?
 	let openAlerts: Int?
 	let failedCommands: Int?
+	let expiredCommands: Int?
 }
 
 struct AlertCounts: Codable {
@@ -113,7 +118,7 @@ struct HealthRow: Codable, Identifiable {
 struct VersionCount: Codable, Identifiable {
 	let version: String?
 	let count: Int?
-	var id: String { version ?? UUID().uuidString }
+	var id: String { version ?? "—" }
 }
 
 struct Versions: Codable {
@@ -132,6 +137,7 @@ struct AlertRow: Codable, Identifiable {
 	let acknowledgedAt: String?
 	let acknowledgedBy: String?
 	let resolvedAt: String?
+	let schoolId: String?
 	let deviceId: String?
 	let deviceName: String?
 	let schoolName: String?
@@ -147,7 +153,10 @@ struct JobRow: Codable, Identifiable {
 	let total: Int?
 	let succeeded: Int?
 	let failed: Int?
+	let cancelled: Int?
 	let pending: Int?
+	/// Only on the job page: what the command was sent with.
+	let summary: [JobArg]?
 }
 
 struct Overview: Codable {
@@ -158,6 +167,8 @@ struct Overview: Codable {
 	let versions: Versions?
 	let recentAlerts: [AlertRow]?
 	let recentJobs: [JobRow]?
+	/// Fleet averages of the last 6 hours in 15-minute steps.
+	let trend: [MetricPoint]?
 }
 
 struct FleetCounts: Codable {
@@ -185,6 +196,27 @@ struct GroupRow: Codable, Identifiable {
 	let name: String
 }
 
+/// The board's ETA Kayıt (MEB registry) entry, checked against its school and room.
+struct EtaView: Codable {
+	let registered: Bool?
+	let schoolCode: String?
+	let schoolName: String?
+	let cityName: String?
+	let townName: String?
+	let unitName: String?
+	let mac: String?
+	let checkedAt: Double?
+	let schoolMatches: Bool?
+	let inRoom: Bool?
+	let applicable: Bool?
+}
+
+struct JobArg: Codable, Identifiable {
+	let key: String
+	let value: String
+	var id: String { key }
+}
+
 struct DeviceFull: Codable {
 	let id: String?
 	let schoolId: String?
@@ -210,6 +242,7 @@ struct DeviceFull: Codable {
 	let telemetry: Telemetry?
 	let hardware: Hardware?
 	let upgradableCount: Int?
+	let eta: EtaView?
 	let notes: String?
 	let enrolledAt: String?
 	let revokedAt: String?
@@ -267,7 +300,6 @@ struct UpgradableRow: Codable, Identifiable {
 
 struct LatestScreenshot: Codable {
 	let commandId: String?
-	let pngBase64: String?
 	let finishedAt: String?
 }
 
@@ -321,6 +353,12 @@ struct CommandOptions: Codable {
 	let kinds: [String]?
 	let scripts: [ScriptOption]?
 	let releases: [ReleaseOption]?
+	let maxFileBytes: Int?
+}
+
+struct UploadedFile: Codable {
+	let id: String
+	let fileName: String?
 }
 
 struct ScriptOption: Codable, Identifiable {
@@ -380,6 +418,8 @@ struct ScheduleRow: Codable, Identifiable {
 	let enabled: Bool?
 	let createdAt: String?
 	let manageable: Bool?
+	/// Name of the newer schedule that applies instead of this one, if any.
+	let shadowedBy: String?
 }
 
 struct RoomRow: Codable, Identifiable {
@@ -408,29 +448,15 @@ struct SchoolRow: Codable, Identifiable {
 	let contactPhone: String?
 	let devices: Int?
 	let online: Int?
+	/// Every board row, including revoked ones: a school with any cannot be deleted.
+	let deviceRows: Int?
 	let rooms: [RoomRow]?
 	let groups: [GroupFull]?
 }
 
 struct SchoolsResponse: Codable {
 	let schools: [SchoolRow]?
-}
-
-struct PolicyRow: Codable, Identifiable {
-	let id: String
-	let name: String
-	let schoolId: String?
-	let groupId: String?
-	let required: [String]?
-	let forbidden: [String]?
-	let targetEtapVersion: String?
-	let enabled: Bool?
-}
-
-struct SoftwareResponse: Codable {
-	let policies: [PolicyRow]?
-	let upgradable: Int?
-	let packages: Int?
+	let canCreate: Bool?
 }
 
 struct ScriptRow: Codable, Identifiable {
@@ -445,6 +471,7 @@ struct ScriptRow: Codable, Identifiable {
 	let updatedAt: String?
 	let updatedBy: String?
 	let lines: Int?
+	let sha256: String?
 	let signed: Bool?
 	let canEdit: Bool?
 }
@@ -457,6 +484,7 @@ struct ScriptDetail: Codable {
 	let description: String?
 	let interpreter: String?
 	let body: String?
+	let sha256: String?
 	let version: Int?
 	let timeoutSec: Int?
 	let updatedAt: String?
@@ -475,25 +503,45 @@ struct AuditRow: Codable, Identifiable {
 	let ip: String?
 }
 
+struct AuditStrip: Codable {
+	let total: Int?
+	let last24h: Int?
+	let actors: Int?
+}
+
+struct AuditUser: Codable, Identifiable {
+	let id: String
+	let name: String?
+	let email: String?
+}
+
+struct AuditOptions: Codable {
+	let users: [AuditUser]?
+	let actions: [String]?
+	let targetTypes: [String]?
+}
+
 struct AuditResponse: Codable {
 	let items: [AuditRow]?
 	let total: Int?
 	let page: Int?
 	let pageSize: Int?
+	let strip: AuditStrip?
+	let options: AuditOptions?
 }
 
-struct UserRow: Codable, Identifiable {
-	let id: String
-	let name: String?
-	let email: String?
-	let role: String?
-	let locale: String?
-	let createdAt: String?
-	let schoolIds: [String]?
+struct JobStrip: Codable {
+	let running: Int?
+	let failures: Int?
+	let completed: Int?
+	let waiting: Int?
 }
 
 struct JobsResponse: Codable {
 	let items: [JobRow]?
+	let total: Int?
+	let strip: JobStrip?
+	let kinds: [String]?
 	let page: Int?
 	let pageSize: Int?
 }

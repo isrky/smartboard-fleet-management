@@ -15,6 +15,7 @@ struct TebesirApp: App {
 struct RootView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
+	@Environment(\.scenePhase) private var phase
 
 	var body: some View {
 		let p = Palette.of(scheme)
@@ -23,14 +24,16 @@ struct RootView: View {
 				LoginView()
 			} else if model.me == nil {
 				SessionLoadingView()
-			} else if let route = model.debugRoute {
-				DebugRouteView(route: route)
 			} else {
-				MainTabView()
+				MainView()
 			}
 		}
 		.background(p.base100.ignoresSafeArea())
 		.tint(p.primary)
+		.appMessages()
+		.onChange(of: phase) { old, new in
+			if new == .active && old == .background { model.becameActive() }
+		}
 	}
 }
 
@@ -38,11 +41,15 @@ struct DebugRouteView: View {
 	let route: String
 
 	var body: some View {
-		NavigationStack {
+		Group {
 			if route == "overview" {
 				OverviewView()
 			} else if route == "boards" {
 				BoardsView()
+			} else if route.hasPrefix("boards/") {
+				BoardsView(open: String(route.dropFirst("boards/".count)))
+			} else if route.hasPrefix("job/") {
+				JobDetailView(jobId: String(route.dropFirst("job/".count)))
 			} else if route == "alerts" {
 				AlertsAdminView()
 			} else if route == "automation" {

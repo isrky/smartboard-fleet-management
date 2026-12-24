@@ -41,112 +41,129 @@ struct EnrollmentView: View {
 					)
 				])
 
-				WebSection(title: "Okula tahta ekle") {
-					VStack(alignment: .leading, spacing: 10) {
-						FlowRow(spacing: 6) {
-							stepBadge(1, "Okul ve sınıf", active: step >= 1, p: p)
-							stepBadge(2, "Anahtar", active: step >= 2, p: p)
-							stepBadge(3, "Tahtada çalıştır", active: step >= 3, p: p)
-						}
-						if let created {
-							createdContent(created, p: p)
-						} else {
-							createForm(schools: schools, rooms: rooms, p: p)
-						}
-					}
-					.padding(12)
-				}
-
-				WebSection(title: "Kayıt sırasında ne olur?") {
-					VStack(spacing: 0) {
-						explainRow("touchid", "Ajan kendi anahtar çiftini tahtada üretir; gizli anahtar tahtadan hiç çıkmaz, sunucuya yalnızca açık anahtar gönderilir.")
-						explainRow("checkmark.shield", "Tahtaya şifre veya kalıcı parola yazılmaz. Kayıt anahtarının kullanım sayısı ve süresi sınırlıdır.")
-						explainRow("arrow.counterclockwise", "Yeniden kurulan (imajı basılan) tahta aynı okulda aynı seri numarasıyla kaydolursa kimliğini, sınıfını ve geçmişini korur.")
-						explainRow("shippingbox", "Sınıf seçilmediyse tahta \"atanmamış\" olarak gelir; sonradan Okullar ve sınıflar sayfasından yerleştirebilirsiniz.")
-					}
-				}
-
-				WebSection(
-					title: "Geçerli kayıt anahtarları",
-					trailing: AnyView(WebBadge(text: "\(tokens.count)", mono: true))
-				) {
-					if tokens.isEmpty {
-						WebEmpty(text: "Geçerli anahtar yok. Yukarıdan yeni bir anahtar oluşturun.")
-					} else {
-						VStack(spacing: 0) {
-							ForEach(tokens) { token in
-								WebTableRow {
-									VStack(alignment: .leading, spacing: 3) {
-										Text(token.label)
-											.font(.system(size: 13, weight: .medium))
-											.foregroundStyle(p.baseContent)
-										Text("\(token.schoolName ?? "") · \(token.roomName ?? "Tüm okul")")
-											.font(.system(size: 11))
-											.foregroundStyle(p.baseContent.opacity(0.65))
-										HStack(spacing: 8) {
-											Text("\(token.uses ?? 0) / \(token.maxUses ?? 1)")
-												.font(.system(size: 11, design: .monospaced))
-											progress(value: token.uses ?? 0, max: token.maxUses ?? 1, p: p)
-										}
-										.foregroundStyle(p.baseContent)
-										Text("Oluşturan: — · \(Format.relative(token.createdAt))")
-											.font(.system(size: 10))
-											.foregroundStyle(p.baseContent.opacity(0.55))
-									}
-									Spacer(minLength: 0)
-									VStack(alignment: .trailing, spacing: 3) {
-										Text(Format.dateTime(token.expiresAt))
-											.font(.system(size: 11, design: .monospaced))
-											.foregroundStyle(p.baseContent.opacity(0.75))
-										if expiresSoon(token.expiresAt) {
-											WebBadge(text: "24 saatten az", tone: p.warning, icon: "exclamationmark.triangle")
-										}
-										WebButton(label: "İptal et", icon: "nosign", tone: .danger) { revoke = token }
-									}
-								}
+				WebColumns(weights: [7, 5], minWidth: 760) {
+					WebSection(title: "Okula tahta ekle") {
+						VStack(alignment: .leading, spacing: 10) {
+							FlowRow(spacing: 6) {
+								stepBadge(1, "Okul ve sınıf", active: step >= 1, p: p)
+								stepBadge(2, "Anahtar", active: step >= 2, p: p)
+								stepBadge(3, "Tahtada çalıştır", active: step >= 3, p: p)
+							}
+							if let created {
+								createdContent(created, p: p)
+							} else {
+								createForm(schools: schools, rooms: rooms, p: p)
 							}
 						}
+						.padding(12)
 					}
-				}
 
-				WebSection(title: "Son eklenen tahtalar") {
-					let recent = data?.recent ?? []
-					if recent.isEmpty {
-						WebEmpty(text: "Henüz kayıtlı tahta yok. Komutu bir tahtada çalıştırdığınızda burada görünür.")
-					} else {
+					WebSection(title: "Kayıt sırasında ne olur?") {
 						VStack(spacing: 0) {
-							ForEach(recent) { board in
-								NavigationLink { DeviceView(deviceId: board.id) } label: {
+							explainRow("touchid", "Ajan kendi anahtar çiftini tahtada üretir; gizli anahtar tahtadan hiç çıkmaz, sunucuya yalnızca açık anahtar gönderilir.")
+							explainRow("checkmark.shield", "Tahtaya şifre veya kalıcı parola yazılmaz. Kayıt anahtarının kullanım sayısı ve süresi sınırlıdır.")
+							explainRow("arrow.counterclockwise", "Yeniden kurulan (imajı basılan) tahta aynı okulda aynı seri numarasıyla kaydolursa kimliğini, sınıfını ve geçmişini korur.")
+							explainRow("shippingbox", "Sınıf seçilmediyse tahta \"atanmamış\" olarak gelir; sonradan Okullar ve sınıflar sayfasından yerleştirebilirsiniz.")
+						}
+					}
+					.webColumn(1)
+
+					WebSection(
+						title: "Geçerli kayıt anahtarları",
+						trailing: AnyView(WebBadge(text: "\(tokens.count)", mono: true))
+					) {
+						if data == nil {
+							if model.loading {
+								LoadingBox()
+							} else {
+								WebLoadError(text: "Kayıt anahtarları yüklenemedi.") { await model.loadEnrollment() }
+							}
+						} else if tokens.isEmpty {
+							WebEmpty(text: "Geçerli anahtar yok. Yukarıdan yeni bir anahtar oluşturun.")
+						} else {
+							VStack(spacing: 0) {
+								ForEach(tokens) { token in
 									WebTableRow {
-										Circle()
-											.fill(board.status == "online" ? p.success : p.error)
-											.frame(width: 7, height: 7)
-										VStack(alignment: .leading, spacing: 2) {
-											Text(board.name ?? "—")
+										VStack(alignment: .leading, spacing: 3) {
+											Text(token.label)
 												.font(.system(size: 13, weight: .medium))
 												.foregroundStyle(p.baseContent)
-											Text([board.roomName ?? "Atanmamış", board.schoolName].compactMap { $0 }.joined(separator: " · "))
+											Text("\(token.schoolName ?? "") · \(token.roomName ?? "Tüm okul")")
 												.font(.system(size: 11))
 												.foregroundStyle(p.baseContent.opacity(0.65))
-											Text(board.hostname ?? "")
-												.font(.system(size: 10, design: .monospaced))
-												.foregroundStyle(p.baseContent.opacity(0.5))
+											HStack(spacing: 8) {
+												Text("\(token.uses ?? 0) / \(token.maxUses ?? 1)")
+													.font(.system(size: 11, design: .monospaced))
+												progress(value: token.uses ?? 0, max: token.maxUses ?? 1, p: p)
+											}
+											.foregroundStyle(p.baseContent)
+											Text("Oluşturan: \(token.createdBy ?? "—") · \(Format.relative(token.createdAt))")
+												.font(.system(size: 10))
+												.foregroundStyle(p.baseContent.opacity(0.55))
 										}
 										Spacer(minLength: 0)
-										VStack(alignment: .trailing, spacing: 2) {
-											Text("Ajan \(board.agentVersion ?? "—")")
-												.font(.system(size: 10, design: .monospaced))
-												.foregroundStyle(p.baseContent.opacity(0.6))
-											Text(Format.relative(board.enrolledAt))
-												.font(.system(size: 10, design: .monospaced))
-												.foregroundStyle(p.baseContent.opacity(0.5))
+										VStack(alignment: .trailing, spacing: 3) {
+											Text(Format.dateTime(token.expiresAt))
+												.font(.system(size: 11, design: .monospaced))
+												.foregroundStyle(p.baseContent.opacity(0.75))
+											if expiresSoon(token.expiresAt) {
+												WebBadge(text: "24 saatten az", tone: p.warning, icon: "exclamationmark.triangle")
+											}
+											let used = boards(of: token.id)
+											if !used.isEmpty {
+												Text(used.map { $0.name ?? $0.hostname ?? "—" }.joined(separator: ", "))
+													.font(.system(size: 10))
+													.foregroundStyle(p.baseContent.opacity(0.6))
+													.lineLimit(2)
+											}
+											WebButton(label: "İptal et", icon: "nosign", tone: .danger) { revoke = token }
 										}
 									}
 								}
-								.buttonStyle(.plain)
 							}
 						}
 					}
+
+					WebSection(title: "Son eklenen tahtalar") {
+						let recent = data?.recent ?? []
+						if recent.isEmpty {
+							WebEmpty(text: "Henüz kayıtlı tahta yok. Komutu bir tahtada çalıştırdığınızda burada görünür.")
+						} else {
+							VStack(spacing: 0) {
+								ForEach(recent) { board in
+									NavigationLink { DeviceView(deviceId: board.id) } label: {
+										WebTableRow {
+											Circle()
+												.fill(board.status == "online" ? p.success : p.error)
+												.frame(width: 7, height: 7)
+											VStack(alignment: .leading, spacing: 2) {
+												Text(board.name ?? "—")
+													.font(.system(size: 13, weight: .medium))
+													.foregroundStyle(p.baseContent)
+												Text([board.roomName ?? "Atanmamış", board.schoolName].compactMap { $0 }.joined(separator: " · "))
+													.font(.system(size: 11))
+													.foregroundStyle(p.baseContent.opacity(0.65))
+												Text(board.hostname ?? "")
+													.font(.system(size: 10, design: .monospaced))
+													.foregroundStyle(p.baseContent.opacity(0.5))
+											}
+											Spacer(minLength: 0)
+											VStack(alignment: .trailing, spacing: 2) {
+												Text("Ajan \(board.agentVersion ?? "—")")
+													.font(.system(size: 10, design: .monospaced))
+													.foregroundStyle(p.baseContent.opacity(0.6))
+												Text(Format.relative(board.enrolledAt))
+													.font(.system(size: 10, design: .monospaced))
+													.foregroundStyle(p.baseContent.opacity(0.5))
+											}
+										}
+									}
+									.buttonStyle(.plain)
+								}
+							}
+						}
+					}
+					.webColumn(1)
 				}
 			}
 			.padding(.horizontal, 12)
@@ -156,33 +173,34 @@ struct EnrollmentView: View {
 		.navigationBarTitleDisplayMode(.inline)
 		.refreshable { await model.loadEnrollment() }
 		.task {
-			if model.enrollment == nil { await model.loadEnrollment() }
-			if schoolId.isEmpty {
-				schoolId = model.enrollment?.schools?.first?.id ?? ""
-			}
+			await model.loadEnrollment()
+			let schools = model.enrollment?.schools ?? []
+			if schoolId.isEmpty, schools.count == 1 { schoolId = schools[0].id }
 		}
 		.task(id: created?.id) {
 			guard created != nil else { return }
 			while !Task.isCancelled {
 				try? await Task.sleep(for: .seconds(5))
 				if Task.isCancelled { return }
-				await model.loadEnrollment()
+				await model.loadEnrollment(quiet: true)
 			}
 		}
 		.onChange(of: schoolId) { _, _ in roomId = "" }
 		.confirmationDialog(
 			"Kayıt anahtarı iptal edilsin mi?",
 			isPresented: Binding(get: { revoke != nil }, set: { if !$0 { revoke = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("İptal et", role: .destructive) {
-				if let revoke { Task { await model.revokeEnrollment(revoke.id) } }
-				revoke = nil
-			}
-			Button("Vazgeç", role: .cancel) { revoke = nil }
-		} message: {
-			Text("“\(revoke?.label ?? "")” anahtarıyla artık yeni tahta eklenemez. Bu anahtarla daha önce eklenmiş tahtalar etkilenmez.")
+			titleVisibility: .visible,
+			presenting: revoke
+		) { token in
+			Button("İptal et", role: .destructive) { Task { await model.revokeEnrollment(token.id) } }
+			Button("Vazgeç", role: .cancel) {}
+		} message: { token in
+			Text("“\(token.label)” anahtarıyla artık yeni tahta eklenemez. Bu anahtarla daha önce eklenmiş tahtalar etkilenmez.")
 		}
+	}
+
+	private func boards(of tokenId: String) -> [TokenBoard] {
+		(model.enrollment?.boards ?? []).filter { $0.tokenId == tokenId }
 	}
 
 	private func stepBadge(_ number: Int, _ text: String, active: Bool, p: Palette) -> some View {
@@ -254,14 +272,15 @@ struct EnrollmentView: View {
 					label: creating ? "Oluşturuluyor…" : "Anahtar oluştur",
 					icon: creating ? nil : "key",
 					tone: .primary,
-					enabled: !schoolId.isEmpty && !label.isEmpty && !creating
+					enabled: !schoolId.isEmpty && !label.trimmingCharacters(in: .whitespaces).isEmpty
+						&& (1...500).contains(Int(maxUses) ?? 0) && !creating
 				) {
 					create()
 				}
 				if creating { ProgressView().controlSize(.mini) }
 			}
 			.padding(.top, 2)
-			if schools.isEmpty {
+			if model.enrollment != nil && schools.isEmpty {
 				Text("Yetkili olduğunuz okul yok. Yöneticinizden okul ataması isteyin.")
 					.font(.system(size: 11))
 					.foregroundStyle(p.error)
@@ -298,11 +317,27 @@ struct EnrollmentView: View {
 				.foregroundStyle(p.baseContent.opacity(0.6))
 
 			WebSection(title: "Bu kodla kaydolan tahtalar", trailing: AnyView(
-				Text("0 / \(created.maxUses ?? 1) tahta")
+				Text("\(boards(of: created.id).count) / \(created.maxUses ?? 1) tahta")
 					.font(.system(size: 11, design: .monospaced))
 					.foregroundStyle(p.baseContent.opacity(0.7))
 			)) {
-				WebEmpty(text: "Henüz kaydolan tahta yok.")
+				let enrolled = boards(of: created.id)
+				if enrolled.isEmpty { WebEmpty(text: "Henüz kaydolan tahta yok.") }
+				ForEach(enrolled) { board in
+					NavigationLink { DeviceView(deviceId: board.id) } label: {
+						WebTableRow {
+							Circle().fill(board.status == "online" ? p.success : p.error).frame(width: 7, height: 7)
+							Text(board.name ?? board.hostname ?? "—")
+								.font(.system(size: 13, weight: .medium))
+								.foregroundStyle(p.baseContent)
+							Spacer(minLength: 0)
+							Text([board.roomName ?? "Atanmamış", Format.relative(board.enrolledAt)].joined(separator: " · "))
+								.font(.system(size: 11))
+								.foregroundStyle(p.baseContent.opacity(0.65))
+						}
+					}
+					.buttonStyle(.plain)
+				}
 				WebNotice(text: "Liste birkaç saniyede bir yenilenir; kurulum yaptıkça tahtalar burada belirir.")
 					.padding(.horizontal, 12)
 					.padding(.bottom, 8)

@@ -9,14 +9,9 @@ struct AlertsAdminView: View {
 		_tab = State(initialValue: initialTab)
 	}
 
-	@State private var severity = ""
-	@State private var statusFilter = ""
-	@State private var ruleFilter = ""
-	@State private var schoolFilter = ""
+	@State private var filter = AlertQuery()
 	@State private var selected: Set<String> = []
-	@State private var deleteIds: [String] = []
-	@State private var deleteTitle = ""
-	@State private var deleteBody = ""
+	@State private var deleteIds: [String]?
 	@State private var newRule = false
 	@State private var editRule: AlertRuleRow?
 	@State private var deleteRule: AlertRuleRow?
@@ -26,12 +21,25 @@ struct AlertsAdminView: View {
 
 	private var canManage: Bool { model.me?.can("manage_alerts") == true }
 	private var canAcknowledge: Bool { model.me?.can("command") == true }
+	private var listing: Bool { tab == "active" || tab == "history" }
+	private var filtered: Bool {
+		!filter.severity.isEmpty || !filter.status.isEmpty || !filter.rule.isEmpty || !filter.school.isEmpty
+	}
+	private var query: AlertQuery {
+		var q = filter
+		q.tab = tab == "history" ? "history" : "active"
+		return q
+	}
 
 	var body: some View {
 		let p = Palette.of(scheme)
 		let counts = model.alerts?.counts
-		let items = model.alerts?.items ?? []
-		let filtered = filteredAlerts(items)
+		// Right after switching tabs the old tab's rows are still loaded.
+		let loaded = model.alertQuery.tab == query.tab ? model.alerts : nil
+		let items = loaded?.items ?? []
+		let total = loaded?.total ?? 0
+		let pageSize = max(loaded?.pageSize ?? 40, 1)
+		let pages = max(1, Int(ceil(Double(total) / Double(pageSize))))
 
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
@@ -45,31 +53,43 @@ struct AlertsAdminView: View {
 					WebStatusCell(label: "Uyarı", value: "\(counts?.warning ?? 0)", large: true, tint: p.warning),
 					WebStatusCell(label: "Bilgi", value: "\(counts?.info ?? 0)", large: true, tint: p.info),
 					WebStatusCell(label: "Onaylandı", value: "\(counts?.acknowledged ?? 0)", large: true),
-					WebStatusCell(label: "Son 7 gün çözülen", value: "\(counts?.resolved ?? 0)", large: true, tint: p.success),
+					WebStatusCell(label: "Son 7 gün çözülen", value: "\(counts?.resolved ?? 0)", large: true, tint: p.success)
+				] + (canManage ? [
 					WebStatusCell(
 						label: "Etkin kural",
 						value: "\((model.alertMeta?.rules ?? []).filter { $0.enabled == true }.count)",
 						large: true
 					)
-				])
+				] : []))
 
 				WebTabBar(items: tabItems(counts), selection: $tab)
 
-				if tab == "active" || tab == "history" {
-					filters(items, p)
-					if tab == "active" {
-						selectionToolbar(filtered, p)
-					}
-					if filtered.isEmpty && model.loading {
-						LoadingBox()
-					} else if filtered.isEmpty {
+				if listing {
+					filters(p)
+					selectionToolbar(items, p)
+					if loaded == nil {
+						if model.loading {
+							LoadingBox()
+						} else {
+							WebLoadError(text: "Uyarılar yüklenemedi.") { await model.loadAlerts(query) }
+						}
+					} else if items.isEmpty {
 						emptyAlerts(p)
 					} else {
-						alertTable(filtered, p)
-					}
-					if tab == "history" && !filtered.isEmpty {
-						WebNotice(text: "Koşul ortadan kalkınca uyarılar kendiliğinden çözülür; burada son 7 gün gösterilir.")
-							.padding(.horizontal, 4)
+						alertTable(items, p)
+						HStack(spacing: 8) {
+							Text("\(total) kayıt")
+								.font(.system(size: 11, design: .monospaced))
+								.foregroundStyle(p.baseContent.opacity(0.7))
+							Spacer(minLength: 0)
+							if pages > 1 {
+								WebPager(page: min(filter.page, pages), pages: pages) { filter.page = $0 }
+							}
+						}
+						if tab == "history" {
+							WebNotice(text: "Koşul ortadan kalkınca uyarılar kendiliğinden çözülür; burada son 7 gün gösterilir.")
+								.padding(.horizontal, 4)
+						}
 					}
 				} else if tab == "rules" {
 					rulesTab(p)
@@ -83,67 +103,48 @@ struct AlertsAdminView: View {
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
 		.refreshable {
-			if tab == "active" || tab == "history" { await model.loadAlerts(tab: tab, severity: severity) }
-			else { await model.loadAlertMeta() }
+			await model.loadAlerts(query)
+			await model.loadAlertMeta()
 		}
-		.task(id: "\(tab)-\(severity)") {
-			if model.alertMeta == nil { await model.loadAlertMeta() }
-			if tab == "active" || tab == "history" {
-				await model.loadAlerts(tab: tab, severity: severity)
-			} else {
-				await model.loadAlertMeta()
-			}
-		}
+		.liveScreen(.alerts)
+		.task { await model.loadAlertMeta() }
+		// The counters above the tabs come with the list, so it is read on every tab.
+		.task(id: query) { await model.loadAlerts(query) }
 		.onChange(of: tab) { _, _ in
 			selected.removeAll()
-			statusFilter = ""
-			ruleFilter = ""
-			schoolFilter = ""
+			filter = AlertQuery()
 		}
-		.confirmationDialog(deleteTitle, isPresented: Binding(
-			get: { !deleteIds.isEmpty },
-			set: { if !$0 { deleteIds = [] } }
-		), titleVisibility: .visible) {
-			Button("Sil", role: .destructive) {
-				let ids = deleteIds
-				deleteIds = []
-				selected.subtract(ids)
-				Task { await model.deleteAlerts(ids) }
+		.onChange(of: filter) { old, new in
+			if old.page == new.page && new.page != 1 { filter.page = 1 }
+			selected.removeAll()
+		}
+		.confirmDelete(
+			$deleteIds,
+			title: { $0.count == 1 ? "Uyarıyı sil" : "Uyarıları sil" },
+			message: { "\($0.count) uyarı kalıcı olarak silinir. Silme işlemi denetim kaydına yazılır." }
+		) { ids in
+			selected.subtract(ids)
+			await model.deleteAlerts(ids)
+		}
+		.confirmDelete(
+			$deleteRule,
+			title: { "“\($0.name)” kuralını sil" },
+			message: { _ in "Kural ve ona bağlı tüm açık ve geçmiş uyarılar silinir. Bu işlem geri alınamaz." }
+		) { await model.deleteRule($0.id) }
+		.confirmDelete(
+			$deleteChannel,
+			title: { "“\($0.name)” kanalını sil" },
+			message: {
+				let used = $0.usedBy ?? []
+				return used.isEmpty
+					? "Kanal silinir. Bu işlem geri alınamaz."
+					: "Kanal silinir ve şu kurallardan çıkarılır: \(used.joined(separator: ", ")). Bu işlem geri alınamaz."
 			}
-			Button("Vazgeç", role: .cancel) { deleteIds = [] }
-		} message: {
-			Text(deleteBody)
-		}
-		.confirmationDialog(
-			"Kuralı sil",
-			isPresented: Binding(get: { deleteRule != nil }, set: { if !$0 { deleteRule = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteRule { Task { await model.deleteRule(deleteRule.id) } }
-				deleteRule = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteRule = nil }
-		} message: {
-			Text("Kural ve ona bağlı tüm açık ve geçmiş uyarılar silinir. Bu işlem geri alınamaz.")
-		}
-		.confirmationDialog(
-			"Kanalı sil",
-			isPresented: Binding(get: { deleteChannel != nil }, set: { if !$0 { deleteChannel = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteChannel { Task { await model.deleteChannel(deleteChannel.id) } }
-				deleteChannel = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteChannel = nil }
-		} message: {
-			Text("Kanal silinir. Bu işlem geri alınamaz.")
-		}
-		.sheet(isPresented: $newRule) { RuleSheet(rule: nil).environment(model) }
-		.sheet(item: $editRule) { rule in RuleSheet(rule: rule).environment(model) }
-		.sheet(isPresented: $newChannel) { ChannelSheet(channel: nil).environment(model) }
-		.sheet(item: $editChannel) { channel in ChannelSheet(channel: channel).environment(model) }
+		) { await model.deleteChannel($0.id) }
+		.sheet(isPresented: $newRule) { RuleSheet(rule: nil) }
+		.sheet(item: $editRule) { rule in RuleSheet(rule: rule) }
+		.sheet(isPresented: $newChannel) { ChannelSheet(channel: nil) }
+		.sheet(item: $editChannel) { channel in ChannelSheet(channel: channel) }
 	}
 
 	private func tabItems(_ counts: AlertCounts?) -> [WebTabItem] {
@@ -154,31 +155,23 @@ struct AlertsAdminView: View {
 		let activeCount: Int = critical + warning + info + acknowledged
 		return [
 			WebTabItem(id: "active", label: "Etkin uyarılar", icon: "bell", badge: "\(activeCount)"),
-			WebTabItem(id: "history", label: "Çözülenler (7 gün)", icon: "clock.arrow.circlepath", badge: "\(counts?.resolved ?? 0)"),
+			WebTabItem(id: "history", label: "Çözülenler (7 gün)", icon: "clock.arrow.circlepath", badge: "\(counts?.resolved ?? 0)")
+		] + (canManage ? [
 			WebTabItem(id: "rules", label: "Kurallar", icon: "list.bullet.clipboard", badge: "\((model.alertMeta?.rules ?? []).count)"),
 			WebTabItem(id: "channels", label: "Bildirim kanalları", icon: "dot.radiowaves.left.and.right", badge: "\((model.alertMeta?.channels ?? []).count)")
-		]
+		] : [])
 	}
 
-	private func filteredAlerts(_ items: [AlertRow]) -> [AlertRow] {
-		items.filter { row in
-			(statusFilter.isEmpty || row.status == statusFilter)
-				&& (ruleFilter.isEmpty || row.ruleId == ruleFilter)
-				&& (schoolFilter.isEmpty || row.schoolName == schoolFilter)
-		}
-	}
-
-	private func filters(_ items: [AlertRow], _ p: Palette) -> some View {
-		let schools = Array(Set(items.compactMap(\.schoolName))).sorted()
+	private func filters(_ p: Palette) -> some View {
+		let schools = model.me?.schools ?? []
 		let rules = model.alerts?.rules ?? []
-		let activeFilters = !severity.isEmpty || !statusFilter.isEmpty || !ruleFilter.isEmpty || !schoolFilter.isEmpty
 		return VStack(alignment: .leading, spacing: 8) {
 			FlowRow(spacing: 8) {
 				WebField("Okul") {
 					WebSelect(
 						options: [WebSelectOption(id: "", label: "Tüm okullar")]
-							+ schools.map { WebSelectOption(id: $0, label: $0) },
-						selection: $schoolFilter,
+							+ schools.map { WebSelectOption(id: $0.id, label: $0.name) },
+						selection: $filter.school,
 						label: "Okul"
 					)
 					.frame(width: 170)
@@ -191,7 +184,7 @@ struct AlertsAdminView: View {
 							WebSelectOption(id: "warning", label: "Uyarı"),
 							WebSelectOption(id: "info", label: "Bilgi")
 						],
-						selection: $severity,
+						selection: $filter.severity,
 						label: "Önem"
 					)
 					.frame(width: 130)
@@ -204,7 +197,7 @@ struct AlertsAdminView: View {
 								WebSelectOption(id: "open", label: "Açık"),
 								WebSelectOption(id: "acknowledged", label: "Onaylandı")
 							],
-							selection: $statusFilter,
+							selection: $filter.status,
 							label: "Durum"
 						)
 						.frame(width: 160)
@@ -214,17 +207,14 @@ struct AlertsAdminView: View {
 					WebSelect(
 						options: [WebSelectOption(id: "", label: "Tümü")]
 							+ rules.map { WebSelectOption(id: $0.id, label: $0.name) },
-						selection: $ruleFilter,
+						selection: $filter.rule,
 						label: "Kural"
 					)
 					.frame(width: 170)
 				}
-				if activeFilters {
+				if filtered {
 					WebButton(label: "Filtreleri temizle", icon: "line.3.horizontal.decrease.circle", tone: .ghost) {
-						severity = ""
-						statusFilter = ""
-						ruleFilter = ""
-						schoolFilter = ""
+						filter = AlertQuery()
 					}
 					.padding(.top, 15)
 				}
@@ -245,22 +235,19 @@ struct AlertsAdminView: View {
 							tone: .primary,
 							enabled: !selected.isEmpty
 						) {
-							let ids = Array(selected)
+							// Only open alerts can be acknowledged; the rest of the selection is left alone.
+							let ids = rows.filter { selected.contains($0.id) && $0.status == "open" }.map(\.id)
 							selected.removeAll()
 							Task { await model.acknowledge(ids) }
 						}
 					}
 					if canManage && tab == "history" && selected.isEmpty && !rows.isEmpty {
 						WebButton(label: "Görünenleri sil (\(rows.count))", icon: "trash", tone: .danger) {
-							deleteTitle = "Uyarıları sil"
-							deleteBody = "\(rows.count) uyarı kalıcı olarak silinir. Silme işlemi denetim kaydına yazılır."
 							deleteIds = rows.map(\.id)
 						}
 					}
 					if canManage && !selected.isEmpty {
 						WebButton(label: "Seçilenleri sil (\(selected.count))", icon: "trash", tone: .danger) {
-							deleteTitle = "Uyarıları sil"
-							deleteBody = "\(selected.count) uyarı kalıcı olarak silinir. Silme işlemi denetim kaydına yazılır."
 							deleteIds = Array(selected)
 						}
 					}
@@ -339,8 +326,6 @@ struct AlertsAdminView: View {
 							}
 							if canManage {
 								WebButton(label: "Sil", icon: "trash", tone: .danger) {
-									deleteTitle = "Uyarıyı sil"
-									deleteBody = "Bu uyarı kalıcı olarak silinir. Silme işlemi denetim kaydına yazılır."
 									deleteIds = [alert.id]
 								}
 							}
@@ -352,12 +337,11 @@ struct AlertsAdminView: View {
 	}
 
 	private func emptyAlerts(_ p: Palette) -> some View {
-		let filtered = !severity.isEmpty || !statusFilter.isEmpty || !ruleFilter.isEmpty || !schoolFilter.isEmpty
 		let active = tab == "active"
 		return VStack(alignment: .leading, spacing: 4) {
 			Text(active
 				? (filtered ? "Bu filtrelere uyan açık uyarı yok." : "Açık uyarı yok. Tüm tahtalar kurallara uygun çalışıyor.")
-				: "Son 7 günde çözülen uyarı yok.")
+				: (filtered ? "Bu filtrelere uyan çözülmüş uyarı yok." : "Son 7 günde çözülen uyarı yok."))
 				.font(.system(size: 14, weight: .medium))
 				.foregroundStyle(p.baseContent)
 			if active {
@@ -405,25 +389,19 @@ struct AlertsAdminView: View {
 										WebToggle(label: "", checked: Binding(
 											get: { rule.enabled ?? false },
 											set: { value in Task { await model.toggleRule(rule.id, enabled: value) } }
-										))
+										), name: "\(rule.name) kuralını aç/kapat")
 									}
 								}
-								Text(ruleSummary(rule))
+								Text(AlertKind.condition(rule))
 									.font(.system(size: 11))
 									.foregroundStyle(p.baseContent.opacity(0.65))
 									.fixedSize(horizontal: false, vertical: true)
-								Text("\(ruleKindLabel(rule.kind ?? "")) · \(severityLabel(rule.severity ?? "warning")) · \(rule.openCount ?? 0) açık uyarı")
+								Text("\(AlertKind.label(rule.kind)) · \(severityLabel(rule.severity ?? "warning")) · \(rule.openCount ?? 0) açık uyarı")
 									.font(.system(size: 11))
 									.foregroundStyle(p.baseContent.opacity(0.6))
-								HStack(spacing: 12) {
-									Text(thresholdText(rule))
-										.font(.system(size: 11, design: .monospaced))
-									Text("\(rule.durationMin ?? 0) dk boyunca")
-										.font(.system(size: 11, design: .monospaced))
-									Text(rule.schoolName ?? "Tüm okullar")
-										.font(.system(size: 11))
-								}
-								.foregroundStyle(p.baseContent.opacity(0.65))
+								Text(rule.schoolName ?? "Tüm okullar")
+									.font(.system(size: 11))
+									.foregroundStyle(p.baseContent.opacity(0.65))
 								if let names = channelNames(rule.channelIds), !names.isEmpty {
 									FlowRow(spacing: 4) {
 										ForEach(names, id: \.self) { name in
@@ -449,28 +427,6 @@ struct AlertsAdminView: View {
 		}
 	}
 
-	private func thresholdText(_ rule: AlertRuleRow) -> String {
-		let n = Int(rule.threshold ?? 0)
-		switch rule.kind {
-		case "temp_high": return "\(n) °C"
-		case "offline": return "\(n) dk"
-		case "updates_pending": return "\(n) adet"
-		default: return "\(n) %"
-		}
-	}
-
-	private func ruleSummary(_ rule: AlertRuleRow) -> String {
-		let threshold = Int(rule.threshold ?? 0)
-		switch rule.kind {
-		case "offline": return "Tahta \(threshold) dakikadan uzun süre çevrimdışı kalırsa"
-		case "cpu_high", "cpu_usage": return "İşlemci kullanımı \(rule.durationMin ?? 0) dakika boyunca ortalama %\(threshold) veya üzerindeyse"
-		case "mem_high", "mem_usage": return "Bellek kullanımı \(rule.durationMin ?? 0) dakika boyunca ortalama %\(threshold) veya üzerindeyse"
-		case "disk_high", "disk_usage": return "Disk %\(threshold) veya daha fazla dolarsa"
-		case "temp_high": return "Sıcaklık \(rule.durationMin ?? 0) dakika boyunca ortalama \(threshold)°C veya üzerindeyse"
-		default: return ruleKindLabel(rule.kind ?? "")
-		}
-	}
-
 	private func channelNames(_ ids: [String]?) -> [String]? {
 		guard let ids, !ids.isEmpty else { return nil }
 		let channels = model.alertMeta?.channels ?? []
@@ -491,6 +447,7 @@ struct AlertsAdminView: View {
 					WebButton(label: "Yeni kanal", icon: "plus", tone: .primary) { newChannel = true }
 				}
 			}
+			ForEach(missingSetup(channels), id: \.self) { WebAlert(text: $0, tone: p.warning) }
 			if channels.isEmpty {
 				WebEmpty(text: "Henüz bildirim kanalı yok. BT ekibinin e-posta grubunu ekleyerek başlayın.")
 			} else {
@@ -532,6 +489,9 @@ struct AlertsAdminView: View {
 								}
 								if channel.manageable == true {
 									HStack(spacing: 8) {
+										WebButton(label: "Test gönder", icon: "paperplane", tone: .ghost) {
+											Task { await model.testChannel(channel.id) }
+										}
 										WebButton(label: "Düzenle", icon: "pencil", tone: .ghost) { editChannel = channel }
 										WebButton(label: "Sil", icon: "trash", tone: .danger) { deleteChannel = channel }
 									}
@@ -542,6 +502,19 @@ struct AlertsAdminView: View {
 				}
 			}
 		}
+	}
+
+	/// Channels that exist but cannot deliver, because the server lacks their settings.
+	private func missingSetup(_ channels: [ChannelRow]) -> [String] {
+		guard let caps = model.alertMeta?.capabilities else { return [] }
+		var out: [String] = []
+		if caps.smtp != true && channels.contains(where: { $0.kind == "email" }) {
+			out.append("Sunucuda SMTP_URL tanımlı değil; e-posta gönderilemez.")
+		}
+		if caps.telegram != true && channels.contains(where: { $0.kind == "telegram" }) {
+			out.append("Sunucuda TELEGRAM_BOT_TOKEN tanımlı değil; Telegram bildirimleri gönderilemez.")
+		}
+		return out
 	}
 
 	private func channelIcon(_ kind: String?) -> String {
@@ -571,40 +544,69 @@ private struct RuleSheet: View {
 	@State private var name = ""
 	@State private var kind = "offline"
 	@State private var severity = "warning"
-	@State private var threshold = "90"
-	@State private var duration = "10"
+	@State private var threshold = "30"
+	@State private var duration = "5"
 	@State private var schoolId = ""
 	@State private var channels: [String] = []
 	@State private var enabled = true
 
+	private var limits: AlertKindMeta? { model.alertMeta?.kindMeta?[kind] }
+	private var thresholdValue: Double? {
+		Double(threshold.replacingOccurrences(of: ",", with: "."))
+	}
+	private var thresholdValid: Bool {
+		guard limits?.unit != nil else { return true }
+		guard let value = thresholdValue else { return false }
+		return value >= (limits?.min ?? 0) && value <= (limits?.max ?? .infinity)
+	}
+	private var durationValid: Bool { limits?.usesDuration != true || (Int(duration) ?? 0) > 0 }
+
 	var body: some View {
 		let meta = model.alertMeta
+		let global = meta?.canManageGlobal == true
 		WebSheet(
 			title: rule == nil ? "Yeni uyarı kuralı" : "Uyarı kuralını düzenle",
 			subtitle: "Kural her dakika değerlendirilir.",
-			saveEnabled: !name.isEmpty,
+			saveEnabled: meta != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty
+				&& thresholdValid && durationValid && (global || !schoolId.isEmpty),
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Kural adı") {
 				TextField("ör. Tahta 30 dk çevrimdışı", text: $name).webInput()
 			}
 			WebField("Ne izlensin?") {
 				WebSelect(
-					options: (meta?.kinds ?? ["offline", "disk_usage", "cpu_usage", "temp_high"]).map {
-						WebSelectOption(id: $0, label: ruleKindLabel($0))
-					},
-					selection: $kind,
+					options: (meta?.kinds ?? AlertKind.all).map { WebSelectOption(id: $0, label: AlertKind.label($0)) },
+					selection: Binding(
+						get: { kind },
+						set: { value in
+							guard value != kind else { return }
+							kind = value
+							useDefaults()
+						}
+					),
 					label: "Ne izlensin?"
 				)
 			}
-			WebField(thresholdLabel) {
-				TextField("90", text: $threshold).webInput(mono: true).keyboardType(.decimalPad)
-			}
-			if usesDuration {
-				WebField("Ortalama süresi") {
-					TextField("10", text: $duration).webInput(mono: true).keyboardType(.numberPad)
+			if let label = AlertKind.thresholdLabel(limits?.unit) {
+				WebField(label) {
+					TextField("", text: $threshold).webInput(mono: true).keyboardType(.decimalPad)
 				}
+				if !thresholdValid, let min = limits?.min, let max = limits?.max {
+					WebAlert(
+						text: "\(AlertKind.number(min)) ile \(AlertKind.number(max)) arasında bir değer girin.",
+						tone: Palette.of(scheme).error,
+						icon: "xmark.circle"
+					)
+				}
+			}
+			WebNotice(text: AlertKind.hint(kind))
+			if limits?.usesDuration == true {
+				WebField("Ortalama süresi (dk)") {
+					TextField("", text: $duration).webInput(mono: true).keyboardType(.numberPad)
+				}
+				WebNotice(text: "Kısa süreli ani yükselmeler uyarı açmaz; en az iki ölçüm gerekir.")
 			}
 			WebField("Önem düzeyi") {
 				WebSelect(
@@ -619,12 +621,13 @@ private struct RuleSheet: View {
 			}
 			WebField("Kapsam") {
 				WebSelect(
-					options: [WebSelectOption(id: "", label: "Tüm okullar")]
+					options: (global ? [WebSelectOption(id: "", label: "Tüm okullar")] : [])
 						+ (meta?.schools ?? []).map { WebSelectOption(id: $0.id, label: $0.name) },
 					selection: $schoolId,
 					label: "Kapsam"
 				)
 			}
+			if !global { WebNotice(text: "Okul yöneticileri yalnızca kendi okullarına ait kural oluşturabilir.") }
 			VStack(alignment: .leading, spacing: 6) {
 				Text("Bildirim kanalları")
 					.font(.system(size: 12))
@@ -652,11 +655,15 @@ private struct RuleSheet: View {
 			WebToggle(label: "Kural etkin", checked: $enabled)
 		}
 		.onAppear {
-			guard let rule else { return }
+			guard let rule else {
+				useDefaults()
+				if model.alertMeta?.canManageGlobal != true { schoolId = model.alertMeta?.schools?.first?.id ?? "" }
+				return
+			}
 			name = rule.name
 			kind = rule.kind ?? "offline"
 			severity = rule.severity ?? "warning"
-			threshold = "\(Int(rule.threshold ?? 0))"
+			threshold = AlertKind.number(rule.threshold ?? 0)
 			duration = "\(rule.durationMin ?? 10)"
 			schoolId = rule.schoolId ?? ""
 			channels = rule.channelIds ?? []
@@ -664,33 +671,23 @@ private struct RuleSheet: View {
 		}
 	}
 
-	private var usesDuration: Bool {
-		!["offline", "agent_version", "etap_version"].contains(kind)
+	private func useDefaults() {
+		threshold = AlertKind.number(limits?.defaultThreshold ?? 0)
+		duration = "\(limits?.defaultDuration ?? 5)"
 	}
 
-	private var thresholdLabel: String {
-		switch kind {
-		case "offline": return "Çevrimdışı süresi"
-		case "temp_high": return "Sıcaklık eşiği"
-		default: return "Eşik yüzdesi"
-		}
-	}
-
-	private func save() {
-		var body: [String: Any] = [
+	private func save() async {
+		let body: [String: Any] = [
 			"name": name,
 			"kind": kind,
 			"severity": severity,
-			"threshold": Double(threshold) ?? 0,
-			"durationMin": Int(duration) ?? 10,
+			"threshold": limits?.unit == nil ? 0 : thresholdValue ?? 0,
+			"durationMin": Int(duration) ?? limits?.defaultDuration ?? 5,
 			"channelIds": channels,
-			"enabled": enabled
+			"enabled": enabled,
+			"schoolId": schoolId
 		]
-		if !schoolId.isEmpty { body["schoolId"] = schoolId }
-		Task {
-			let ok = await model.saveRule(rule?.id, body)
-			if ok { dismiss() }
-		}
+		if await model.saveRule(rule?.id, body) { dismiss() }
 	}
 }
 
@@ -709,9 +706,9 @@ private struct ChannelSheet: View {
 	var body: some View {
 		WebSheet(
 			title: channel == nil ? "Yeni bildirim kanalı" : "Bildirim kanalını düzenle",
-			saveEnabled: !name.isEmpty,
+			saveEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && target,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Kanal adı") {
 				TextField("ör. BT e-posta grubu", text: $name).webInput()
@@ -730,26 +727,33 @@ private struct ChannelSheet: View {
 			if kind == "email" {
 				WebField("Alıcılar") {
 					TextField("Her satıra bir adres", text: $recipients, axis: .vertical)
-						.lineLimit(2...4)
-						.padding(8)
-						.frame(maxWidth: .infinity, alignment: .leading)
-						.background(Palette.of(scheme).base100)
-						.clipShape(RoundedRectangle(cornerRadius: 6))
-						.overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.of(scheme).base300, lineWidth: 1))
+						.lineLimit(2...6)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
+						.keyboardType(.emailAddress)
+						.webTextArea()
 				}
+				setup(ready: caps?.smtp, ok: "Sunucuda SMTP_URL tanımlı; e-postalar bu sunucu üzerinden gider.", missing: "Sunucuda SMTP_URL tanımlı değil; e-posta gönderilemez.")
 			}
 			if kind == "telegram" {
 				WebField("Sohbet kimliği (chat id)") {
-					TextField("-100… veya @kanal", text: $chatId).webInput(mono: true)
+					TextField("-1001234567890", text: $chatId)
+						.webInput(mono: true)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
 				}
+				WebNotice(text: "Grup kimlikleri eksiyle başlar (ör. -1001234567890) ya da @kanaladi yazın. Botu önce gruba ekleyin.")
+				setup(ready: caps?.telegram, ok: "Sunucuda TELEGRAM_BOT_TOKEN tanımlı.", missing: "Sunucuda TELEGRAM_BOT_TOKEN tanımlı değil; Telegram bildirimleri gönderilemez.")
 			}
 			if kind == "webhook" {
 				WebField("Adres (URL)") {
 					TextField("https://…", text: $url)
 						.webInput(mono: true)
 						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
 						.keyboardType(.URL)
 				}
+				WebNotice(text: "Uyarı ayrıntıları bu adrese JSON olarak POST edilir.")
 			}
 			WebToggle(label: "Kanal etkin", checked: $enabled)
 		}
@@ -764,7 +768,23 @@ private struct ChannelSheet: View {
 		}
 	}
 
-	private func save() {
+	private var caps: NotifyCapabilities? { model.alertMeta?.capabilities }
+
+	private var target: Bool {
+		switch kind {
+		case "email": return !recipients.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+		case "telegram": return !chatId.trimmingCharacters(in: .whitespaces).isEmpty
+		default: return !url.trimmingCharacters(in: .whitespaces).isEmpty
+		}
+	}
+
+	@ViewBuilder
+	private func setup(ready: Bool?, ok: String, missing: String) -> some View {
+		if ready == true { WebNotice(text: ok) }
+		if ready == false { WebAlert(text: missing, tone: Palette.of(scheme).warning) }
+	}
+
+	private func save() async {
 		var body: [String: Any] = ["name": name, "kind": kind, "enabled": enabled]
 		if kind == "email" {
 			body["to"] = recipients
@@ -774,23 +794,7 @@ private struct ChannelSheet: View {
 		}
 		if kind == "telegram" { body["chatId"] = chatId }
 		if kind == "webhook" { body["url"] = url }
-		Task {
-			let ok = await model.saveChannel(channel?.id, body)
-			if ok { dismiss() }
-		}
-	}
-}
-
-func ruleKindLabel(_ kind: String) -> String {
-	switch kind {
-	case "offline": return "Tahta çevrimdışı"
-	case "disk_high", "disk_usage": return "Disk doluluğu"
-	case "cpu_high", "cpu_usage": return "Yüksek işlemci kullanımı"
-	case "temp_high": return "Yüksek sıcaklık"
-	case "mem_high", "mem_usage": return "Yüksek bellek kullanımı"
-	case "agent_version": return "Ajan sürümü"
-	case "etap_version": return "ETAP sürümü"
-	default: return kind
+		if await model.saveChannel(channel?.id, body) { dismiss() }
 	}
 }
 

@@ -12,6 +12,7 @@ struct AutomationAdminView: View {
 	@State private var newAutomation = false
 	@State private var editAutomation: AutomationRow?
 	@State private var deleteAutomation: AutomationRow?
+	@State private var runAutomation: AutomationRow?
 	@State private var newSchedule = false
 	@State private var editSchedule: ScheduleRow?
 	@State private var deleteSchedule: ScheduleRow?
@@ -45,13 +46,13 @@ struct AutomationAdminView: View {
 							id: "automations",
 							label: "Komut otomasyonları",
 							icon: "repeat",
-							badge: "\(model.automations.count)"
+							badge: "\(model.automations?.count ?? 0)"
 						),
 						WebTabItem(
 							id: "schedules",
 							label: "Güç takvimleri",
 							icon: "calendar.badge.clock",
-							badge: "\(model.schedules.count)"
+							badge: "\(model.schedules?.count ?? 0)"
 						)
 					],
 					selection: $tab
@@ -69,47 +70,46 @@ struct AutomationAdminView: View {
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
 		.task {
+			async let rows: Void = model.loadAutomation()
+			async let automation: Void = model.loadAutomationOptions()
+			async let schedule: Void = model.loadScheduleOptions()
+			_ = await (rows, automation, schedule)
+		}
+		.refreshable {
 			await model.loadAutomation()
-			await model.loadAutomationOptions()
-			await model.loadScheduleOptions()
+			if !boardId.isEmpty { await model.loadEffectiveSchedule(boardId) }
 		}
-		.refreshable { await model.loadAutomation() }
-		.sheet(isPresented: $newAutomation) { AutomationSheet(row: nil).environment(model) }
-		.sheet(item: $editAutomation) { row in AutomationSheet(row: row).environment(model) }
-		.sheet(isPresented: $newSchedule) { ScheduleSheet(row: nil).environment(model) }
-		.sheet(item: $editSchedule) { row in ScheduleSheet(row: row).environment(model) }
+		.sheet(isPresented: $newAutomation) { AutomationSheet(row: nil) }
+		.sheet(item: $editAutomation) { row in AutomationSheet(row: row) }
+		.sheet(isPresented: $newSchedule) { ScheduleSheet(row: nil) }
+		.sheet(item: $editSchedule) { row in ScheduleSheet(row: row) }
+		.confirmDelete(
+			$deleteAutomation,
+			title: { "“\($0.name)” otomasyonunu sil" },
+			message: { _ in "Zamanlama silinir. Daha önce gönderilen komutlar etkilenmez." }
+		) { await model.deleteAutomation($0.id) }
+		.confirmDelete(
+			$deleteSchedule,
+			title: { "“\($0.name)” takvimini sil" },
+			message: { _ in "Takvim silinir ve çevrimiçi tahtalara yeni ayar hemen gönderilir. Bu işlem geri alınamaz." }
+		) { await model.deleteSchedule($0.id) }
 		.confirmationDialog(
-			"Otomasyonu sil",
-			isPresented: Binding(get: { deleteAutomation != nil }, set: { if !$0 { deleteAutomation = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteAutomation { Task { await model.deleteAutomation(deleteAutomation.id) } }
-				deleteAutomation = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteAutomation = nil }
-		} message: {
-			Text("Zamanlama silinir. Daha önce gönderilen komutlar etkilenmez.")
-		}
-		.confirmationDialog(
-			"Güç takvimini sil",
-			isPresented: Binding(get: { deleteSchedule != nil }, set: { if !$0 { deleteSchedule = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteSchedule { Task { await model.deleteSchedule(deleteSchedule.id) } }
-				deleteSchedule = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteSchedule = nil }
-		} message: {
-			Text("Takvim silinir ve çevrimiçi tahtalara yeni ayar hemen gönderilir. Bu işlem geri alınamaz.")
+			"Otomasyonu şimdi çalıştır",
+			isPresented: Binding(get: { runAutomation != nil }, set: { if !$0 { runAutomation = nil } }),
+			titleVisibility: .visible,
+			presenting: runAutomation
+		) { row in
+			Button("Şimdi çalıştır") { Task { await model.runAutomation(row.id) } }
+			Button("Vazgeç", role: .cancel) {}
+		} message: { row in
+			Text("“\(commandLabel(row.kind ?? ""))” komutu şu hedefe hemen gönderilir: \(row.targetName ?? "Tüm tahtalar").")
 		}
 	}
 
 	// MARK: - Automations
 
 	private func automationsTab(_ p: Palette) -> some View {
-		let rows = model.automations
+		let rows = model.automations ?? []
 		let enabled = rows.filter { $0.enabled == true }.count
 		let failing = rows.filter { $0.lastError != nil }.count
 		return VStack(alignment: .leading, spacing: 12) {
@@ -120,7 +120,9 @@ struct AutomationAdminView: View {
 				WebStatusCell(label: "Son çalışma hatalı", value: "\(failing)", large: true, tint: p.error)
 			])
 
-			if rows.isEmpty {
+			if model.automations == nil && !model.loading {
+				WebLoadError(text: "Otomasyonlar yüklenemedi.") { await model.loadAutomation() }
+			} else if rows.isEmpty {
 				if model.loading {
 					LoadingBox()
 				} else {
@@ -162,7 +164,7 @@ struct AutomationAdminView: View {
 										WebToggle(label: "", checked: Binding(
 											get: { row.enabled ?? false },
 											set: { value in Task { await model.toggleAutomation(id: row.id, enabled: value) } }
-										))
+										), name: "\(row.name): etkin")
 									}
 								}
 								FlowRow(spacing: 6) {
@@ -208,7 +210,7 @@ struct AutomationAdminView: View {
 								if row.manageable == true {
 									HStack(spacing: 8) {
 										WebButton(label: "Şimdi çalıştır", icon: "play.fill", tone: .ghost) {
-											Task { await model.runAutomation(row.id) }
+											runAutomation = row
 										}
 										WebButton(label: "Düzenle", icon: "pencil", tone: .ghost) { editAutomation = row }
 										WebButton(label: "Sil", icon: "trash", tone: .danger) { deleteAutomation = row }
@@ -227,14 +229,15 @@ struct AutomationAdminView: View {
 	// MARK: - Power schedules
 
 	private func schedulesTab(_ p: Palette) -> some View {
+		let all = model.schedules ?? []
 		let counts = (
-			group: model.schedules.filter { $0.tier == "group" }.count,
-			school: model.schedules.filter { $0.tier == "school" }.count,
-			global: model.schedules.filter { $0.tier == "global" }.count,
-			disabled: model.schedules.filter { $0.enabled != true }.count
+			group: all.filter { $0.tier == "group" }.count,
+			school: all.filter { $0.tier == "school" }.count,
+			global: all.filter { $0.tier == "global" }.count,
+			disabled: all.filter { $0.enabled != true }.count
 		)
 		let boards = model.scheduleOptions?.boards ?? []
-		let sorted = model.schedules.sorted { a, b in
+		let sorted = all.sorted { a, b in
 			let rank: [String: Int] = ["group": 0, "school": 1, "global": 2]
 			let ra = rank[a.tier ?? "global"] ?? 2
 			let rb = rank[b.tier ?? "global"] ?? 2
@@ -251,59 +254,64 @@ struct AutomationAdminView: View {
 				WebStatusCell(label: "Devre dışı", value: "\(counts.disabled)", large: true, tint: p.warning)
 			])
 
-			WebSection(title: "Hangi takvim geçerli?") {
-				VStack(alignment: .leading, spacing: 6) {
-					FlowRow(spacing: 4) {
-						WebBadge(text: "Grup", icon: "square.3.layers.3d")
-						Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(p.baseContent.opacity(0.5))
-						WebBadge(text: "Okul", icon: "building.2")
-						Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(p.baseContent.opacity(0.5))
-						WebBadge(text: "Genel", icon: "globe")
+			WebColumns(weights: [3, 2], minWidth: 860) {
+				WebSection(title: "Hangi takvim geçerli?") {
+					VStack(alignment: .leading, spacing: 6) {
+						FlowRow(spacing: 4) {
+							WebBadge(text: "Grup", icon: "square.3.layers.3d")
+							Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(p.baseContent.opacity(0.5))
+							WebBadge(text: "Okul", icon: "building.2")
+							Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(p.baseContent.opacity(0.5))
+							WebBadge(text: "Genel", icon: "globe")
+						}
+						Text("Bir tahtaya önce üyesi olduğu grubun takvimi, yoksa okulunun takvimi, o da yoksa genel takvim uygulanır. Aynı düzeyde birden çok takvim varsa en yeni oluşturulan geçerlidir.")
+							.font(.system(size: 12))
+							.foregroundStyle(p.baseContent.opacity(0.7))
+							.fixedSize(horizontal: false, vertical: true)
 					}
-					Text("Bir tahtaya önce üyesi olduğu grubun takvimi, yoksa okulunun takvimi, o da yoksa genel takvim uygulanır. Aynı düzeyde birden çok takvim varsa en yeni oluşturulan geçerlidir.")
-						.font(.system(size: 12))
-						.foregroundStyle(p.baseContent.opacity(0.7))
-						.fixedSize(horizontal: false, vertical: true)
+					.padding(12)
 				}
-				.padding(12)
-			}
 
-			scheduleList(sorted, p)
+				scheduleList(sorted, p)
 
-			WebSection(title: "Tahta için geçerli takvim") {
-				VStack(alignment: .leading, spacing: 8) {
-					WebField("Tahta") {
-						WebSelect(
-							options: [WebSelectOption(id: "", label: "Tahta seçin")]
-								+ boards.map {
-									WebSelectOption(
-										id: $0.id,
-										label: "\($0.name ?? "")\($0.roomName.map { " · \($0)" } ?? "") · \($0.schoolName ?? "")"
-									)
-								},
-							selection: $boardId,
-							label: "Tahta"
-						)
-						.onChange(of: boardId) { _, value in
-							Task { await model.loadEffectiveSchedule(value) }
+				WebSection(title: "Tahta için geçerli takvim") {
+					VStack(alignment: .leading, spacing: 8) {
+						WebField("Tahta") {
+							WebSelect(
+								options: [WebSelectOption(id: "", label: "Tahta seçin")]
+									+ boards.map {
+										WebSelectOption(
+											id: $0.id,
+											label: "\($0.name ?? "")\($0.roomName.map { " · \($0)" } ?? "") · \($0.schoolName ?? "")"
+										)
+									},
+								selection: $boardId,
+								label: "Tahta"
+							)
+							.onChange(of: boardId) { _, value in
+								Task { await model.loadEffectiveSchedule(value) }
+							}
+						}
+						if !boardId.isEmpty, let effective = model.effectiveSchedule {
+							effectiveView(effective, p)
+						} else if model.scheduleOptions != nil && boards.isEmpty {
+							Text("Kayıtlı tahta yok.")
+								.font(.system(size: 12))
+								.foregroundStyle(p.baseContent.opacity(0.6))
 						}
 					}
-					if let effective = model.effectiveSchedule {
-						effectiveView(effective, p)
-					} else if boards.isEmpty {
-						Text("Seçili okulda kayıtlı tahta yok.")
-							.font(.system(size: 12))
-							.foregroundStyle(p.baseContent.opacity(0.6))
-					}
+					.padding(12)
 				}
-				.padding(12)
+				.webColumn(1)
 			}
 		}
 	}
 
 	@ViewBuilder
 	private func scheduleList(_ sorted: [ScheduleRow], _ p: Palette) -> some View {
-		if sorted.isEmpty {
+		if model.schedules == nil && !model.loading {
+			WebLoadError(text: "Güç takvimleri yüklenemedi.") { await model.loadAutomation() }
+		} else if sorted.isEmpty {
 			if model.loading {
 				LoadingBox()
 			} else {
@@ -347,7 +355,7 @@ struct AutomationAdminView: View {
 											WebToggle(label: "", checked: Binding(
 												get: { row.enabled ?? false },
 												set: { value in Task { await model.toggleSchedule(id: row.id, enabled: value) } }
-											))
+											), name: "\(row.name): etkin")
 											Text(row.enabled == true ? "Etkin" : "Devre dışı")
 												.font(.system(size: 11))
 												.foregroundStyle(p.baseContent.opacity(0.7))
@@ -374,12 +382,15 @@ struct AutomationAdminView: View {
 									HStack(spacing: 8) {
 										Text("\((schedule.holidays ?? []).count) tatil günü")
 											.font(.system(size: 11, design: .monospaced))
-										if let next = (schedule.holidays ?? []).sorted().first {
+										if let next = nextHolidays(schedule.holidays ?? [])?.first {
 											Text("sıradaki: \(next)")
 												.font(.system(size: 11, design: .monospaced))
 										}
 									}
 									.foregroundStyle(p.baseContent.opacity(0.6))
+								}
+								if let newer = row.shadowedBy {
+									WebNotice(text: "Aynı düzeyde daha yeni olan “\(newer)” takvimi uygulanıyor.")
 								}
 								if row.manageable == true {
 									HStack(spacing: 8) {
@@ -467,8 +478,8 @@ struct AutomationAdminView: View {
 	}
 
 	private func nextHolidays(_ list: [String]) -> [String]? {
-		let today = ISO8601DateFormatter().string(from: Date()).prefix(10)
-		let upcoming = list.filter { $0 >= String(today) }.sorted().prefix(4)
+		let today = Format.day.string(from: Date())
+		let upcoming = list.filter { $0 >= today }.sorted().prefix(4)
 		return upcoming.isEmpty ? nil : Array(upcoming)
 	}
 
@@ -490,7 +501,7 @@ struct ScheduleMiniView: View {
 		let p = Palette.of(scheme)
 		let summary = order.compactMap { weekday -> String? in
 			guard let day = schedule.days?.first(where: { $0.weekday == weekday }) else { return nil }
-			let name = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"][order.firstIndex(of: weekday) ?? 0]
+			let name = weekdayName(weekday)
 			if day.on == nil && day.off == nil { return "\(name) kapalı" }
 			if day.on == nil { return "\(name) yalnızca \(day.off ?? "") kapat" }
 			if day.off == nil { return "\(name) yalnızca \(day.on ?? "") aç" }
@@ -518,8 +529,10 @@ private struct AutomationSheet: View {
 	@State private var weekday = "1"
 	@State private var dayOfMonth = "1"
 	@State private var enabled = true
-	@State private var messageTitle = "Duyuru"
+	@State private var messageTitle = ""
 	@State private var messageBody = ""
+	@State private var messageStyle = "toast"
+	@State private var messageDuration = "15"
 	@State private var pct = "50"
 	@State private var packages = ""
 	@State private var scriptId = ""
@@ -535,17 +548,17 @@ private struct AutomationSheet: View {
 			title: row == nil ? "Yeni otomasyon" : "Otomasyonu düzenle",
 			subtitle: "Bir komut, hedef ve çalışma zamanı seçin.",
 			saveLabel: "Otomasyonu kaydet",
-			saveEnabled: !name.isEmpty
+			saveEnabled: options != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty && argsValid
 				&& !(targetKind == "school" && schoolId.isEmpty)
-				&& !(targetKind == "group" && groupId.isEmpty),
+				&& !(targetKind == "group" && groupId.isEmpty)
+				&& !(frequency == "monthly" && !(1...31).contains(Int(dayOfMonth) ?? 0)),
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Ad") { TextField("", text: $name).webInput() }
 			WebField("Komut") {
 				WebSelect(
-					options: (options?.kinds ?? ["reboot", "shutdown", "message", "screenshot", "lock_screen", "unlock_screen"])
-						.map { WebSelectOption(id: $0, label: commandLabel($0)) },
+					options: kinds(options).map { WebSelectOption(id: $0, label: commandLabel($0)) },
 					selection: $kind,
 					label: "Komut"
 				)
@@ -553,10 +566,12 @@ private struct AutomationSheet: View {
 			WebField("Hedef") {
 				WebSelect(
 					options: [
-						WebSelectOption(id: "all", label: "Tüm tahtalar"),
+						// Only organisation-wide administrators may target every school.
+						options?.canManageGlobal == true || row?.targetKind == "all"
+							? WebSelectOption(id: "all", label: "Tüm tahtalar") : nil,
 						WebSelectOption(id: "school", label: "Okul"),
 						WebSelectOption(id: "group", label: "Grup")
-					],
+					].compactMap { $0 },
 					selection: $targetKind,
 					label: "Hedef"
 				)
@@ -575,7 +590,7 @@ private struct AutomationSheet: View {
 				WebField("Grup") {
 					WebSelect(
 						options: [WebSelectOption(id: "", label: "Seçin")]
-							+ (options?.groups ?? []).map { WebSelectOption(id: $0.id, label: $0.name) },
+							+ groups.map(groupOption),
 						selection: $groupId,
 						label: "Grup"
 					)
@@ -603,19 +618,11 @@ private struct AutomationSheet: View {
 					label: "Sıklık"
 				)
 			}
-			WebField("Saat") { TextField("03:00", text: $time).webInput(mono: true) }
+			WebField("Saat") { WebDateField(label: "Saat", value: $time, mode: .time, clearable: false, initial: "03:00") }
 			if frequency == "weekly" {
 				WebField("Hafta günü") {
 					WebSelect(
-						options: [
-							WebSelectOption(id: "1", label: "Pazartesi"),
-							WebSelectOption(id: "2", label: "Salı"),
-							WebSelectOption(id: "3", label: "Çarşamba"),
-							WebSelectOption(id: "4", label: "Perşembe"),
-							WebSelectOption(id: "5", label: "Cuma"),
-							WebSelectOption(id: "6", label: "Cumartesi"),
-							WebSelectOption(id: "0", label: "Pazar")
-						],
+						options: [1, 2, 3, 4, 5, 6, 0].map { WebSelectOption(id: "\($0)", label: weekdayName($0)) },
 						selection: $weekday,
 						label: "Hafta günü"
 					)
@@ -633,7 +640,14 @@ private struct AutomationSheet: View {
 			WebToggle(label: "Etkin", checked: $enabled)
 		}
 		.onAppear {
-			guard let row else { return }
+			guard let row else {
+				if model.automationOptions?.canManageGlobal != true {
+					targetKind = "school"
+					let schools = model.automationOptions?.schools ?? []
+					if schools.count == 1 { schoolId = schools[0].id }
+				}
+				return
+			}
 			name = row.name
 			kind = row.kind ?? "reboot"
 			targetKind = row.targetKind ?? "all"
@@ -645,7 +659,9 @@ private struct AutomationSheet: View {
 			dayOfMonth = "\(row.dayOfMonth ?? 1)"
 			enabled = row.enabled ?? true
 			if let args = row.args?.dictionary {
-				messageTitle = args["title"]?.string ?? "Duyuru"
+				messageTitle = args["title"]?.string ?? ""
+				messageStyle = args["style"]?.string ?? "toast"
+				messageDuration = "\(args["durationSec"]?.int ?? 15)"
 				messageBody = args["body"]?.string ?? ""
 				pct = "\(args["pct"]?.int ?? 50)"
 				if let list = args["packages"]?.objects {
@@ -669,29 +685,39 @@ private struct AutomationSheet: View {
 		case "message":
 			WebField("Başlık") { TextField("", text: $messageTitle).webInput() }
 			WebField("Mesaj") {
-				TextField("", text: $messageBody, axis: .vertical)
-					.lineLimit(2...4)
-					.padding(8)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(Palette.of(scheme).base100)
-					.clipShape(RoundedRectangle(cornerRadius: 6))
-					.overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.of(scheme).base300, lineWidth: 1))
+				TextField("", text: $messageBody, axis: .vertical).lineLimit(2...5).webTextArea()
+			}
+			HStack(spacing: 8) {
+				WebField("Görünüm") {
+					WebSelect(
+						options: [
+							WebSelectOption(id: "toast", label: "Bildirim balonu"),
+							WebSelectOption(id: "fullscreen", label: "Tam ekran")
+						],
+						selection: $messageStyle,
+						label: "Görünüm"
+					)
+				}
+				WebField("Süre (saniye)") {
+					TextField("15", text: $messageDuration).webInput(mono: true).keyboardType(.numberPad)
+				}
 			}
 		case "set_volume", "set_brightness":
 			WebField("Yüzde") { TextField("50", text: $pct).webInput(mono: true).keyboardType(.numberPad) }
 		case "apt_install", "apt_remove":
-			WebField("Paketler") { TextField("virgülle", text: $packages).webInput(mono: true) }
+			WebField("Paketler (boşlukla ayırın)") { TextField("firefox-esr libreoffice-calc", text: $packages).webInput(mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
 		case "apt_upgrade":
-			WebField("Paketler") { TextField("boş = tümü", text: $packages).webInput(mono: true) }
+			WebField("Paketler (boşlukla ayırın)") { TextField("", text: $packages).webInput(mono: true).textInputAutocapitalization(.never).autocorrectionDisabled() }
+			WebNotice(text: "Boş bırakılırsa tüm paketler güncellenir.")
 		case "run_script":
-			WebField("Script") {
+			WebField("Betik") {
 				WebSelect(
 					options: [WebSelectOption(id: "", label: "Seçin")]
 						+ (options?.scripts ?? []).map {
 							WebSelectOption(id: $0.id, label: "\($0.name ?? "") · v\($0.version ?? 1)")
 						},
 					selection: $scriptId,
-					label: "Script"
+					label: "Betik"
 				)
 			}
 		case "agent_update":
@@ -716,27 +742,48 @@ private struct AutomationSheet: View {
 		}
 	}
 
-	private func save() {
-		var args: [String: Any] = [:]
+	private var groups: [TargetGroup] { model.automationOptions?.groups ?? [] }
+
+	private func kinds(_ options: AutomationOptions?) -> [String] {
+		let known = options?.kinds ?? []
+		return known.contains(kind) ? known : [kind] + known
+	}
+
+	private func words(_ value: String) -> [String] {
+		value.split { $0.isWhitespace || $0 == "," }.map(String.init)
+	}
+
+	private var argsValid: Bool {
+		let within = { (text: String, range: ClosedRange<Int>) in Int(text).map(range.contains) ?? false }
 		switch kind {
 		case "message":
-			args = ["title": messageTitle, "body": messageBody, "style": "toast", "durationSec": 15]
-		case "set_volume", "set_brightness":
-			args = ["pct": Int(pct) ?? 50]
-		case "apt_install", "apt_remove", "apt_upgrade":
-			args = ["packages": packages.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init).filter { !$0.isEmpty }]
-		case "run_script":
-			args = ["scriptId": scriptId]
-		case "agent_update":
-			args = ["version": version]
-		case "collect_logs":
-			args = ["sinceHours": Int(sinceHours) ?? 24]
-		case "wake_neighbor":
-			args = ["macs": macs.split(whereSeparator: { $0 == "," || $0 == " " }).map(String.init).filter { !$0.isEmpty }]
-		case "reboot", "shutdown":
-			args = ["delaySec": Int(delaySec) ?? 0]
-		default:
-			args = [:]
+			return !messageTitle.trimmingCharacters(in: .whitespaces).isEmpty
+				&& !messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+				&& within(messageDuration, 1...3600)
+		case "set_volume", "set_brightness": return within(pct, 0...100)
+		case "apt_install", "apt_remove": return !words(packages).isEmpty
+		case "run_script": return !scriptId.isEmpty
+		case "agent_update": return !version.isEmpty
+		case "collect_logs": return within(sinceHours, 1...168)
+		case "wake_neighbor": return !words(macs).isEmpty
+		case "reboot", "shutdown": return within(delaySec, 0...3600)
+		default: return true
+		}
+	}
+
+	private func save() async {
+		let args: [String: Any] = switch kind {
+		case "message": [
+				"title": messageTitle, "body": messageBody, "style": messageStyle, "durationSec": Int(messageDuration) ?? 15
+			]
+		case "set_volume", "set_brightness": ["pct": Int(pct) ?? 50]
+		case "apt_install", "apt_remove", "apt_upgrade": ["packages": words(packages)]
+		case "run_script": ["scriptId": scriptId]
+		case "agent_update": ["version": version]
+		case "collect_logs": ["sinceHours": Int(sinceHours) ?? 24]
+		case "wake_neighbor": ["macs": words(macs)]
+		case "reboot", "shutdown": ["delaySec": Int(delaySec) ?? 0]
+		default: [:]
 		}
 		var target: [String: Any] = ["kind": targetKind]
 		if targetKind == "school" { target["schoolId"] = schoolId }
@@ -744,18 +791,20 @@ private struct AutomationSheet: View {
 		var schedule: [String: Any] = ["frequency": frequency, "time": time]
 		if frequency == "weekly" { schedule["weekday"] = Int(weekday) ?? 1 }
 		if frequency == "monthly" { schedule["dayOfMonth"] = Int(dayOfMonth) ?? 1 }
-		Task {
-			let ok = await model.saveAutomation(row?.id, [
-				"name": name,
-				"kind": kind,
-				"args": args,
-				"target": target,
-				"schedule": schedule,
-				"enabled": enabled
-			])
-			if ok { dismiss() }
-		}
+		let saved = await model.saveAutomation(row?.id, [
+			"name": name,
+			"kind": kind,
+			"args": args,
+			"target": target,
+			"schedule": schedule,
+			"enabled": enabled
+		])
+		if saved { dismiss() }
 	}
+}
+
+private func groupOption(_ group: TargetGroup) -> WebSelectOption {
+	WebSelectOption(id: group.id, label: "\(group.name) · \(group.schoolName ?? "tüm okullar")")
 }
 
 private struct DayEdit: Identifiable {
@@ -776,24 +825,34 @@ private struct ScheduleSheet: View {
 	@State private var groupId = ""
 	@State private var enabled = true
 	@State private var timezone = "Europe/Istanbul"
-	@State private var holidays = ""
+	@State private var holidays: [String] = []
+	@State private var newHoliday = Date()
 	@State private var days: [DayEdit] = []
 
-	private let weekNames = [
-		(1, "Pazartesi"), (2, "Salı"), (3, "Çarşamba"), (4, "Perşembe"),
-		(5, "Cuma"), (6, "Cumartesi"), (0, "Pazar")
-	]
+	/// Only the schools and groups the caller may set a schedule for.
+	private var schools: [TargetSchool] {
+		let options = model.scheduleOptions
+		guard options?.canManageGlobal != true else { return options?.schools ?? [] }
+		let own = Set(options?.manageableSchoolIds ?? [])
+		return (options?.schools ?? []).filter { own.contains($0.id) }
+	}
+	private var groups: [TargetGroup] {
+		let options = model.scheduleOptions
+		guard options?.canManageGlobal != true else { return options?.groups ?? [] }
+		let own = Set(options?.manageableSchoolIds ?? [])
+		return (options?.groups ?? []).filter { $0.schoolId.map(own.contains) ?? false }
+	}
 
 	var body: some View {
 		let p = Palette.of(scheme)
 		let options = model.scheduleOptions
 		WebSheet(
 			title: row == nil ? "Yeni güç takvimi" : "Güç takvimini düzenle",
-			saveEnabled: !name.isEmpty
+			saveEnabled: options != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty
 				&& !(scopeKind == "school" && schoolId.isEmpty)
 				&& !(scopeKind == "group" && groupId.isEmpty),
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Takvim adı") { TextField("ör. Normal öğretim (07:45–17:30)", text: $name).webInput() }
 			WebField("Kapsam") {
@@ -807,7 +866,7 @@ private struct ScheduleSheet: View {
 				WebField("Okul") {
 					WebSelect(
 						options: [WebSelectOption(id: "", label: "Seçin")]
-							+ (options?.schools ?? []).map { WebSelectOption(id: $0.id, label: $0.name) },
+							+ schools.map { WebSelectOption(id: $0.id, label: $0.name) },
 						selection: $schoolId,
 						label: "Okul"
 					)
@@ -817,7 +876,7 @@ private struct ScheduleSheet: View {
 				WebField("Grup") {
 					WebSelect(
 						options: [WebSelectOption(id: "", label: "Seçin")]
-							+ (options?.groups ?? []).map { WebSelectOption(id: $0.id, label: $0.name) },
+							+ groups.map(groupOption),
 						selection: $groupId,
 						label: "Grup"
 					)
@@ -835,13 +894,10 @@ private struct ScheduleSheet: View {
 						.font(.system(size: 12))
 						.foregroundStyle(p.baseContent)
 						.frame(width: 72, alignment: .leading)
-					TextField("07:45", text: $day.on)
-						.webInput(mono: true)
-						.keyboardType(.numbersAndPunctuation)
+					WebDateField(label: "\(day.name) açılış", value: $day.on, mode: .time, initial: "07:45")
 					Text("–").foregroundStyle(p.baseContent.opacity(0.4))
-					TextField("17:30", text: $day.off)
-						.webInput(mono: true)
-						.keyboardType(.numbersAndPunctuation)
+					WebDateField(label: "\(day.name) kapanış", value: $day.off, mode: .time, initial: "17:30")
+					Spacer(minLength: 0)
 				}
 			}
 			Text("Açılış veya kapanıştan birini boş bırakabilirsiniz. Saatler seçilen saat dilimine göre uygulanır; tatil günlerinde tahta açılmaz.")
@@ -849,14 +905,24 @@ private struct ScheduleSheet: View {
 				.foregroundStyle(p.baseContent.opacity(0.6))
 				.fixedSize(horizontal: false, vertical: true)
 			WebField("Tatil günleri") {
-				TextField("YYYY-MM-DD, virgülle", text: $holidays, axis: .vertical)
-					.lineLimit(2...4)
-					.font(.system(size: 12, design: .monospaced))
-					.padding(8)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(p.base100)
-					.clipShape(RoundedRectangle(cornerRadius: 6))
-					.overlay(RoundedRectangle(cornerRadius: 6).stroke(p.base300, lineWidth: 1))
+				VStack(alignment: .leading, spacing: 8) {
+					HStack(spacing: 8) {
+						DatePicker("Tatil günü", selection: $newHoliday, displayedComponents: .date)
+							.labelsHidden()
+							.environment(\.locale, Locale(identifier: "tr_TR"))
+						WebButton(label: "Ekle", icon: "plus") {
+							let day = Format.day.string(from: newHoliday)
+							if !holidays.contains(day) { holidays = (holidays + [day]).sorted() }
+						}
+					}
+					FlowRow(spacing: 6) {
+						ForEach(holidays, id: \.self) { day in
+							Button { holidays.removeAll { $0 == day } } label: { WebBadge(text: day, icon: "xmark", mono: true) }
+								.buttonStyle(.plain)
+								.accessibilityLabel("\(day) tatilini kaldır")
+						}
+					}
+				}
 			}
 		}
 		.onAppear {
@@ -867,17 +933,18 @@ private struct ScheduleSheet: View {
 				groupId = row.groupId ?? ""
 				enabled = row.enabled ?? true
 				timezone = row.schedule?.timezone ?? "Europe/Istanbul"
-				holidays = (row.schedule?.holidays ?? []).joined(separator: ", ")
+				holidays = (row.schedule?.holidays ?? []).sorted()
+			} else {
+				if schools.count == 1 { schoolId = schools[0].id }
 			}
-			days = weekNames.map { item in
-				let (weekday, label) = item
-				let existing = row?.schedule?.days?.first { $0.weekday == weekday }
-				return DayEdit(
-					id: weekday,
-					name: label,
-					on: existing?.on ?? (weekday == 0 || weekday == 6 ? "" : "07:45"),
-					off: existing?.off ?? (weekday == 0 || weekday == 6 ? "" : "17:30")
-				)
+			days = [1, 2, 3, 4, 5, 6, 0].map { weekday in
+				let weekend = weekday == 0 || weekday == 6
+				guard let row else {
+					return DayEdit(id: weekday, name: weekdayName(weekday), on: weekend ? "" : "07:45", off: weekend ? "" : "17:30")
+				}
+				// An empty time means the board stays off (or on) that day; never fill it in.
+				let saved = row.schedule?.days?.first { $0.weekday == weekday }
+				return DayEdit(id: weekday, name: weekdayName(weekday), on: saved?.on ?? "", off: saved?.off ?? "")
 			}
 		}
 	}
@@ -888,13 +955,13 @@ private struct ScheduleSheet: View {
 			items.append(WebSelectOption(id: "global", label: "Genel"))
 		}
 		items.append(WebSelectOption(id: "school", label: "Okul"))
-		if (options?.groups ?? []).isEmpty == false {
+		if !groups.isEmpty {
 			items.append(WebSelectOption(id: "group", label: "Grup"))
 		}
 		return items
 	}
 
-	private func save() {
+	private func save() async {
 		let dayPayload = days.map { day -> [String: Any] in
 			[
 				"weekday": day.id,
@@ -905,22 +972,17 @@ private struct ScheduleSheet: View {
 		var scope: [String: Any] = ["kind": scopeKind]
 		if scopeKind == "school" { scope["schoolId"] = schoolId }
 		if scopeKind == "group" { scope["groupId"] = groupId }
-		let holidayList = holidays.split(whereSeparator: { $0 == "," || $0 == " " })
-			.map(String.init)
-			.filter { $0.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil }
-		Task {
-			let ok = await model.saveSchedule(row?.id, [
-				"name": name,
+		let saved = await model.saveSchedule(row?.id, [
+			"name": name,
+			"enabled": enabled,
+			"scope": scope,
+			"schedule": [
 				"enabled": enabled,
-				"scope": scope,
-				"schedule": [
-					"enabled": enabled,
-					"timezone": timezone,
-					"days": dayPayload,
-					"holidays": holidayList
-				] as [String: Any]
-			])
-			if ok { dismiss() }
-		}
+				"timezone": timezone,
+				"days": dayPayload,
+				"holidays": holidays
+			] as [String: Any]
+		])
+		if saved { dismiss() }
 	}
 }

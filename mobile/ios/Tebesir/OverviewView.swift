@@ -1,40 +1,43 @@
 import SwiftUI
 
 struct MainTabView: View {
+	@Binding var section: AppSection
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		TabView {
+		TabView(selection: tab) {
 			NavigationStack { OverviewView() }
 				.tabItem { Label("Genel bakış", systemImage: "gauge") }
+				.tag(AppSection.overview)
 
 			NavigationStack { BoardsView() }
 				.tabItem { Label("Tahtalar", systemImage: "rectangle.on.rectangle") }
+				.tag(AppSection.boards)
 
 			NavigationStack { AlertsAdminView() }
 				.tabItem { Label("Uyarılar", systemImage: "bell") }
 				.badge(model.overview?.counts?.openAlerts ?? 0)
+				.tag(AppSection.alerts)
 
 			NavigationStack { AutomationAdminView() }
 				.tabItem { Label("Otomasyonlar", systemImage: "arrow.triangle.2.circlepath") }
+				.tag(AppSection.automation)
 
 			NavigationStack { MoreView() }
 				.tabItem { Label("Daha fazla", systemImage: "ellipsis.circle") }
+				.tag(AppSection.settings)
 		}
 		.tint(p.primary)
-		.alert(
-			"Hata",
-			isPresented: Binding(
-				get: { model.error != nil },
-				set: { if !$0 { model.clearError() } }
-			)
-		) {
-			Button("Tamam") { model.clearError() }
-		} message: {
-			Text(model.error ?? "")
-		}
+	}
+
+	/// The pages without a tab of their own are under "Daha fazla".
+	private var tab: Binding<AppSection> {
+		Binding(
+			get: { [.overview, .boards, .alerts, .automation].contains(section) ? section : .settings },
+			set: { section = $0 }
+		)
 	}
 }
 
@@ -49,7 +52,7 @@ struct OverviewView: View {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
 					title: "Genel bakış",
-					subtitle: "Ders başlamadan önce tahtaların durumu · Tüm okullar",
+					subtitle: "Ders başlamadan önce tahtaların durumu · \(scopeLabel)",
 					trailing: (o?.counts?.devices ?? 0) > 0
 						? AnyView(
 							NavigationLink { BoardsView() } label: {
@@ -75,17 +78,21 @@ struct OverviewView: View {
 						emptyState(p)
 					} else {
 						WebStatusStrip(cells: statusCells(o, p))
-						attentionPanel(o, p)
-						schoolPanel(o, p)
-						trendPanel(p)
-						versionPanel(o, p)
-						alertsPanel(o, p)
-						jobsPanel(o, p)
+						WebColumns(weights: [2, 1]) {
+							attentionPanel(o, p)
+							schoolPanel(o, p).webColumn(1)
+							trendPanel(o, p)
+							versionPanel(o, p).webColumn(1)
+						}
+						WebColumns {
+							alertsPanel(o, p)
+							jobsPanel(o, p).webColumn(1)
+						}
 					}
 				} else if model.loading {
 					LoadingBox()
 				} else {
-					WebEmpty(text: "Özet yüklenemedi.")
+					WebLoadError(text: "Özet yüklenemedi.") { await model.loadOverview() }
 				}
 			}
 			.padding(.horizontal, 12)
@@ -94,9 +101,14 @@ struct OverviewView: View {
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
 		.refreshable { await model.loadOverview() }
-		.task {
-			if model.overview == nil { await model.loadOverview() }
-		}
+		.liveScreen(.overview)
+		.task { await model.loadOverview(quiet: model.overview != nil) }
+	}
+
+	private var scopeLabel: String {
+		if model.canManageGlobal { return "Tüm okullar" }
+		let schools = model.me?.schools ?? []
+		return schools.count == 1 ? schools[0].name : "\(schools.count) okul"
 	}
 
 	private func statusCells(_ o: Overview, _ p: Palette) -> [WebStatusCell] {
@@ -107,7 +119,7 @@ struct OverviewView: View {
 			WebStatusCell(label: "Çevrimdışı", value: "\(c?.offline ?? 0)", large: true, tint: p.error),
 			WebStatusCell(label: "Güncelleme bekleyen", value: "\(c?.pendingUpdates ?? 0)", large: true, tint: p.warning),
 			WebStatusCell(label: "Açık uyarı", value: "\(c?.openAlerts ?? 0)", large: true, tint: p.warning),
-			WebStatusCell(label: "Başarısız komut", value: "\(c?.failedCommands ?? 0)", large: true)
+			WebStatusCell(label: "Başarısız komut", value: "\((c?.failedCommands ?? 0) + (c?.expiredCommands ?? 0))", large: true)
 		]
 	}
 
@@ -228,10 +240,14 @@ struct OverviewView: View {
 				VStack(spacing: 0) {
 					ForEach(rows) { row in
 						WebTableRow {
-							WebCell(text: row.schoolName, lineLimit: 1)
+							VStack(alignment: .leading, spacing: 2) {
+								WebCell(text: row.schoolName, lineLimit: 2)
+								WebCell(text: "\(row.online ?? 0)/\(row.total ?? 0) çevrimiçi", mono: true, muted: true)
+							}
 							Spacer(minLength: 0)
-							WebCell(text: "\(row.online ?? 0)/\(row.total ?? 0) çevrimiçi", mono: true, width: 120, alignment: .trailing)
-							WebCell(text: "\(row.alerts ?? 0) uyarı", mono: true, muted: (row.alerts ?? 0) == 0, width: 80, alignment: .trailing)
+							if let alerts = row.alerts, alerts > 0 {
+								WebBadge(text: "\(alerts) uyarı", tone: p.warning, mono: true)
+							}
 						}
 					}
 				}
@@ -239,12 +255,21 @@ struct OverviewView: View {
 		}
 	}
 
-	private func trendPanel(_ p: Palette) -> some View {
-		WebSection(title: "Son 6 saatte filo ortalaması") {
+	private func trendPanel(_ o: Overview, _ p: Palette) -> some View {
+		let points = o.trend ?? []
+		return WebSection(title: "Son 6 saatte filo ortalaması") {
 			WebNotice(text: "15 dakikalık aralıklarla tüm tahtaların ortalaması")
 				.padding(.horizontal, 12)
 				.padding(.top, 8)
-			WebEmpty(text: "Son 6 saatte ölçüm gelmedi.")
+			if points.isEmpty {
+				WebEmpty(text: "Son 6 saatte ölçüm gelmedi.")
+			} else {
+				VStack(alignment: .leading, spacing: 12) {
+					MetricChart(title: "İşlemci", unit: "%", points: points.map { ($0.ts, $0.cpuPct) }, color: p.primary)
+					MetricChart(title: "Sıcaklık", unit: "°C", points: points.map { ($0.ts, $0.tempC) }, color: p.secondary)
+				}
+				.padding(12)
+			}
 		}
 	}
 

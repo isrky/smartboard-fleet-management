@@ -27,7 +27,14 @@ struct SettingsView: View {
 	@State private var deleteUser: AdminUserRow?
 	@State private var synced = false
 
+	@State private var saving = false
+
 	private var admin: Bool { model.settings?.admin == true }
+
+	private func intervalsValid() -> Bool {
+		(10...300).contains(Int(heartbeat) ?? 0) && (15...3600).contains(Int(telemetry) ?? 0)
+			&& (600...86_400).contains(Int(inventory) ?? 0)
+	}
 
 	private var visibleTabs: [WebTabItem] {
 		var items = [WebTabItem(id: "profile", label: "Profil", icon: "person.crop.circle")]
@@ -52,7 +59,13 @@ struct SettingsView: View {
 				)
 				WebTabBar(items: visibleTabs, selection: $tab)
 
-				if current == "users" {
+				if model.settings == nil {
+					if model.loading {
+						LoadingBox()
+					} else {
+						WebLoadError(text: "Ayarlar yüklenemedi.") { await model.loadSettings() }
+					}
+				} else if current == "users" {
 					usersTab(p)
 				} else if current == "agent" {
 					agentTab(p)
@@ -69,38 +82,29 @@ struct SettingsView: View {
 		.navigationBarTitleDisplayMode(.inline)
 		.refreshable { await model.loadSettings() }
 		.task {
-			if model.settings == nil { await model.loadSettings() }
+			await model.loadSettings()
 			syncFields()
 		}
-		.sheet(isPresented: $newUser) { UserSheet(user: nil).environment(model) }
-		.sheet(item: $editUser) { user in UserSheet(user: user).environment(model) }
-		.sheet(item: $resetUser) { user in ResetPasswordSheet(user: user).environment(model) }
+		.onChange(of: model.settings != nil) { _, _ in syncFields() }
+		.sheet(isPresented: $newUser) { UserSheet(user: nil) }
+		.sheet(item: $editUser) { user in UserSheet(user: user) }
+		.sheet(item: $resetUser) { user in ResetPasswordSheet(user: user) }
 		.confirmationDialog(
 			"Hesap kilitlensin mi?",
 			isPresented: Binding(get: { lockUser != nil }, set: { if !$0 { lockUser = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Kilitle", role: .destructive) {
-				if let lockUser { Task { _ = await model.userAction(lockUser.id, "lock") } }
-				lockUser = nil
-			}
-			Button("Vazgeç", role: .cancel) { lockUser = nil }
-		} message: {
-			Text("Tüm oturumlar hemen kapatılır ve şifre bilinmeyen rastgele bir değerle değiştirilir. Kullanıcı, siz yeniden şifre belirleyene kadar giriş yapamaz. Denetim kayıtları korunur.")
+			titleVisibility: .visible,
+			presenting: lockUser
+		) { user in
+			Button("Kilitle", role: .destructive) { Task { _ = await model.userAction(user.id, "lock") } }
+			Button("Vazgeç", role: .cancel) {}
+		} message: { user in
+			Text("\(user.email ?? user.name ?? ""): tüm oturumlar hemen kapatılır ve şifre bilinmeyen rastgele bir değerle değiştirilir. Kullanıcı, siz yeniden şifre belirleyene kadar giriş yapamaz. Denetim kayıtları korunur.")
 		}
-		.confirmationDialog(
-			"Kullanıcı kalıcı olarak silinsin mi?",
-			isPresented: Binding(get: { deleteUser != nil }, set: { if !$0 { deleteUser = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteUser { Task { _ = await model.userAction(deleteUser.id, "delete") } }
-				deleteUser = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteUser = nil }
-		} message: {
-			Text("Hesap, oturumlar ve okul atamaları silinir. Denetim kayıtlarında e-posta adresi kalır. Bu işlem geri alınamaz; geçici erişim kesmek için kilitlemeyi tercih edin.")
-		}
+		.confirmDelete(
+			$deleteUser,
+			title: { _ in "Kullanıcı kalıcı olarak silinsin mi?" },
+			message: { "\($0.email ?? $0.name ?? ""): hesap, oturumlar ve okul atamaları silinir. Denetim kayıtlarında e-posta adresi kalır. Bu işlem geri alınamaz; geçici erişim kesmek için kilitlemeyi tercih edin." }
+		) { _ = await model.userAction($0.id, "delete") }
 	}
 
 	private func syncFields() {
@@ -114,13 +118,21 @@ struct SettingsView: View {
 		synced = true
 	}
 
+	private func run(_ work: @escaping () async -> Void) {
+		saving = true
+		Task {
+			await work()
+			saving = false
+		}
+	}
+
 	// MARK: - Profile
 
 	private func profileTab(_ p: Palette) -> some View {
 		let profile = model.settings?.profile
 		let schools = model.me?.schools ?? []
 		return VStack(alignment: .leading, spacing: 12) {
-			VStack(alignment: .leading, spacing: 12) {
+			WebColumns {
 				WebSection(title: "Hesap bilgileri") {
 					VStack(alignment: .leading, spacing: 8) {
 						WebField("Ad soyad") { TextField("", text: $name).webInput() }
@@ -152,8 +164,13 @@ struct SettingsView: View {
 						Text("Rolünüz ve okullarınız sistem yöneticisi tarafından belirlenir.")
 							.font(.system(size: 11))
 							.foregroundStyle(p.baseContent.opacity(0.6))
-						WebButton(label: "Kaydet", icon: "square.and.arrow.down", tone: .primary) {
-							Task { await model.updateProfile(["name": name, "locale": locale]) }
+						WebButton(
+							label: "Kaydet",
+							icon: "square.and.arrow.down",
+							tone: .primary,
+							enabled: !saving && !name.trimmingCharacters(in: .whitespaces).isEmpty
+						) {
+							run { _ = await model.updateProfile(["name": name, "locale": locale]) }
 						}
 						.padding(.top, 2)
 					}
@@ -165,6 +182,9 @@ struct SettingsView: View {
 						WebField("Mevcut şifre") { SecureField("", text: $currentPassword).webInput() }
 						WebField("Yeni şifre") { SecureField("", text: $newPassword).webInput() }
 						WebField("Yeni şifre (tekrar)") { SecureField("", text: $confirmPassword).webInput() }
+						if !confirmPassword.isEmpty && confirmPassword != newPassword {
+							WebAlert(text: "Yeni şifreler birbiriyle aynı değil.", tone: p.error, icon: "xmark.circle")
+						}
 						Text("En az 8 karakter. Değiştirdiğinizde diğer cihazlardaki oturumlarınız kapatılır.")
 							.font(.system(size: 11))
 							.foregroundStyle(p.baseContent.opacity(0.6))
@@ -172,9 +192,9 @@ struct SettingsView: View {
 							label: "Şifreyi değiştir",
 							icon: "key",
 							tone: .normal,
-							enabled: !currentPassword.isEmpty && newPassword.count >= 8 && newPassword == confirmPassword
+							enabled: !saving && !currentPassword.isEmpty && newPassword.count >= 8 && newPassword == confirmPassword
 						) {
-							Task {
+							run {
 								let ok = await model.changePassword([
 									"currentPassword": currentPassword,
 									"newPassword": newPassword,
@@ -191,6 +211,7 @@ struct SettingsView: View {
 					}
 					.padding(12)
 				}
+				.webColumn(1)
 			}
 		}
 	}
@@ -317,69 +338,85 @@ struct SettingsView: View {
 	private func agentTab(_ p: Palette) -> some View {
 		let settings = model.settings
 		return VStack(alignment: .leading, spacing: 12) {
-			WebSection(title: "Ajan raporlama aralıkları") {
-				VStack(alignment: .leading, spacing: 8) {
-					Text("Tüm okullardaki tüm tahtalara uygulanır; bağlı tahtalara hemen iletilir.")
-						.font(.system(size: 11))
-						.foregroundStyle(p.baseContent.opacity(0.6))
-					FlowRow(spacing: 8) {
-						WebField("Nabız (sn)") {
-							TextField("30", text: $heartbeat).webInput(mono: true).keyboardType(.numberPad).frame(width: 110)
+			WebColumns(weights: [3, 2]) {
+				WebSection(title: "Ajan raporlama aralıkları") {
+					VStack(alignment: .leading, spacing: 8) {
+						Text("Tüm okullardaki tüm tahtalara uygulanır; bağlı tahtalara hemen iletilir.")
+							.font(.system(size: 11))
+							.foregroundStyle(p.baseContent.opacity(0.6))
+						FlowRow(spacing: 8) {
+							WebField("Nabız (sn)") {
+								TextField("30", text: $heartbeat).webInput(mono: true).keyboardType(.numberPad).frame(width: 110)
+							}
+							WebField("Ölçüm (sn)") {
+								TextField("60", text: $telemetry).webInput(mono: true).keyboardType(.numberPad).frame(width: 110)
+							}
+							WebField("Envanter (sn)") {
+								TextField("21600", text: $inventory).webInput(mono: true).keyboardType(.numberPad).frame(width: 130)
+							}
 						}
-						WebField("Ölçüm (sn)") {
-							TextField("60", text: $telemetry).webInput(mono: true).keyboardType(.numberPad).frame(width: 110)
+						Text("Kısa aralıklar durumu daha canlı gösterir ama okul ağına ve sunucuya daha fazla yük bindirir. Yüzlerce tahta için nabız 30 sn, ölçüm 60 sn uygundur.")
+							.font(.system(size: 11))
+							.foregroundStyle(p.baseContent.opacity(0.6))
+							.fixedSize(horizontal: false, vertical: true)
+						Text("Uzak masaüstü")
+							.font(.system(size: 14, weight: .semibold))
+							.foregroundStyle(p.baseContent)
+							.padding(.top, 4)
+						WebToggle(label: "Bağlanmadan önce öğretmenden onay iste", checked: $consent)
+						Text(consent
+							? "Açık: tahtada oturum açmış öğretmen bağlantıyı onaylamadan ekran paylaşılmaz."
+							: "Kapalı: yetkili kullanıcılar tahtaya doğrudan bağlanır; tahtada yalnızca bağlantı bildirimi görünür.")
+							.font(.system(size: 11))
+							.foregroundStyle(p.baseContent.opacity(0.6))
+						if !intervalsValid() {
+							WebAlert(
+								text: "Nabız 10–300, ölçüm 15–3600, envanter 600–86400 saniye arasında olmalı.",
+								tone: p.error,
+								icon: "xmark.circle"
+							)
 						}
-						WebField("Envanter (sn)") {
-							TextField("21600", text: $inventory).webInput(mono: true).keyboardType(.numberPad).frame(width: 130)
+						WebButton(
+							label: "Kaydet ve tahtalara gönder",
+							icon: "square.and.arrow.down",
+							tone: .primary,
+							enabled: !saving && intervalsValid()
+						) {
+							run {
+								_ = await model.saveAgentSettings([
+									"heartbeatSec": Int(heartbeat) ?? 30,
+									"telemetrySec": Int(telemetry) ?? 60,
+									"inventorySec": Int(inventory) ?? 21600,
+									"remoteConsentRequired": consent
+								])
+							}
 						}
+						.padding(.top, 2)
 					}
-					Text("Kısa aralıklar durumu daha canlı gösterir ama okul ağına ve sunucuya daha fazla yük bindirir. Yüzlerce tahta için nabız 30 sn, ölçüm 60 sn uygundur.")
-						.font(.system(size: 11))
-						.foregroundStyle(p.baseContent.opacity(0.6))
-						.fixedSize(horizontal: false, vertical: true)
-					Text("Uzak masaüstü")
-						.font(.system(size: 14, weight: .semibold))
-						.foregroundStyle(p.baseContent)
-						.padding(.top, 4)
-					WebToggle(label: "Bağlanmadan önce öğretmenden onay iste", checked: $consent)
-					Text(consent
-						? "Açık: tahtada oturum açmış öğretmen bağlantıyı onaylamadan ekran paylaşılmaz."
-						: "Kapalı: yetkili kullanıcılar tahtaya doğrudan bağlanır; tahtada yalnızca bağlantı bildirimi görünür.")
-						.font(.system(size: 11))
-						.foregroundStyle(p.baseContent.opacity(0.6))
-					WebButton(label: "Kaydet ve tahtalara gönder", icon: "square.and.arrow.down", tone: .primary) {
-						Task {
-							await model.saveAgentSettings([
-								"heartbeatSec": Int(heartbeat) ?? 30,
-								"telemetrySec": Int(telemetry) ?? 60,
-								"inventorySec": Int(inventory) ?? 21600,
-								"remoteConsentRequired": consent
-							])
-						}
-					}
-					.padding(.top, 2)
+					.padding(12)
 				}
-				.padding(12)
-			}
 
-			WebSection(title: "Bağlantı bilgileri") {
-				VStack(alignment: .leading, spacing: 8) {
-					Text("Ağ geçidi adresi")
-						.font(.system(size: 12, weight: .medium))
-						.foregroundStyle(p.baseContent)
-					WebCopyField(value: model.me?.gateway ?? "—", label: "Ağ geçidi adresi")
-					Text("Tahtalar bu adrese bağlanır. Okul güvenlik duvarında giden bağlantıya izin verilmeli.")
-						.font(.system(size: 11))
-						.foregroundStyle(p.baseContent.opacity(0.6))
-					Text("İmza anahtarı parmak izi")
-						.font(.system(size: 12, weight: .medium))
-						.foregroundStyle(p.baseContent)
-						.padding(.top, 4)
-					Text(settings?.agent == nil ? "—" : "—")
-						.font(.system(size: 12, design: .monospaced))
-						.foregroundStyle(p.baseContent.opacity(0.7))
+				WebSection(title: "Bağlantı bilgileri") {
+					VStack(alignment: .leading, spacing: 8) {
+						Text("Ağ geçidi adresi")
+							.font(.system(size: 12, weight: .medium))
+							.foregroundStyle(p.baseContent)
+						WebCopyField(value: model.me?.gateway ?? "—", label: "Ağ geçidi adresi")
+						Text("Tahtalar bu adrese bağlanır. Okul güvenlik duvarında giden bağlantıya izin verilmeli.")
+							.font(.system(size: 11))
+							.foregroundStyle(p.baseContent.opacity(0.6))
+						Text("İmza anahtarı parmak izi")
+							.font(.system(size: 12, weight: .medium))
+							.foregroundStyle(p.baseContent)
+							.padding(.top, 4)
+						Text(settings?.signingFingerprint ?? "—")
+							.textSelection(.enabled)
+							.font(.system(size: 12, design: .monospaced))
+							.foregroundStyle(p.baseContent.opacity(0.7))
+					}
+					.padding(12)
 				}
-				.padding(12)
+					.webColumn(1)
 			}
 		}
 	}
@@ -388,11 +425,12 @@ struct SettingsView: View {
 
 	private func releasesTab(_ p: Palette) -> some View {
 		let releases = model.settings?.releases ?? []
-		let latest = releases.first { $0.channel == "stable" }?.version ?? releases.first?.version
+		let newest = releases.first { $0.channel == "stable" } ?? releases.first
+		let latest = newest?.version
 		return VStack(alignment: .leading, spacing: 12) {
 			WebStatusStrip(cells: [
 				WebStatusCell(label: "En yeni sürüm", value: latest ?? "—", mono: true),
-				WebStatusCell(label: "En yeni sürümdeki tahta", value: "—", large: true),
+				WebStatusCell(label: "En yeni sürümdeki tahta", value: newest.map { "\($0.boards ?? 0)" } ?? "—", large: true),
 				WebStatusCell(label: "Yüklü sürüm", value: "\(releases.count)", large: true)
 			])
 
@@ -424,6 +462,7 @@ struct SettingsView: View {
 									}
 								}
 								Spacer(minLength: 0)
+								WebCell(text: "\(release.boards ?? 0) tahta", mono: true, muted: true, width: 70, alignment: .trailing)
 								WebCell(text: Format.dateTime(release.uploadedAt), mono: true, muted: true, width: 110, alignment: .trailing)
 							}
 						}
@@ -431,7 +470,7 @@ struct SettingsView: View {
 				}
 			}
 
-			Text("Sürüm yükleme dosya seçimi gerektirir; deneysel mobil istemcide listeleme ve güncelleme komutu web konsolundan yapılır.")
+			Text("Yeni sürüm yükleme web konsolundan yapılır.")
 				.font(.system(size: 11))
 				.foregroundStyle(p.baseContent.opacity(0.5))
 				.padding(.horizontal, 4)
@@ -452,13 +491,13 @@ private struct UserSheet: View {
 
 	var body: some View {
 		let allSchools = model.settings?.schools ?? []
-		let identityReady = user != nil || (!name.isEmpty && !email.isEmpty && !password.isEmpty)
+		let identityReady = user != nil || (!name.isEmpty && !email.isEmpty && password.count >= 8)
 		let scopeReady = role == "superadmin" || !schools.isEmpty
 		WebSheet(
 			title: user == nil ? "Yeni kullanıcı" : "\(user?.name ?? "") – rol ve okullar",
 			saveEnabled: identityReady && scopeReady,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			if user == nil {
 				WebField("Ad soyad") { TextField("", text: $name).webInput() }
@@ -521,19 +560,16 @@ private struct UserSheet: View {
 		}
 	}
 
-	private func save() {
+	private func save() async {
 		var body: [String: Any] = ["role": role, "schoolIds": schools]
 		if user == nil {
 			body["name"] = name
 			body["email"] = email
 			body["password"] = password
 		}
-		Task {
-			let ok: Bool
-			if let user { ok = await model.updateUser(user.id, body) }
-			else { ok = await model.createUser(body) }
-			if ok { dismiss() }
-		}
+		let ok: Bool
+		if let user { ok = await model.updateUser(user.id, body) } else { ok = await model.createUser(body) }
+		if ok { dismiss() }
 	}
 }
 
@@ -551,10 +587,7 @@ private struct ResetPasswordSheet: View {
 			saveEnabled: password.count >= 8,
 			onCancel: { dismiss() },
 			onSave: {
-				Task {
-					let ok = await model.userAction(user.id, "reset-password", ["password": password])
-					if ok { dismiss() }
-				}
+				if await model.userAction(user.id, "reset-password", ["password": password]) { dismiss() }
 			}
 		) {
 			Text(user.email ?? "")

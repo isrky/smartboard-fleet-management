@@ -1,497 +1,417 @@
 import Foundation
 import UIKit
 
-/// Minimal RFB 3.3/3.8 client for the native iOS remote-desktop screen.
-/// The gateway tunnel is a transparent byte pipe, so this speaks the same protocol as noVNC in
-/// the web console. Only Raw, CopyRect and DesktopSize are advertised; x11vnc honours that list.
-@MainActor
-final class VNCClient: ObservableObject {
-	enum Phase: Equatable {
-		case connecting
+/// Small RFB 3.3/3.7/3.8 client for the native remote-desktop screen. The gateway tunnel is a
+/// transparent byte pipe, so this speaks the same protocol as noVNC in the web console. Only Raw,
+/// CopyRect and DesktopSize are advertised; x11vnc honours that list.
+///
+/// Reading, decoding and drawing happen on `queue`; `onEvent` is called on the main queue.
+final class VNCClient: @unchecked Sendable {
+	enum Event {
 		case connected
-		case ended
-		case error
+		case frame(UIImage)
+		/// The first whole screen has arrived.
+		case ready
+		case ended(TunnelEnd)
 	}
 
-	@Published private(set) var phase: Phase = .connecting
-	@Published private(set) var status: String?
-	@Published private(set) var image: UIImage?
-	@Published private(set) var width = 0
-	@Published private(set) var height = 0
-	@Published private(set) var tick = 0
-
-	var viewOnly: Bool
-	private(set) var sessionViewOnly = false
+	private struct ProtocolError: Error { let text: String }
+	private struct Rect { let x, y, w, h: Int }
+	private enum Step {
+		case version, security, securityResult, serverInit
+		case message
+		case rects(left: Int)
+		case raw(Rect, row: Int, left: Int)
+	}
 
 	private let url: URL
-	private var task: URLSessionWebSocketTask?
-	private var closedByUser = false
-	private var terminated = false
-	private var queue = ByteQueue()
-	private enum Handshake { case version, security, securityResult, clientInit, serverInit, ready }
-	private var handshake: Handshake = .version
-	private var minor = 8
-	private var pixels: [UInt32] = []
-	private var lastRender = Date.distantPast
-	private var renderScheduled = false
+	private let deep: Bool
+	private let onEvent: (Event) -> Void
+	private let queue = DispatchQueue(label: "tr.edu.tebesir.vnc", qos: .userInitiated)
+	private var socket: TunnelSocket?
 
-	init(url: URL, viewOnly: Bool) {
+	private var viewOnly: Bool
+	private var live = false
+	private var input = ByteQueue()
+	private var step = Step.version
+	private var minor = 8
+	private var width = 0
+	private var height = 0
+	/// 0RGB, exactly as a 32-bit Raw rectangle arrives.
+	private var pixels: [UInt8] = []
+	private var resized = false
+	private var firstDone = false
+	private var dirty = false
+	private var lastDraw = DispatchTime(uptimeNanoseconds: 0)
+
+	/// `deep` asks for 24-bit colour; otherwise 16-bit, which halves the traffic.
+	init(url: URL, viewOnly: Bool, deep: Bool, onEvent: @escaping (Event) -> Void) {
 		self.url = url
 		self.viewOnly = viewOnly
+		self.deep = deep
+		self.onEvent = onEvent
 	}
 
 	func connect() {
-		phase = .connecting
-		status = nil
-		closedByUser = false
-		terminated = false
-		handshake = .version
-		queue = ByteQueue()
-		var request = URLRequest(url: url)
-		request.setValue("binary", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-		let task = URLSession.shared.webSocketTask(with: request)
-		self.task = task
-		task.resume()
-		receiveLoop()
+		queue.async { [self] in
+			let socket = TunnelSocket(
+				queue: queue,
+				onData: { [weak self] in self?.receive($0) },
+				onEnd: { [weak self] end in
+					self?.live = false
+					self?.emit(.ended(end))
+				}
+			)
+			self.socket = socket
+			socket.open(url)
+		}
 	}
 
 	func disconnect() {
-		closedByUser = true
-		task?.cancel(with: .normalClosure, reason: Data("user".utf8))
-		task = nil
-		phase = .ended
-		status = "Oturum kapandı"
+		queue.async { [self] in socket?.close() }
 	}
 
 	func setViewOnly(_ value: Bool) {
-		viewOnly = value || sessionViewOnly
+		queue.async { [self] in viewOnly = value }
 	}
 
-	/// The gateway ticket can force read-only (RBAC); the local switch then stays off.
-	func markServerViewOnly() {
-		sessionViewOnly = true
-		viewOnly = true
-	}
-
-	func sendPointer(x: Int, y: Int, mask: Int) {
-		guard !viewOnly, handshake == .ready, width > 0, height > 0 else { return }
-		let px = min(max(x, 0), width - 1)
-		let py = min(max(y, 0), height - 1)
-		let bytes: [UInt8] = [5, UInt8(mask & 0xff), UInt8(px >> 8), UInt8(px & 0xff), UInt8(py >> 8), UInt8(py & 0xff)]
-		send(bytes)
-	}
-
-	func sendKey(_ keysym: Int, down: Bool) {
-		guard !viewOnly, handshake == .ready else { return }
-		send([4, down ? 1 : 0, 0, 0, UInt8((keysym >> 24) & 0xff), UInt8((keysym >> 16) & 0xff), UInt8((keysym >> 8) & 0xff), UInt8(keysym & 0xff)])
-	}
-
-	func sendChar(_ char: Character, ctrl: Bool = false, alt: Bool = false) {
-		guard !viewOnly else { return }
-		let scalar = char.unicodeScalars.first?.value ?? 32
-		let keysym = scalar >= 32 && scalar <= 126 ? Int(scalar) : 0x01000000 | Int(scalar)
-		var mods: [Int] = []
-		if ctrl { mods.append(0xFFE3) }
-		if alt { mods.append(0xFFE9) }
-		mods.forEach { sendKey($0, down: true) }
-		sendKey(keysym, down: true)
-		sendKey(keysym, down: false)
-		mods.reversed().forEach { sendKey($0, down: false) }
-	}
-
-	func sendCtrlAltDel() {
-		guard !viewOnly else { return }
-		let keys = [0xFFE3, 0xFFE9, 0xFFFF]
-		keys.forEach { sendKey($0, down: true) }
-		keys.reversed().forEach { sendKey($0, down: false) }
-	}
-
-	// -----------------------------------------------------------------------
-	// Receive / handshake
-	// -----------------------------------------------------------------------
-
-	private func receiveLoop() {
-		task?.receive { [weak self] result in
-			Task { @MainActor in
-				guard let self else { return }
-				switch result {
-				case .success(.data(let data)):
-					self.feed(data)
-					self.receiveLoop()
-				case .success(.string(let text)):
-					self.feed(Data(text.utf8))
-					self.receiveLoop()
-				case .failure(let error):
-					self.finishWithError(error)
-				@unknown default:
-					self.finishWithError(nil)
-				}
-			}
+	func pointer(x: Int, y: Int, mask: Int) {
+		queue.async { [self] in
+			guard live, !viewOnly, width > 0, height > 0 else { return }
+			let px = min(max(x, 0), width - 1)
+			let py = min(max(y, 0), height - 1)
+			socket?.send([5, UInt8(mask & 0xFF)] + be16(px) + be16(py))
 		}
 	}
 
-	private func feed(_ data: Data) {
-		queue.append(data)
+	/// Presses the keys in order and releases them in reverse.
+	func press(_ keysyms: [Int]) {
+		queue.async { [self] in
+			guard live, !viewOnly else { return }
+			for key in keysyms { socket?.send([4, 1, 0, 0] + be32(key)) }
+			for key in keysyms.reversed() { socket?.send([4, 0, 0, 0] + be32(key)) }
+		}
+	}
+
+	static func keysym(_ char: Character) -> Int? {
+		guard let value = char.unicodeScalars.first.map({ Int($0.value) }), value >= 0x20 else { return nil }
+		// Latin-1 has its own keysyms; everything else (ş, ğ, ı, €…) uses the Unicode range.
+		return value < 0x7F || (0xA0...0xFF).contains(value) ? value : 0x0100_0000 | value
+	}
+
+	static func keysym(_ key: RemoteKey) -> Int {
+		switch key {
+		case .enter: return 0xFF0D
+		case .backspace: return 0xFF08
+		case .tab: return 0xFF09
+		case .escape: return 0xFF1B
+		case .home: return 0xFF50
+		case .left: return 0xFF51
+		case .up: return 0xFF52
+		case .right: return 0xFF53
+		case .down: return 0xFF54
+		case .pageUp: return 0xFF55
+		case .pageDown: return 0xFF56
+		case .end: return 0xFF57
+		case .delete: return 0xFFFF
+		}
+	}
+
+	static let control = 0xFFE3
+	static let alt = 0xFFE9
+
+	// MARK: - Protocol
+
+	private func emit(_ event: Event) {
+		let onEvent = onEvent
+		DispatchQueue.main.async { onEvent(event) }
+	}
+
+	private func receive(_ data: Data) {
+		input.append(data)
 		do {
-			try pump()
+			while try advance() {}
+		} catch let error as ProtocolError {
+			socket?.close(TunnelEnd(text: error.text, failed: true))
 		} catch {
-			terminated = true
-			task?.cancel(with: .goingAway, reason: Data("protocol".utf8))
-			phase = .error
-			status = error.localizedDescription
+			socket?.close(TunnelEnd(text: "Bağlantı kesildi", failed: true))
 		}
 	}
 
-	private func pump() throws {
-		while true {
-			switch handshake {
-			case .version:
-				guard let banner = queue.take(12) else { return }
-				let text = String(decoding: banner, as: UTF8.self)
-				let part = text.components(separatedBy: "RFB 003.").last?.prefix(3) ?? "008"
-				minor = Int(String(part)) ?? 8
-				sendRaw(Data((minor >= 8 ? "RFB 003.008\n" : "RFB 003.003\n").utf8))
-				handshake = .security
-			case .security:
-				if minor >= 8 {
-					guard let count = queue.readU8() else { return }
-					if count == 0 {
-						throw NSError(domain: "VNC", code: 1, userInfo: [NSLocalizedDescriptionKey: readReason() ?? "Sunucu bağlantıyı kapattı"])
-					}
-					guard let types = queue.take(count) else { return }
-					if !types.contains(1) {
-						throw NSError(domain: "VNC", code: 1, userInfo: [NSLocalizedDescriptionKey: "Sunucu parola istiyor; tahtada parolasız VNC bekleniyordu"])
-					}
-					sendRaw(Data([1]))
-					handshake = .securityResult
-				} else {
-					guard let type = queue.readU32() else { return }
-					if type != 1 {
-						throw NSError(domain: "VNC", code: 1, userInfo: [NSLocalizedDescriptionKey: "Desteklenmeyen VNC güvenlik türü: \(type)"])
-					}
-					handshake = .clientInit
+	/// Handles one step; false when more bytes are needed. Nothing is consumed in that case.
+	private func advance() throws -> Bool {
+		switch step {
+		case .version:
+			guard let banner = input.take(12) else { return false }
+			let text = String(decoding: banner, as: UTF8.self)
+			guard text.hasPrefix("RFB ") else { throw ProtocolError(text: "Tahtadaki sunucu VNC konuşmuyor") }
+			let server = Int(text.dropFirst(8).prefix(3)) ?? 3
+			minor = server >= 8 ? 8 : server == 7 ? 7 : 3
+			socket?.send(Array("RFB 003.00\(minor)\n".utf8))
+			step = .security
+		case .security:
+			if minor == 3 {
+				guard let type = input.peek32() else { return false }
+				if type == 0 { return try refuse(after: 4) }
+				guard type == 1 else { throw ProtocolError(text: "Desteklenmeyen VNC güvenlik türü: \(type)") }
+				input.skip(4)
+				startClient()
+			} else {
+				guard let count = input.peek(0) else { return false }
+				if count == 0 { return try refuse(after: 1) }
+				guard input.count > Int(count), let types = input.take(1 + Int(count)) else { return false }
+				guard types.dropFirst().contains(1) else {
+					throw ProtocolError(text: "Sunucu parola istiyor; tahtada parolasız VNC bekleniyordu")
 				}
-			case .securityResult:
-				guard let result = queue.readU32() else { return }
-				if result != 0 {
-					throw NSError(domain: "VNC", code: 1, userInfo: [NSLocalizedDescriptionKey: readReason() ?? "VNC kimlik doğrulaması başarısız"])
-				}
-				handshake = .clientInit
-			case .clientInit:
-				sendRaw(Data([1]))
-				handshake = .serverInit
-			case .serverInit:
-				guard let header = queue.take(24) else { return }
-				let w = Int(header[header.startIndex]) << 8 | Int(header[header.startIndex + 1])
-				let h = Int(header[header.startIndex + 2]) << 8 | Int(header[header.startIndex + 3])
-				let nameLen = Int(header[header.startIndex + 20]) << 24
-					| Int(header[header.startIndex + 21]) << 16
-					| Int(header[header.startIndex + 22]) << 8
-					| Int(header[header.startIndex + 23])
-				guard let name = queue.take(nameLen) else { return }
-				guard w > 0, h > 0 else { throw NSError(domain: "VNC", code: 1, userInfo: [NSLocalizedDescriptionKey: "Geçersiz ekran boyutu"]) }
-				resize(w, h)
-				sendPixelFormat()
-				sendEncodings()
-				handshake = .ready
-				phase = .connected
-				_ = String(decoding: name, as: UTF8.self)
-				request(incremental: false)
-			case .ready:
-				if !readMessage() { return }
+				socket?.send([1])
+				if minor == 8 { step = .securityResult } else { startClient() }
 			}
+		case .securityResult:
+			guard let result = input.peek32() else { return false }
+			if result != 0 { return try refuse(after: 4) }
+			input.skip(4)
+			startClient()
+		case .serverInit:
+			guard input.count >= 24, let name = input.peek32(at: 20) else { return false }
+			guard input.count >= 24 + name, let head = input.take(24 + name) else { return false }
+			resize(be(head, 0), be(head, 2))
+			guard width > 0, height > 0 else { throw ProtocolError(text: "Geçersiz ekran boyutu") }
+			sendSetup()
+			live = true
+			step = .message
+			emit(.connected)
+			request(incremental: false)
+		case .message:
+			return try readMessage()
+		case .rects(let left):
+			if left == 0 {
+				step = .message
+				if !firstDone {
+					firstDone = true
+					emit(.ready)
+				}
+				request(incremental: !resized)
+				resized = false
+				return true
+			}
+			return try readRect(left)
+		case .raw(let rect, let row, let left):
+			let size = deep ? 4 : 2
+			let rows = min(rect.h - row, input.count / (rect.w * size))
+			guard rows > 0, let data = input.take(rows * rect.w * size) else { return false }
+			draw(data, rect, row, rows)
+			step = row + rows == rect.h ? .rects(left: left - 1) : .raw(rect, row: row + rows, left: left)
 		}
+		return true
 	}
 
-	private func readMessage() -> Bool {
-		queue.mark()
-		guard let type = queue.readU8() else {
-			queue.reset()
-			return false
-		}
+	/// The server sends a reason after a refusal.
+	private func refuse(after offset: Int) throws -> Bool {
+		// RFB 3.3 and 3.7 close without a reason after a failed security result.
+		if case .securityResult = step, minor != 8 { throw ProtocolError(text: "VNC kimlik doğrulaması başarısız") }
+		guard let length = input.peek32(at: offset) else { return false }
+		guard input.count >= offset + 4 + length, let data = input.take(offset + 4 + length) else { return false }
+		let reason = String(decoding: data.dropFirst(offset + 4), as: UTF8.self)
+		throw ProtocolError(text: reason.isEmpty ? "Sunucu bağlantıyı kapattı" : "Sunucu bağlantıyı reddetti: \(reason)")
+	}
+
+	private func startClient() {
+		// Shared: never disconnect another viewer.
+		socket?.send([1])
+		step = .serverInit
+	}
+
+	private func readMessage() throws -> Bool {
+		guard let type = input.peek(0) else { return false }
 		switch type {
 		case 0:
-			guard readFramebuffer() else {
-				queue.reset()
-				return false
-			}
+			guard let head = input.take(4) else { return false }
+			step = .rects(left: be(head, 2))
 		case 1:
-			guard let rest = queue.take(5) else { queue.reset(); return false }
-			let count = Int(rest[rest.startIndex + 3]) << 8 | Int(rest[rest.startIndex + 4])
-			guard queue.take(count * 6) != nil else { queue.reset(); return false }
+			guard input.count >= 6, let colors = input.peek16(at: 4) else { return false }
+			guard input.count >= 6 + colors * 6 else { return false }
+			input.skip(6 + colors * 6)
 		case 2:
-			break
+			input.skip(1)
 		case 3:
-			guard let head = queue.take(7) else { queue.reset(); return false }
-			let len = Int(head[head.startIndex + 3]) << 24
-				| Int(head[head.startIndex + 4]) << 16
-				| Int(head[head.startIndex + 5]) << 8
-				| Int(head[head.startIndex + 6])
-			guard queue.take(len) != nil else { queue.reset(); return false }
+			guard let length = input.peek32(at: 4) else { return false }
+			guard input.count >= 8 + length else { return false }
+			input.skip(8 + length)
 		default:
-			throwErr("Bilinmeyen RFB mesajı: \(type)")
-			return false
+			throw ProtocolError(text: "Bilinmeyen RFB mesajı: \(type)")
 		}
 		return true
 	}
 
-	private func readFramebuffer() -> Bool {
-		guard let head = queue.take(3) else { return false }
-		let count = Int(head[head.startIndex + 1]) << 8 | Int(head[head.startIndex + 2])
-		var full = false
-		for _ in 0..<count {
-			guard let rect = queue.take(12) else { return false }
-			let x = Int(rect[rect.startIndex]) << 8 | Int(rect[rect.startIndex + 1])
-			let y = Int(rect[rect.startIndex + 2]) << 8 | Int(rect[rect.startIndex + 3])
-			let w = Int(rect[rect.startIndex + 4]) << 8 | Int(rect[rect.startIndex + 5])
-			let h = Int(rect[rect.startIndex + 6]) << 8 | Int(rect[rect.startIndex + 7])
-			let enc = Int32(bitPattern: UInt32(rect[rect.startIndex + 8]) << 24
-				| UInt32(rect[rect.startIndex + 9]) << 16
-				| UInt32(rect[rect.startIndex + 10]) << 8
-				| UInt32(rect[rect.startIndex + 11]))
-			switch enc {
-			case 0:
-				guard let data = queue.take(w * h * 4) else { return false }
-				applyRaw(x: x, y: y, w: w, h: h, data: data)
-			case 1:
-				guard let data = queue.take(4) else { return false }
-				let sx = Int(data[data.startIndex]) << 8 | Int(data[data.startIndex + 1])
-				let sy = Int(data[data.startIndex + 2]) << 8 | Int(data[data.startIndex + 3])
-				applyCopy(x: x, y: y, w: w, h: h, sx: sx, sy: sy)
-			case -223:
-				if w > 0, h > 0, w != width || h != height {
-					resize(w, h)
-					full = true
-				}
-			default:
-				throwErr("Desteklenmeyen VNC kodlaması: \(enc)")
-				return false
+	private func readRect(_ left: Int) throws -> Bool {
+		guard let encoding = input.peek32(at: 8) else { return false }
+		let copy = encoding == 1
+		guard input.count >= (copy ? 16 : 12), let head = input.take(copy ? 16 : 12) else { return false }
+		let rect = Rect(x: be(head, 0), y: be(head, 2), w: be(head, 4), h: be(head, 6))
+		if Int32(truncatingIfNeeded: encoding) == -223 {
+			if rect.w > 0, rect.h > 0, rect.w != width || rect.h != height {
+				resize(rect.w, rect.h)
+				resized = true
 			}
+			step = .rects(left: left - 1)
+			return true
 		}
-		request(incremental: !full)
+		guard rect.x + rect.w <= width, rect.y + rect.h <= height else {
+			throw ProtocolError(text: "Tahta ekran dışında bir alan gönderdi")
+		}
+		if copy {
+			try copyRect(rect, fromX: be(head, 12), fromY: be(head, 14))
+			step = .rects(left: left - 1)
+		} else if encoding == 0 {
+			step = rect.w > 0 && rect.h > 0 ? .raw(rect, row: 0, left: left) : .rects(left: left - 1)
+		} else {
+			throw ProtocolError(text: "Desteklenmeyen VNC kodlaması: \(Int32(truncatingIfNeeded: encoding))")
+		}
 		return true
 	}
 
-	private func applyRaw(x: Int, y: Int, w: Int, h: Int, data: ArraySlice<UInt8>) {
-		guard x >= 0, y >= 0, x + w <= width, y + h <= height else { return }
-		var i = data.startIndex
-		for row in 0..<h {
-			var p = (y + row) * width + x
-			for _ in 0..<w {
-				let r = UInt32(data[i + 1])
-				let g = UInt32(data[i + 2])
-				let b = UInt32(data[i + 3])
-				pixels[p] = 0xFF00_0000 | (r << 16) | (g << 8) | b
-				p += 1
-				i += 4
-			}
-		}
-		scheduleRender()
+	private func sendSetup() {
+		// SetPixelFormat, big-endian true colour: 0RGB in 32 bits or 5-6-5 in 16 bits.
+		socket?.send(
+			deep
+				? [0, 0, 0, 0, 32, 24, 1, 1] + be16(255) + be16(255) + be16(255) + [16, 8, 0, 0, 0, 0]
+				: [0, 0, 0, 0, 16, 16, 1, 1] + be16(31) + be16(63) + be16(31) + [11, 5, 0, 0, 0, 0]
+		)
+		// SetEncodings: CopyRect, Raw, DesktopSize.
+		socket?.send([2, 0] + be16(3) + be32(1) + be32(0) + be32(-223))
 	}
 
-	private func applyCopy(x: Int, y: Int, w: Int, h: Int, sx: Int, sy: Int) {
-		guard x >= 0, y >= 0, sx >= 0, sy >= 0, x + w <= width, y + h <= height, sx + w <= width, sy + h <= height else { return }
-		var row = [UInt32](repeating: 0, count: w)
-		let range = y > sy ? Array((0..<h).reversed()) : Array(0..<h)
-		for dy in range {
-			let src = (sy + dy) * width + sx
-			row.withUnsafeMutableBufferPointer { dst in
-				pixels.withUnsafeBufferPointer { srcBuf in
-					dst.baseAddress?.update(from: srcBuf.baseAddress!.advanced(by: src), count: w)
-				}
-			}
-			pixels.withUnsafeMutableBufferPointer { dst in
-				row.withUnsafeBufferPointer { srcRow in
-					dst.baseAddress?.advanced(by: (y + dy) * width + x).update(from: srcRow.baseAddress!, count: w)
-				}
-			}
-		}
-		scheduleRender()
+	private func request(incremental: Bool) {
+		socket?.send([3, incremental ? 1 : 0, 0, 0, 0, 0] + be16(width) + be16(height))
 	}
+
+	// MARK: - Drawing
 
 	private func resize(_ w: Int, _ h: Int) {
 		width = w
 		height = h
-		pixels = [UInt32](repeating: 0xFF00_0000, count: w * h)
-		scheduleRender(force: true)
+		pixels = [UInt8](repeating: 0, count: w * h * 4)
+		changed()
 	}
 
-	private func scheduleRender(force: Bool = false) {
-		let now = Date()
-		if !force, now.timeIntervalSince(lastRender) < 0.08 {
-			if renderScheduled { return }
-			renderScheduled = true
-			Task { @MainActor in
-				try? await Task.sleep(for: .milliseconds(80))
-				self.renderScheduled = false
-				self.render()
+	private func draw(_ data: ArraySlice<UInt8>, _ rect: Rect, _ firstRow: Int, _ rows: Int) {
+		let stride = width * 4
+		pixels.withUnsafeMutableBufferPointer { out in
+			data.withUnsafeBufferPointer { source in
+				guard let to = out.baseAddress, let from = source.baseAddress else { return }
+				for row in 0..<rows {
+					var target = to + (rect.y + firstRow + row) * stride + rect.x * 4
+					if deep {
+						target.update(from: from + row * rect.w * 4, count: rect.w * 4)
+						continue
+					}
+					var pixel = from + row * rect.w * 2
+					for _ in 0..<rect.w {
+						let value = UInt16(pixel[0]) << 8 | UInt16(pixel[1])
+						let r = UInt8(value >> 11), g = UInt8((value >> 5) & 63), b = UInt8(value & 31)
+						target[1] = r << 3 | r >> 2
+						target[2] = g << 2 | g >> 4
+						target[3] = b << 3 | b >> 2
+						target += 4
+						pixel += 2
+					}
+				}
 			}
-			return
 		}
-		render()
+		changed()
+	}
+
+	private func copyRect(_ rect: Rect, fromX: Int, fromY: Int) throws {
+		guard fromX + rect.w <= width, fromY + rect.h <= height else {
+			throw ProtocolError(text: "Tahta ekran dışında bir alan gönderdi")
+		}
+		let stride = width * 4
+		// Bottom-up when moving down, so a row is read before it is overwritten.
+		let rows = rect.y > fromY ? Array((0..<rect.h).reversed()) : Array(0..<rect.h)
+		pixels.withUnsafeMutableBytes { buffer in
+			guard let base = buffer.baseAddress else { return }
+			for row in rows {
+				memmove(
+					base + (rect.y + row) * stride + rect.x * 4,
+					base + (fromY + row) * stride + fromX * 4,
+					rect.w * 4
+				)
+			}
+		}
+		changed()
+	}
+
+	/// Draws at most about 15 times a second, always ending with the newest state.
+	private func changed() {
+		guard !dirty else { return }
+		dirty = true
+		queue.asyncAfter(deadline: max(.now(), lastDraw + .milliseconds(66))) { [weak self] in self?.render() }
 	}
 
 	private func render() {
-		guard width > 0, height > 0, pixels.count == width * height else { return }
-		lastRender = Date()
-		var rgba = [UInt8](repeating: 0, count: width * height * 4)
-		for i in 0..<pixels.count {
-			let p = pixels[i]
-			rgba[i * 4] = UInt8((p >> 16) & 0xff)
-			rgba[i * 4 + 1] = UInt8((p >> 8) & 0xff)
-			rgba[i * 4 + 2] = UInt8(p & 0xff)
-			rgba[i * 4 + 3] = 0xff
-		}
-		guard let provider = CGDataProvider(data: Data(rgba) as CFData),
-			let cg = CGImage(
-				width: width,
-				height: height,
-				bitsPerComponent: 8,
-				bitsPerPixel: 32,
-				bytesPerRow: width * 4,
-				space: CGColorSpaceCreateDeviceRGB(),
-				bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-				provider: provider,
-				decode: nil,
-				shouldInterpolate: false,
-				intent: .defaultIntent
-			)
-		else { return }
-		image = UIImage(cgImage: cg)
-		tick += 1
-	}
-
-	// -----------------------------------------------------------------------
-	// Outgoing RFB
-	// -----------------------------------------------------------------------
-
-	private func sendPixelFormat() {
-		var msg = [UInt8](repeating: 0, count: 20)
-		msg[4] = 32
-		msg[5] = 24
-		msg[6] = 1
-		msg[7] = 1
-		setU16(&msg, 8, 255)
-		setU16(&msg, 10, 255)
-		setU16(&msg, 12, 255)
-		msg[14] = 16
-		msg[15] = 8
-		msg[16] = 0
-		sendRaw(Data(msg))
-	}
-
-	private func sendEncodings() {
-		var msg = [UInt8](repeating: 0, count: 16)
-		msg[0] = 2
-		setU16(&msg, 2, 3)
-		setI32(&msg, 4, 0)
-		setI32(&msg, 8, 1)
-		setI32(&msg, 12, -223)
-		sendRaw(Data(msg))
-	}
-
-	private func request(incremental: Bool) {
-		guard handshake == .ready, width > 0, height > 0 else { return }
-		var msg = [UInt8](repeating: 0, count: 10)
-		msg[0] = 3
-		msg[1] = incremental ? 1 : 0
-		setU16(&msg, 6, width)
-		setU16(&msg, 8, height)
-		sendRaw(Data(msg))
-	}
-
-	private func readReason() -> String? {
-		guard let len = queue.readU32(), let data = queue.take(len) else { return nil }
-		return String(decoding: data, as: UTF8.self)
-	}
-
-	private func send(_ bytes: [UInt8]) {
-		sendRaw(Data(bytes))
-	}
-
-	private func sendRaw(_ data: Data) {
-		task?.send(.data(data)) { _ in }
-	}
-
-	private func finishWithError(_ error: Error?) {
-		if closedByUser || terminated { return }
-		terminated = true
-		phase = .error
-		let code = task?.closeCode.rawValue ?? 0
-		let reason = task?.closeReason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-		if !reason.isEmpty || code != 0 {
-			status = explain(code, reason)
-		} else {
-			status = error?.localizedDescription ?? "Bağlantı kesildi"
-		}
-	}
-
-	private func throwErr(_ message: String) {
-		terminated = true
-		phase = .error
-		status = message
-	}
-
-	private func explain(_ code: Int, _ reason: String) -> String {
-		if code == 1000 || reason == "user" || reason == "browser_closed" { return "Oturum kapandı" }
-		if code == 4404 || reason.contains("offline") { return "Tahta çevrimdışı" }
-		if code == 4409 { return "Bu tahtada zaten açık bir uzak oturum var" }
-		if code == 4401 || code == 4403 { return "Oturum bileti geçersiz" }
-		if reason.contains("wayland") { return "Wayland oturumunda uzak masaüstü desteklenmiyor" }
-		if code == 4500 || reason.contains("refused") || reason.contains("denied") { return "Tahta bağlantıyı reddetti: \(reason)" }
-		return "Bağlantı kesildi: \(reason.isEmpty ? String(code) : reason)"
-	}
-
-	private func setU16(_ bytes: inout [UInt8], _ offset: Int, _ value: Int) {
-		bytes[offset] = UInt8((value >> 8) & 0xff)
-		bytes[offset + 1] = UInt8(value & 0xff)
-	}
-
-	private func setI32(_ bytes: inout [UInt8], _ offset: Int, _ value: Int) {
-		let v = UInt32(bitPattern: Int32(value))
-		bytes[offset] = UInt8((v >> 24) & 0xff)
-		bytes[offset + 1] = UInt8((v >> 16) & 0xff)
-		bytes[offset + 2] = UInt8((v >> 8) & 0xff)
-		bytes[offset + 3] = UInt8(v & 0xff)
+		dirty = false
+		lastDraw = .now()
+		guard live, let provider = CGDataProvider(data: Data(pixels) as CFData) else { return }
+		let format = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+		guard let image = CGImage(
+			width: width,
+			height: height,
+			bitsPerComponent: 8,
+			bitsPerPixel: 32,
+			bytesPerRow: width * 4,
+			space: CGColorSpaceCreateDeviceRGB(),
+			bitmapInfo: CGBitmapInfo(rawValue: format),
+			provider: provider,
+			decode: nil,
+			shouldInterpolate: true,
+			intent: .defaultIntent
+		) else { return }
+		emit(.frame(UIImage(cgImage: image)))
 	}
 }
 
+private func be(_ bytes: ArraySlice<UInt8>, _ offset: Int) -> Int {
+	Int(bytes[bytes.startIndex + offset]) << 8 | Int(bytes[bytes.startIndex + offset + 1])
+}
+
+private func be16(_ value: Int) -> [UInt8] { [UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)] }
+
+private func be32(_ value: Int) -> [UInt8] {
+	[UInt8(value >> 24 & 0xFF), UInt8(value >> 16 & 0xFF), UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)]
+}
+
+/// Received bytes that have not been handled yet.
 private struct ByteQueue {
 	private var bytes: [UInt8] = []
 	private var start = 0
-	private var markPos = 0
+
+	var count: Int { bytes.count - start }
 
 	mutating func append(_ data: Data) {
-		if start > 0, start > 64 * 1024 || start > bytes.count / 2 {
+		if start > 0, start >= bytes.count / 2 {
 			bytes.removeFirst(start)
-			markPos = max(0, markPos - start)
 			start = 0
 		}
 		bytes.append(contentsOf: data)
 	}
 
-	mutating func mark() { markPos = start }
-	mutating func reset() { start = markPos }
+	func peek(_ offset: Int) -> UInt8? { offset < count ? bytes[start + offset] : nil }
 
-	var available: Int { bytes.count - start }
-
-	mutating func readU8() -> Int? {
-		guard available >= 1 else { return nil }
-		defer { start += 1 }
-		return Int(bytes[start])
+	func peek16(at offset: Int) -> Int? {
+		guard count >= offset + 2 else { return nil }
+		return Int(bytes[start + offset]) << 8 | Int(bytes[start + offset + 1])
 	}
 
-	mutating func readU32() -> Int? {
-		guard available >= 4 else { return nil }
-		let value = Int(bytes[start]) << 24 | Int(bytes[start + 1]) << 16 | Int(bytes[start + 2]) << 8 | Int(bytes[start + 3])
-		start += 4
-		return value
+	func peek32(at offset: Int = 0) -> Int? {
+		guard let high = peek16(at: offset), let low = peek16(at: offset + 2) else { return nil }
+		return high << 16 | low
 	}
+
+	mutating func skip(_ n: Int) { start += min(n, count) }
 
 	mutating func take(_ n: Int) -> ArraySlice<UInt8>? {
-		guard n >= 0, available >= n else { return nil }
-		let slice = bytes[start..<start + n]
-		start += n
-		return slice
+		guard count >= n else { return nil }
+		defer { start += n }
+		return bytes[start..<start + n]
 	}
 }

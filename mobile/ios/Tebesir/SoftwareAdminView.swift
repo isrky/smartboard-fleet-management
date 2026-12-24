@@ -18,8 +18,9 @@ struct SoftwareAdminView: View {
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		let data = model.softwareDetail
-		let strip = data?.strip
+		let strip = model.softwareDetail?.strip
+		// Right after switching tabs the old tab's rows are still loaded.
+		let data = model.softwareDetail?.tab == tab ? model.softwareDetail : nil
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
@@ -30,14 +31,18 @@ struct SoftwareAdminView: View {
 				WebStatusStrip(cells: [
 					WebStatusCell(label: "Tahta", value: "\(strip?.total ?? 0)", large: true),
 					WebStatusCell(label: "Güncelleme bekleyen", value: "\(strip?.pending ?? 0)", large: true, tint: p.warning),
-					WebStatusCell(label: "Hedef ETAP altında", value: "—", large: true),
-					WebStatusCell(label: "Politikaya uymayan", value: "—", large: true)
+					WebStatusCell(label: "Hedef ETAP altında", value: "\(strip?.belowTarget ?? 0)", large: true, tint: (strip?.belowTarget ?? 0) > 0 ? p.warning : nil),
+					WebStatusCell(label: "Politikaya uymayan", value: "\(strip?.nonCompliant ?? 0)", large: true, tint: (strip?.nonCompliant ?? 0) > 0 ? p.error : nil)
 				])
 
 				WebTabBar(items: tabs, selection: $tab)
 
 				if data == nil {
-					LoadingBox()
+					if model.loading {
+						LoadingBox()
+					} else {
+						WebLoadError(text: "Yazılım bilgileri yüklenemedi.") { await model.loadSoftware(tab: tab, query: query) }
+					}
 				} else if tab == "updates" {
 					updatesTab(data, p)
 				} else if tab == "versions" {
@@ -54,25 +59,20 @@ struct SoftwareAdminView: View {
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
 		.task(id: "\(tab)-\(query)") {
-			if tab == "inventory" { try? await Task.sleep(for: .milliseconds(300)) }
+			if tab == "inventory", !query.isEmpty {
+				try? await Task.sleep(for: .milliseconds(300))
+				if Task.isCancelled { return }
+			}
 			await model.loadSoftware(tab: tab, query: query)
 		}
 		.refreshable { await model.loadSoftware(tab: tab, query: query) }
-		.sheet(isPresented: $newPolicy) { PolicySheet(policy: nil).environment(model) }
-		.sheet(item: $editPolicy) { policy in PolicySheet(policy: policy).environment(model) }
-		.confirmationDialog(
-			"Politika silinsin mi?",
-			isPresented: Binding(get: { deletePolicy != nil }, set: { if !$0 { deletePolicy = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deletePolicy { Task { await model.deletePolicy(deletePolicy.id) } }
-				deletePolicy = nil
-			}
-			Button("Vazgeç", role: .cancel) { deletePolicy = nil }
-		} message: {
-			Text("“\(deletePolicy?.name ?? "")” silinecek. Tahtalardaki paketler değişmez; yalnızca uyum denetimi durur.")
-		}
+		.sheet(isPresented: $newPolicy) { PolicySheet(policy: nil) }
+		.sheet(item: $editPolicy) { policy in PolicySheet(policy: policy) }
+		.confirmDelete(
+			$deletePolicy,
+			title: { _ in "Politika silinsin mi?" },
+			message: { "“\($0.name)” silinecek. Tahtalardaki paketler değişmez; yalnızca uyum denetimi durur." }
+		) { await model.deletePolicy($0.id) }
 	}
 
 	private func updatesTab(_ data: SoftwareDetail?, _ p: Palette) -> some View {
@@ -96,7 +96,7 @@ struct SoftwareAdminView: View {
 			} else {
 				WebPanel {
 					ForEach(rows) { board in
-						WebTableRow {
+						NavigationLink { DeviceView(deviceId: board.id) } label: { WebTableRow {
 							Circle()
 								.fill(board.status == "online" ? p.success : p.error)
 								.frame(width: 7, height: 7)
@@ -111,7 +111,8 @@ struct SoftwareAdminView: View {
 							}
 							Spacer(minLength: 0)
 							WebBadge(text: "\(board.pending ?? 0)", tone: p.info, mono: true)
-						}
+						} }
+						.buttonStyle(.plain)
 					}
 				}
 			}
@@ -121,25 +122,47 @@ struct SoftwareAdminView: View {
 	private func versionsTab(_ data: SoftwareDetail?, _ p: Palette) -> some View {
 		let rows = data?.versions ?? []
 		return VStack(alignment: .leading, spacing: 12) {
-			versionTable(
-				title: "Okullara göre ETAP sürümleri",
-				rows: rows.filter { $0.version != nil },
-				value: { $0.version },
-				p: p
-			)
-			versionTable(
-				title: "Okullara göre ajan sürümleri",
-				rows: rows.filter { $0.agentVersion != nil },
-				value: { $0.agentVersion },
-				p: p
-			)
+			WebColumns {
+				versionTable(
+					title: "Okullara göre ETAP sürümleri",
+					rows: totals(rows, \.version),
+					p: p
+				)
+				versionTable(
+					title: "Okullara göre ajan sürümleri",
+					rows: totals(rows, \.agentVersion),
+					p: p
+				)
+				.webColumn(1)
+			}
+		}
+	}
+
+	private struct VersionTotal: Identifiable {
+		let school: String
+		let version: String
+		var boards: Int
+		var id: String { "\(school)|\(version)" }
+	}
+
+	/// The server counts boards per ETAP and agent version together; each table shows one of the two.
+	private func totals(_ rows: [SoftwareVersionRow], _ version: KeyPath<SoftwareVersionRow, String?>) -> [VersionTotal] {
+		var out: [String: VersionTotal] = [:]
+		for row in rows {
+			var item = VersionTotal(school: row.schoolName ?? "—", version: row[keyPath: version] ?? "Bilinmiyor", boards: 0)
+			item.boards = (out[item.id]?.boards ?? 0) + (row.boards ?? 0)
+			out[item.id] = item
+		}
+		return out.values.sorted {
+			$0.school == $1.school
+				? $0.version.compare($1.version, options: .numeric) == .orderedDescending
+				: $0.school.localizedCompare($1.school) == .orderedAscending
 		}
 	}
 
 	private func versionTable(
 		title: String,
-		rows: [SoftwareVersionRow],
-		value: @escaping (SoftwareVersionRow) -> String?,
+		rows: [VersionTotal],
 		p: Palette
 	) -> some View {
 		WebSection(title: title) {
@@ -149,10 +172,10 @@ struct SoftwareAdminView: View {
 				VStack(spacing: 0) {
 					ForEach(rows) { row in
 						WebTableRow {
-							WebCell(text: row.schoolName ?? "—", lineLimit: 1)
+							WebCell(text: row.school, lineLimit: 1)
 							Spacer(minLength: 0)
-							WebCell(text: value(row) ?? "—", mono: true, width: 110, alignment: .trailing)
-							WebCell(text: "\(row.boards ?? 0) tahta", mono: true, muted: true, width: 84, alignment: .trailing)
+							WebCell(text: row.version, mono: true, width: 110, alignment: .trailing)
+							WebCell(text: "\(row.boards) tahta", mono: true, muted: true, width: 84, alignment: .trailing)
 						}
 					}
 				}
@@ -232,6 +255,18 @@ struct SoftwareAdminView: View {
 		}
 	}
 
+	private func compliance(_ s: PolicySummary, _ p: Palette) -> some View {
+		let boards = s.boards ?? 0
+		let compliant = s.compliant ?? 0
+		return FlowRow(spacing: 4) {
+			WebBadge(text: "Uyumlu \(compliant)/\(boards)", tone: compliant == boards ? p.success : p.warning)
+			if let n = s.missingRequired, n > 0 { WebBadge(text: "Eksik paket: \(n)", tone: p.error) }
+			if let n = s.forbiddenPresent, n > 0 { WebBadge(text: "Yasak paket: \(n)", tone: p.error) }
+			if let n = s.belowTarget, n > 0 { WebBadge(text: "Hedef sürüm altında: \(n)", tone: p.warning) }
+			if let n = s.etapUnknown, n > 0 { WebBadge(text: "Sürümü bilinmeyen: \(n)") }
+		}
+	}
+
 	private func policiesTab(_ data: SoftwareDetail?, _ p: Palette) -> some View {
 		let rows = data?.policies ?? []
 		return VStack(alignment: .leading, spacing: 8) {
@@ -253,7 +288,7 @@ struct SoftwareAdminView: View {
 						Text("Henüz paket politikası yok")
 							.font(.system(size: 14, weight: .medium))
 							.foregroundStyle(p.baseContent)
-						Text("Politika; tahtalarda bulunması gereken paketleri (ör. eta-register), yasak paketleri ve hedef ETAP sürümünü tanımlar. Uymayan tahtalar burada listelenir ve tek tıkla düzeltilir.")
+						Text("Politika; tahtalarda bulunması gereken paketleri (ör. eta-register), yasak paketleri ve hedef ETAP sürümünü tanımlar. Uymayan tahtaların sayısı burada görünür.")
 							.font(.system(size: 13))
 							.foregroundStyle(p.baseContent.opacity(0.7))
 							.fixedSize(horizontal: false, vertical: true)
@@ -300,6 +335,7 @@ struct SoftwareAdminView: View {
 								}
 								.font(.system(size: 11, design: .monospaced))
 								.foregroundStyle(p.baseContent.opacity(0.7))
+								if let s = policy.summary { compliance(s, p) }
 								if policy.manageable == true {
 									HStack(spacing: 8) {
 										WebButton(label: "Düzenle", icon: "pencil", tone: .ghost) { editPolicy = policy }
@@ -333,11 +369,11 @@ private struct PolicySheet: View {
 		let data = model.softwareDetail
 		WebSheet(
 			title: policy == nil ? "Yeni paket politikası" : "Politikayı düzenle",
-			saveEnabled: !name.isEmpty
+			saveEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty
 				&& !(scope == "school" && schoolId.isEmpty)
 				&& !(scope == "group" && groupId.isEmpty),
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Politika adı") { TextField("ör. MEB temel paketler", text: $name).webInput() }
 			WebField("Kapsam") {
@@ -368,22 +404,12 @@ private struct PolicySheet: View {
 			WebField("Zorunlu paketler") {
 				TextField("Her satıra bir paket", text: $required, axis: .vertical)
 					.lineLimit(3...8)
-					.font(.system(size: 12, design: .monospaced))
-					.padding(8)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(Palette.of(scheme).base100)
-					.clipShape(RoundedRectangle(cornerRadius: 6))
-					.overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.of(scheme).base300, lineWidth: 1))
+					.webTextArea(mono: true)
 			}
 			WebField("Yasak paketler") {
 				TextField("Her satıra bir paket", text: $forbidden, axis: .vertical)
 					.lineLimit(3...8)
-					.font(.system(size: 12, design: .monospaced))
-					.padding(8)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(Palette.of(scheme).base100)
-					.clipShape(RoundedRectangle(cornerRadius: 6))
-					.overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.of(scheme).base300, lineWidth: 1))
+					.webTextArea(mono: true)
 			}
 			Text("Paket adlarını boşluk, virgül veya satır ile ayırın.")
 				.font(.system(size: 11))
@@ -394,7 +420,12 @@ private struct PolicySheet: View {
 			WebToggle(label: "Etkin", checked: $enabled)
 		}
 		.onAppear {
-			guard let policy else { return }
+			guard let policy else {
+				if model.softwareDetail?.canCreateGlobal != true { scope = "school" }
+				let schools = model.softwareDetail?.schools ?? []
+				if schools.count == 1 { schoolId = schools[0].id }
+				return
+			}
 			name = policy.name
 			scope = policy.groupId != nil ? "group" : policy.schoolId != nil ? "school" : "global"
 			schoolId = policy.schoolId ?? ""
@@ -434,28 +465,21 @@ private struct PolicySheet: View {
 		return items
 	}
 
-	private func save() {
-		let req = required
-			.split(whereSeparator: { $0 == "\n" || $0 == "," })
-			.map { $0.trimmingCharacters(in: .whitespaces) }
-			.filter { !$0.isEmpty }
-		let forb = forbidden
-			.split(whereSeparator: { $0 == "\n" || $0 == "," })
-			.map { $0.trimmingCharacters(in: .whitespaces) }
-			.filter { !$0.isEmpty }
+	private func words(_ text: String) -> [String] {
+		text.split { $0.isWhitespace || $0 == "," }.map(String.init)
+	}
+
+	private func save() async {
 		var body: [String: Any] = [
 			"name": name,
 			"scope": scope,
-			"required": req,
-			"forbidden": forb,
+			"required": words(required),
+			"forbidden": words(forbidden),
+			"targetEtapVersion": target,
 			"enabled": enabled
 		]
-		if !target.isEmpty { body["targetEtapVersion"] = target }
 		if scope == "school" { body["schoolId"] = schoolId }
 		if scope == "group" { body["groupId"] = groupId }
-		Task {
-			let ok = await model.savePolicy(policy?.id, body)
-			if ok { dismiss() }
-		}
+		if await model.savePolicy(policy?.id, body) { dismiss() }
 	}
 }

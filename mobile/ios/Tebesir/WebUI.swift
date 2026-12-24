@@ -8,10 +8,13 @@ import UIKit
 struct WebPanel<Content: View>: View {
 	@ViewBuilder let content: Content
 	@Environment(\.colorScheme) private var scheme
+	@Environment(\.fillsColumn) private var fills
 
 	var body: some View {
 		let p = Palette.of(scheme)
 		VStack(spacing: 0) { content }
+			.environment(\.fillsColumn, false)
+			.frame(maxHeight: fills ? .infinity : nil, alignment: .top)
 			.background(p.base100)
 			.clipShape(RoundedRectangle(cornerRadius: 8))
 			.overlay(RoundedRectangle(cornerRadius: 8).stroke(p.base300, lineWidth: 1))
@@ -123,12 +126,14 @@ struct WebStatusStrip: View {
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		LazyVGrid(columns: [GridItem(.flexible(), spacing: 0), GridItem(.flexible(), spacing: 0)], spacing: 0) {
-			ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
+		EqualGrid(columns: columns) {
+			ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
 				VStack(alignment: .leading, spacing: 2) {
 					Text(cell.label)
 						.font(.system(size: 12))
 						.foregroundStyle(p.baseContent.opacity(0.7))
+						.lineLimit(1)
+						.minimumScaleFactor(0.8)
 					HStack(spacing: 6) {
 						if cell.dot {
 							Circle()
@@ -151,12 +156,16 @@ struct WebStatusStrip: View {
 				.padding(.horizontal, 12)
 				.padding(.vertical, 8)
 				.overlay(alignment: .bottom) { Rectangle().fill(p.base300).frame(height: 1) }
-				.overlay(alignment: .trailing) {
-					if index % 2 == 0 { Rectangle().fill(p.base300).frame(width: 1) }
-				}
+				.overlay(alignment: .trailing) { Rectangle().fill(p.base300).frame(width: 1) }
 			}
 		}
 		.overlay(Rectangle().stroke(p.base300, lineWidth: 1))
+	}
+
+	/// Two columns on a phone, all in one row when the labels fit.
+	private func columns(_ width: CGFloat) -> Int {
+		if width < 480 { return 2 }
+		return width / CGFloat(cells.count) >= 132 ? cells.count : 3
 	}
 }
 
@@ -219,6 +228,8 @@ struct WebToggle: View {
 	let label: String
 	@Binding var checked: Bool
 	var enabled = true
+	/// Spoken name when the visible label is empty.
+	var name: String?
 	@Environment(\.colorScheme) private var scheme
 
 	var body: some View {
@@ -236,16 +247,21 @@ struct WebToggle: View {
 						.frame(width: 16, height: 16)
 						.padding(.horizontal, 2)
 				}
-				Text(label)
-					.font(.system(size: 13))
-					.foregroundStyle(p.baseContent)
-					.lineLimit(1)
+				if !label.isEmpty {
+					Text(label)
+						.font(.system(size: 13))
+						.foregroundStyle(p.baseContent)
+						.multilineTextAlignment(.leading)
+				}
 			}
+			.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
 		.disabled(!enabled)
 		.opacity(enabled ? 1 : 0.55)
-		.accessibilityLabel(label)
+		.accessibilityLabel(name ?? label)
+		.accessibilityValue(checked ? "Açık" : "Kapalı")
+		.accessibilityAddTraits(.isToggle)
 	}
 }
 
@@ -378,7 +394,7 @@ struct WebGauge: View {
 					.trim(from: 0, to: pct)
 					.stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
 					.rotationEffect(.degrees(-90))
-				Text(value == nil ? "—" : "\(Int((value ?? 0).rounded()))\(unit == "%" ? "%" : "°")")
+				Text(value == nil ? "—" : MetricChart.text((value ?? 0).rounded(), unit == "%" ? "%" : "°"))
 					.font(.system(size: 10, weight: .medium, design: .monospaced))
 					.foregroundStyle(color)
 			}
@@ -387,7 +403,7 @@ struct WebGauge: View {
 				Text(label)
 					.font(.system(size: 12))
 					.foregroundStyle(p.baseContent.opacity(0.7))
-				Text(value == nil ? "—" : String(format: "%.1f", value ?? 0) + unit)
+				Text(value == nil ? "—" : MetricChart.text(value ?? 0, unit))
 					.font(.system(size: 14, weight: high ? .semibold : .regular, design: .monospaced))
 					.foregroundStyle(color)
 					.lineLimit(1)
@@ -415,8 +431,8 @@ struct WebKVRows: View {
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		VStack(spacing: 0) {
-			ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+		EqualGrid(columns: { $0 >= 560 ? 2 : 1 }) {
+			ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
 				HStack(alignment: .top, spacing: 8) {
 					Text(row.0)
 						.font(.system(size: 13))
@@ -430,13 +446,12 @@ struct WebKVRows: View {
 				}
 				.padding(.horizontal, 12)
 				.padding(.vertical, 6)
-				.overlay(alignment: .bottom) {
-					if index < rows.count - 1 {
-						Rectangle().fill(p.base300).frame(height: 1)
-					}
-				}
+				.frame(maxHeight: .infinity, alignment: .top)
+				// Just below the cell, so the line under the last row is clipped away.
+				.overlay(alignment: .bottom) { Rectangle().fill(p.base300).frame(height: 1).offset(y: 1) }
 			}
 		}
+		.clipped()
 	}
 }
 
@@ -547,6 +562,7 @@ struct WebSearchField: View {
 
 struct WebInputStyle: ViewModifier {
 	var mono = false
+	var grows = false
 	@Environment(\.colorScheme) private var scheme
 
 	func body(content: Content) -> some View {
@@ -555,7 +571,8 @@ struct WebInputStyle: ViewModifier {
 			.font(.system(size: 13, design: mono ? .monospaced : .default))
 			.foregroundStyle(p.baseContent)
 			.padding(.horizontal, 8)
-			.frame(height: 32)
+			.padding(.vertical, grows ? 7 : 0)
+			.frame(minHeight: 32, maxHeight: grows ? nil : 32)
 			.background(p.base100)
 			.clipShape(RoundedRectangle(cornerRadius: 6))
 			.overlay(RoundedRectangle(cornerRadius: 6).stroke(p.base300, lineWidth: 1))
@@ -564,6 +581,9 @@ struct WebInputStyle: ViewModifier {
 
 extension View {
 	func webInput(mono: Bool = false) -> some View { modifier(WebInputStyle(mono: mono)) }
+
+	/// Same look as `webInput`, but grows with its text.
+	func webTextArea(mono: Bool = false) -> some View { modifier(WebInputStyle(mono: mono, grows: true)) }
 
 	@ViewBuilder
 	func webFullWidth(_ enabled: Bool) -> some View {
@@ -612,6 +632,8 @@ struct WebTableRow<Content: View>: View {
 			.padding(.vertical, 8)
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.overlay(alignment: .bottom) { Rectangle().fill(p.base300).frame(height: 1) }
+			// Taps on the empty part of a row belong to that row, not to a neighbour.
+			.contentShape(Rectangle())
 	}
 }
 
@@ -747,9 +769,12 @@ struct WebSheet<Content: View>: View {
 	var saveEnabled: Bool
 	var cancelLabel: String
 	let onCancel: () -> Void
-	var onSave: (() -> Void)?
+	/// Runs once per tap; the button stays disabled until it returns.
+	var onSave: (() async -> Void)?
 	@ViewBuilder let content: Content
+	@State private var saving = false
 	@Environment(\.colorScheme) private var scheme
+	@Environment(AppModel.self) private var model
 
 	init(
 		title: String,
@@ -758,7 +783,7 @@ struct WebSheet<Content: View>: View {
 		saveEnabled: Bool = true,
 		cancelLabel: String = "Vazgeç",
 		onCancel: @escaping () -> Void,
-		onSave: (() -> Void)? = nil,
+		onSave: (() async -> Void)? = nil,
 		@ViewBuilder content: () -> Content
 	) {
 		self.title = title
@@ -793,14 +818,28 @@ struct WebSheet<Content: View>: View {
 			.overlay(alignment: .bottom) { Rectangle().fill(p.base300).frame(height: 1) }
 
 			ScrollView {
-				VStack(alignment: .leading, spacing: 12) { content }
-					.padding(12)
+				VStack(alignment: .leading, spacing: 12) {
+					// The page behind the sheet cannot show an alert, so the error appears here.
+					if let error = model.error {
+						WebAlert(text: error, tone: p.error, icon: "xmark.circle")
+					}
+					content
+				}
+				.padding(12)
 			}
+			.scrollDismissesKeyboard(.interactively)
 
 			if let saveLabel {
 				HStack(spacing: 8) {
 					Spacer(minLength: 0)
-					WebButton(label: saveLabel, tone: .primary, enabled: saveEnabled) { onSave?() }
+					WebButton(label: saveLabel, tone: .primary, enabled: saveEnabled && !saving) {
+						guard let onSave else { return }
+						saving = true
+						Task {
+							await onSave()
+							saving = false
+						}
+					}
 				}
 				.padding(.horizontal, 12)
 				.padding(.vertical, 8)
@@ -808,6 +847,14 @@ struct WebSheet<Content: View>: View {
 			}
 		}
 		.background(p.base100.ignoresSafeArea())
+		.onAppear {
+			model.clearError()
+			model.openSheets += 1
+		}
+		.onDisappear {
+			model.openSheets = max(0, model.openSheets - 1)
+			model.clearError()
+		}
 	}
 }
 
@@ -859,14 +906,21 @@ struct FlowRow<Content: View>: View {
 struct FlowLayout: Layout {
 	var spacing: CGFloat = 8
 
+	/// Natural size, but never wider than the row: long text wraps instead of running off the screen.
+	private func fit(_ sub: LayoutSubview, _ limit: ProposedViewSize) -> CGSize {
+		let size = sub.sizeThatFits(.unspecified)
+		return size.width > (limit.width ?? .infinity) ? sub.sizeThatFits(limit) : size
+	}
+
 	func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
 		let maxWidth = proposal.width ?? .infinity
+		let limit = ProposedViewSize(width: maxWidth, height: nil)
 		var x: CGFloat = 0
 		var y: CGFloat = 0
 		var rowHeight: CGFloat = 0
 		var widest: CGFloat = 0
 		for sub in subviews {
-			let size = sub.sizeThatFits(.unspecified)
+			let size = fit(sub, limit)
 			if x > 0, x + size.width > maxWidth {
 				widest = max(widest, x - spacing)
 				x = 0
@@ -884,8 +938,9 @@ struct FlowLayout: Layout {
 		var x = bounds.minX
 		var y = bounds.minY
 		var rowHeight: CGFloat = 0
+		let limit = ProposedViewSize(width: bounds.width, height: nil)
 		for sub in subviews {
-			let size = sub.sizeThatFits(.unspecified)
+			let size = fit(sub, limit)
 			if x > bounds.minX, x + size.width > bounds.maxX {
 				x = bounds.minX
 				y += rowHeight + spacing
@@ -910,4 +965,152 @@ struct RoundedCornerShape: Shape {
 			).cgPath
 		)
 	}
+}
+
+/// A page that could not be loaded, with a way to try again.
+struct WebLoadError: View {
+	let text: String
+	let retry: () async -> Void
+	@Environment(\.colorScheme) private var scheme
+
+	var body: some View {
+		VStack(spacing: 10) {
+			Text(text)
+				.font(.system(size: 13))
+				.foregroundStyle(Palette.of(scheme).baseContent.opacity(0.7))
+				.multilineTextAlignment(.center)
+			WebButton(label: "Tekrar dene", icon: "arrow.clockwise") { Task { await retry() } }
+		}
+		.frame(maxWidth: .infinity)
+		.padding(.vertical, 24)
+		.padding(.horizontal, 16)
+	}
+}
+
+/// Calendar day ("yyyy-MM-dd") or time of day ("HH:mm") kept as the server writes it.
+struct WebDateField: View {
+	enum Mode { case day, time }
+
+	let label: String
+	@Binding var value: String
+	var mode = Mode.day
+	/// Whether the value may be left empty.
+	var clearable = true
+	/// Used when an empty field is filled in.
+	var initial: String?
+	@Environment(\.colorScheme) private var scheme
+
+	private var format: DateFormatter { mode == .day ? Format.day : Format.time }
+
+	var body: some View {
+		let p = Palette.of(scheme)
+		HStack(spacing: 6) {
+			if let date = format.date(from: value) {
+				DatePicker(
+					label,
+					selection: Binding(get: { date }, set: { value = format.string(from: $0) }),
+					displayedComponents: mode == .day ? .date : .hourAndMinute
+				)
+				.labelsHidden()
+				.environment(\.locale, Locale(identifier: "tr_TR"))
+				if clearable {
+					WebIconButton(icon: "xmark", label: "\(label): temizle") { value = "" }
+				}
+			} else {
+				Button {
+					value = initial ?? format.string(from: Date())
+				} label: {
+					HStack(spacing: 6) {
+						Image(systemName: mode == .day ? "calendar" : "clock").font(.system(size: 13))
+						Text(mode == .day ? "Tarih seçin" : "Yok").font(.system(size: 13))
+					}
+					.padding(.horizontal, 10)
+					.frame(height: 32)
+					.foregroundStyle(p.baseContent.opacity(0.7))
+					.background(p.base100)
+					.clipShape(RoundedRectangle(cornerRadius: 6))
+					.overlay(RoundedRectangle(cornerRadius: 6).stroke(p.base300, lineWidth: 1))
+				}
+				.buttonStyle(.plain)
+				.accessibilityLabel(label)
+			}
+		}
+	}
+}
+
+/// Reports a screen as visible, so live events refresh only what is on screen.
+private struct LiveScreenModifier: ViewModifier {
+	let screen: LiveScreen
+	@Environment(AppModel.self) private var model
+
+	func body(content: Content) -> some View {
+		content
+			.onAppear { model.screenAppeared(screen) }
+			.onDisappear { model.screenDisappeared(screen) }
+	}
+}
+
+/// Error alert and short confirmations, once for the whole app.
+private struct MessagesModifier: ViewModifier {
+	@Environment(AppModel.self) private var model
+	@Environment(\.colorScheme) private var scheme
+
+	func body(content: Content) -> some View {
+		let p = Palette.of(scheme)
+		content
+			.alert(
+				"Hata",
+				isPresented: Binding(
+					get: { model.error != nil && model.me != nil && model.openSheets == 0 },
+					set: { if !$0 { model.clearError() } }
+				)
+			) {
+				Button("Tamam") { model.clearError() }
+			} message: {
+				Text(model.error ?? "")
+			}
+			.overlay(alignment: .bottom) {
+				if let notice = model.notice {
+					Text(notice)
+						.font(.system(size: 13, weight: .medium))
+						.foregroundStyle(p.base100)
+						.padding(.horizontal, 14)
+						.padding(.vertical, 9)
+						.background(p.baseContent.opacity(0.92))
+						.clipShape(RoundedRectangle(cornerRadius: 8))
+						.padding(.horizontal, 24)
+						.padding(.bottom, 64)
+						.transition(.opacity)
+						.allowsHitTesting(false)
+						.accessibilityAddTraits(.updatesFrequently)
+				}
+			}
+			.animation(.easeInOut(duration: 0.2), value: model.notice)
+	}
+}
+
+extension View {
+	/// "Are you sure?" for the record in `item`; the record is captured, so closing the dialog cannot
+	/// turn the confirmed action into a no-op.
+	func confirmDelete<Item>(
+		_ item: Binding<Item?>,
+		title: @escaping (Item) -> String,
+		message: @escaping (Item) -> String,
+		action: @escaping (Item) async -> Void
+	) -> some View {
+		confirmationDialog(
+			item.wrappedValue.map(title) ?? "",
+			isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
+			titleVisibility: .visible,
+			presenting: item.wrappedValue
+		) { value in
+			Button("Sil", role: .destructive) { Task { await action(value) } }
+			Button("Vazgeç", role: .cancel) {}
+		} message: { value in
+			Text(message(value))
+		}
+	}
+
+	func liveScreen(_ screen: LiveScreen) -> some View { modifier(LiveScreenModifier(screen: screen)) }
+	func appMessages() -> some View { modifier(MessagesModifier()) }
 }

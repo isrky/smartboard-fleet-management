@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 import UIKit
 
@@ -12,7 +11,20 @@ private let termAnsi: [Color] = [
 	Color(hex: 0x6EA6D9), Color(hex: 0xC18CCB), Color(hex: 0x62C0C8), Color(hex: 0xF7F7EF)
 ]
 
-/// Owns the PTY ticket + WebSocket and mirrors the client state so SwiftUI can observe one object.
+/// The grid is laid out in cells of this font.
+private enum TermFont {
+	static let size: CGFloat = 12.5
+	static let cell: CGSize = {
+		let font = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+		return CGSize(width: ("M" as NSString).size(withAttributes: [.font: font]).width, height: ceil(font.lineHeight))
+	}()
+
+	static func grid(_ size: CGSize) -> (cols: Int, rows: Int) {
+		(min(max(Int(size.width / cell.width), 20), 200), min(max(Int(size.height / cell.height), 10), 120))
+	}
+}
+
+/// Fetches the tunnel ticket and follows one `TerminalClient`.
 @MainActor
 final class TerminalController: ObservableObject {
 	enum Phase: Equatable {
@@ -26,99 +38,83 @@ final class TerminalController: ObservableObject {
 
 	@Published private(set) var phase: Phase = .idle
 	@Published private(set) var status: String?
+	/// Kept after the end, so the last output can still be read.
 	@Published private(set) var snapshot: TerminalSnapshot?
-	@Published private(set) var scrollback = 0
-	@Published private(set) var scrolled = 0
 
 	private var client: TerminalClient?
-	private var bag = Set<AnyCancellable>()
+	private var grid = (cols: 80, rows: 24)
+	/// Counts sessions: a ticket or event of an earlier one is ignored.
+	private var run = 0
 
-	func start(deviceId: String, model: AppModel, cols: Int, rows: Int) async {
-		stop()
+	func start(deviceId: String, model: AppModel) async {
+		close()
+		let current = run
 		phase = .starting
 		status = nil
 		snapshot = nil
-		scrollback = 0
-		scrolled = 0
 
-		guard let ticket = await model.remoteTicket(deviceId: deviceId, terminal: true, cols: cols, rows: rows) else {
+		let ticket = await model.remoteTicket(deviceId: deviceId, terminal: true, cols: grid.cols, rows: grid.rows)
+		// The page was left, or the session stopped, while the ticket was on its way.
+		guard current == run else { return }
+		guard let url = ticket?.url.flatMap(URL.init(string:)) else {
 			phase = .error
 			status = model.error ?? "Terminal açılamadı."
+			model.clearError()
 			return
 		}
-		guard let raw = ticket.url, let url = URL(string: raw) else {
-			phase = .error
-			status = "Tünel adresi alınamadı"
-			return
+		phase = .connecting
+		let client = TerminalClient(cols: grid.cols, rows: grid.rows) { [weak self] event in
+			MainActor.assumeIsolated {
+				guard let self, self.run == current else { return }
+				self.handle(event)
+			}
 		}
-		let client = TerminalClient(url: url, cols: cols, rows: rows)
 		self.client = client
-		bind(client)
-		client.connect()
+		client.connect(url)
 	}
 
 	func stop() {
+		guard isActive else { return }
+		close()
+		phase = .ended
+		status = TunnelEnd.user.text
+	}
+
+	private func close() {
+		run += 1
 		client?.close()
 		client = nil
-		bag.removeAll()
-		phase = .ended
-		status = "Oturum kapandı"
-		snapshot = nil
-		scrollback = 0
-		scrolled = 0
 	}
 
 	var isActive: Bool {
 		phase == .starting || phase == .connecting || phase == .connected
 	}
 
-	func send(text: String) {
-		guard let client, !text.isEmpty else { return }
-		scrolled = 0
-		client.send(text: text)
+	func fit(_ size: CGSize) {
+		guard size.width > 0, size.height > 0 else { return }
+		grid = TermFont.grid(size)
+		client?.resize(cols: grid.cols, rows: grid.rows)
 	}
 
-	func scroll(by rows: Int) {
-		guard let client else { return }
-		client.scroll(by: rows)
-		scrolled = min(max(scrolled + rows, 0), scrollback)
-	}
+	func type(_ text: String) { client?.send(text) }
+	func paste(_ text: String) { client?.paste(text) }
+	func key(_ key: RemoteKey) { client?.press(key) }
+	func control(_ char: Character) { client?.control(char) }
+	func scroll(by lines: Int) { client?.scroll(by: lines) }
+	func jumpToBottom() { client?.scrollToBottom() }
 
-	func jumpToBottom() {
-		client?.scrollToBottom()
-		scrolled = 0
-	}
-
-	private func bind(_ client: TerminalClient) {
-		client.$phase.sink { [weak self] value in
-			Task { @MainActor in
-				guard let self else { return }
-				switch value {
-				case .connecting: self.phase = .connecting
-				case .connected:
-					self.phase = .connected
-					self.status = nil
-				case .ended: self.phase = .ended
-				case .error: self.phase = .error
-				}
-			}
+	private func handle(_ event: TerminalClient.Event) {
+		switch event {
+		case .connected:
+			phase = .connected
+			status = nil
+		case .screen(let value):
+			snapshot = value
+		case .ended(let end):
+			close()
+			phase = end.failed ? .error : .ended
+			status = end.text
 		}
-		.store(in: &bag)
-
-		client.$status.sink { [weak self] value in
-			Task { @MainActor in self?.status = value }
-		}
-		.store(in: &bag)
-
-		client.$snapshot.sink { [weak self] value in
-			Task { @MainActor in self?.snapshot = value }
-		}
-		.store(in: &bag)
-
-		client.$scrollback.sink { [weak self] value in
-			Task { @MainActor in self?.scrollback = value }
-		}
-		.store(in: &bag)
 	}
 }
 
@@ -135,8 +131,8 @@ struct NativeTerminalView: View {
 	@StateObject private var session = TerminalController()
 	@State private var fullscreen = false
 	@State private var didAutoStart = false
-	@State private var typed = ""
-	@FocusState private var typing: Bool
+	@State private var typing = false
+	@State private var pageSize = CGSize.zero
 
 	var body: some View {
 		let p = Palette.of(scheme)
@@ -175,18 +171,16 @@ struct NativeTerminalView: View {
 		.task {
 			guard autoStart, !didAutoStart, online, canTerminal, hasPty, session.phase == .idle else { return }
 			didAutoStart = true
-			let size = gridSize
-			await session.start(deviceId: deviceId, model: model, cols: size.0, rows: size.1)
+			await session.start(deviceId: deviceId, model: model)
 		}
-		.onDisappear { session.stop() }
-	}
-
-	private var gridSize: (Int, Int) {
-		let width = UIScreen.main.bounds.width - 40
-		let height = max(256, UIScreen.main.bounds.height * 0.65) - 24
-		let cols = min(max(Int(width / 8.0), 20), 200)
-		let rows = min(max(Int(height / 16.0), 10), 120)
-		return (cols, rows)
+		.onChange(of: session.isActive) { _, active in
+			if !active { typing = false }
+		}
+		.onChange(of: fullscreen) { _, full in if !full { session.fit(pageSize) } }
+		.onDisappear {
+			// Full screen covers this view, but the session goes on.
+			if !fullscreen { session.stop() }
+		}
 	}
 
 	private func toolbar(_ p: Palette) -> some View {
@@ -196,6 +190,7 @@ struct NativeTerminalView: View {
 
 			if session.isActive {
 				WebButton(label: "Tam ekran", icon: "arrow.up.left.and.arrow.down.right") {
+					typing = false
 					fullscreen = true
 				}
 				WebButton(label: "Bağlantıyı kes", icon: "bolt.slash") {
@@ -208,8 +203,7 @@ struct NativeTerminalView: View {
 					tone: .primary,
 					enabled: online
 				) {
-					let size = gridSize
-					Task { await session.start(deviceId: deviceId, model: model, cols: size.0, rows: size.1) }
+					Task { await session.start(deviceId: deviceId, model: model) }
 				}
 			}
 		}
@@ -255,92 +249,100 @@ struct NativeTerminalView: View {
 		}
 	}
 
-	@ViewBuilder
 	private func terminalFrame(_ p: Palette) -> some View {
-		let height = max(256, UIScreen.main.bounds.height * 0.65)
-		VStack(spacing: 0) {
+		ZStack {
 			if let snapshot = session.snapshot {
-				TerminalSurface(snapshot: snapshot) { rows in
-					session.scroll(by: rows)
-				}
-				.frame(height: height)
-				.overlay {
-					TextField("", text: $typed)
-						.focused($typing)
-						.textInputAutocapitalization(.never)
-						.autocorrectionDisabled()
-						.opacity(0.01)
-						.frame(width: 1, height: 1)
-						.onChange(of: typed) { old, new in
-							if new.hasPrefix(old), new.count > old.count {
-								session.send(text: String(new.dropFirst(old.count)))
-								if new.count > 80 { typed = "" }
-							} else if old.hasPrefix(new), new.count < old.count {
-								session.send(text: String(repeating: "\u{7f}", count: old.count - new.count))
-								typed = new
-							} else {
-								typed = new
-							}
-						}
-				}
-				.simultaneousGesture(TapGesture().onEnded { typing = true })
+				surface(snapshot, keys: !fullscreen)
 			} else {
-				ZStack {
-					p.neutral
-					Text(
-						session.phase == .idle
-							? (online ? "Tahtada SSH gibi bir root kabuğu açar. Öğretmene bildirim gösterilmez." : "Tahta çevrimdışı. Tahta açılıp ağa bağlandığında yeniden deneyin.")
-							: "Bağlanıyor…"
-					)
-					.font(.system(size: 13))
-					.multilineTextAlignment(.center)
-					.foregroundStyle(termDefaultFg.opacity(0.8))
-					.padding(20)
-				}
-				.frame(height: height)
+				Text(
+					session.phase == .starting || session.phase == .connecting || session.phase == .connected
+						? "Bağlanıyor…"
+						: online
+							? "Tahtada SSH gibi bir root kabuğu açar. Öğretmene bildirim gösterilmez."
+							: "Tahta çevrimdışı. Tahta açılıp ağa bağlandığında yeniden deneyin."
+				)
+				.font(.system(size: 13))
+				.multilineTextAlignment(.center)
+				.foregroundStyle(termDefaultFg.opacity(0.8))
+				.padding(20)
 			}
 		}
+		.frame(maxWidth: .infinity)
+		.containerRelativeFrame(.vertical) { height, _ in max(256, height * 0.65) }
+		.background { sizeReader { pageSize = $0; if !fullscreen { session.fit($0) } } }
 		.padding(8)
-		.background(p.neutral)
+		.background(termDefaultBg)
 		.clipShape(RoundedRectangle(cornerRadius: 8))
 		.overlay(RoundedRectangle(cornerRadius: 8).stroke(p.base300, lineWidth: 1))
-		.overlay(alignment: .topTrailing) {
-			if session.scrolled > 0 {
-				Button {
-					session.jumpToBottom()
-				} label: {
-					Text("En alta dön")
-						.font(.system(size: 11, weight: .medium))
-						.padding(.horizontal, 8)
-						.padding(.vertical, 4)
-						.background(p.primary)
-						.foregroundStyle(p.primaryContent)
-						.clipShape(RoundedRectangle(cornerRadius: 4))
-				}
-				.buttonStyle(.plain)
-				.padding(8)
-			}
+	}
+
+	private func sizeReader(_ action: @escaping (CGSize) -> Void) -> some View {
+		GeometryReader { geo in
+			Color.clear
+				.onAppear { action(geo.size) }
+				.onChange(of: geo.size) { _, size in action(size) }
 		}
 	}
 
-	private var fullscreenView: some View {
-		ZStack(alignment: .topTrailing) {
-			termDefaultBg.ignoresSafeArea()
-			if let snapshot = session.snapshot {
-				TerminalSurface(snapshot: snapshot) { rows in
-					session.scroll(by: rows)
+	private func surface(_ snapshot: TerminalSnapshot, keys: Bool) -> some View {
+		let p = Palette.of(scheme)
+		return TerminalSurface(snapshot: snapshot) { session.scroll(by: $0) }
+			.contentShape(Rectangle())
+			.onTapGesture { if session.isActive { typing = true } }
+			.background {
+				// Only one of the page and the full-screen cover may own the keyboard.
+				if keys {
+					KeyInput(
+						active: $typing,
+						onText: { session.type($0) },
+						onKey: { session.key($0) },
+						onControl: { session.control($0) },
+						onPaste: { session.paste($0) }
+					)
 				}
-				.frame(maxWidth: .infinity, maxHeight: .infinity)
-				.padding(4)
 			}
-			Button {
-				fullscreen = false
-			} label: {
-				Image(systemName: "xmark")
-					.foregroundStyle(.white)
-					.padding(12)
+			.overlay(alignment: .bottomTrailing) {
+				if snapshot.offset > 0 {
+					Button { session.jumpToBottom() } label: {
+						Text("En alta dön")
+							.font(.system(size: 11, weight: .medium))
+							.padding(.horizontal, 8)
+							.padding(.vertical, 4)
+							.background(p.primary)
+							.foregroundStyle(p.primaryContent)
+							.clipShape(RoundedRectangle(cornerRadius: 4))
+					}
+					.buttonStyle(.plain)
+					.padding(8)
+				}
 			}
+	}
+
+	private var fullscreenView: some View {
+		VStack(spacing: 0) {
+			HStack {
+				Text(session.isActive ? deviceName : session.status ?? "Oturum kapandı")
+					.font(.system(size: 13, weight: .medium))
+					.foregroundStyle(termDefaultFg)
+					.lineLimit(1)
+				Spacer(minLength: 8)
+				Button {
+					typing = false
+					fullscreen = false
+				} label: {
+					Image(systemName: "xmark").foregroundStyle(.white).padding(10)
+				}
+				.accessibilityLabel("Tam ekrandan çık")
+			}
+			.padding(.horizontal, 8)
+			ZStack {
+				Color.clear
+				if let snapshot = session.snapshot { surface(snapshot, keys: true) }
+			}
+			.background { sizeReader { session.fit($0) } }
+			.padding(4)
 		}
+		.background(termDefaultBg.ignoresSafeArea())
 	}
 }
 
@@ -348,96 +350,68 @@ private struct TerminalSurface: View {
 	let snapshot: TerminalSnapshot
 	let onScroll: (Int) -> Void
 
-	@State private var dragApplied = 0
-	@State private var lastCellHeight: CGFloat = 16
+	@State private var dragged = 0
 
 	var body: some View {
-		GeometryReader { geo in
-			let cols = max(snapshot.cols, 1)
-			let rows = max(snapshot.rows, 1)
-			let cellW = geo.size.width / CGFloat(cols)
-			let cellH = geo.size.height / CGFloat(rows)
-			Canvas { context, _ in
-				draw(context: &context, size: geo.size, cellW: cellW, cellH: cellH)
-			}
-			.onAppear { lastCellHeight = max(cellH, 1) }
-			.onChange(of: cellH) { _, value in lastCellHeight = max(value, 1) }
+		Canvas { context, _ in draw(&context) }
 			.gesture(
-				DragGesture(minimumDistance: 2)
+				DragGesture(minimumDistance: 8)
 					.onChanged { value in
-						let rowsDragged = Int((-value.translation.height / lastCellHeight).rounded())
-						if rowsDragged != dragApplied {
-							onScroll(rowsDragged - dragApplied)
-							dragApplied = rowsDragged
+						// Pulling the text down shows older lines.
+						let lines = Int((value.translation.height / TermFont.cell.height).rounded())
+						if lines != dragged {
+							onScroll(lines - dragged)
+							dragged = lines
 						}
 					}
-					.onEnded { _ in dragApplied = 0 }
+					.onEnded { _ in dragged = 0 }
 			)
-		}
-		.background(termDefaultBg)
-		.clipShape(RoundedRectangle(cornerRadius: 4))
+			.accessibilityElement()
+			.accessibilityLabel("Terminal")
+			.accessibilityValue(
+				snapshot.lines
+					.map { $0.map(\.char).joined().trimmingCharacters(in: .whitespaces) }
+					.filter { !$0.isEmpty }
+					.joined(separator: "\n")
+			)
 	}
 
-	private func draw(context: inout GraphicsContext, size: CGSize, cellW: CGFloat, cellH: CGFloat) {
-		context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(termDefaultBg))
-		let fontSize = min(cellW / 0.62, cellH * 0.94)
-		for row in 0..<snapshot.rows {
-			guard row < snapshot.lines.count else { continue }
-			let line = snapshot.lines[row]
+	private func draw(_ context: inout GraphicsContext) {
+		let cell = TermFont.cell
+		for (row, line) in snapshot.lines.enumerated() {
+			let y = CGFloat(row) * cell.height
+			let count = min(line.count, snapshot.cols)
 			var x = 0
-			while x < snapshot.cols {
-				let cell = x < line.count ? line[x] : TermCell()
-				let key = styleKey(cell)
+			while x < count {
+				let first = line[x]
 				var end = x + 1
-				while end < snapshot.cols {
-					let other = end < line.count ? line[end] : TermCell()
-					if styleKey(other) != key { break }
-					end += 1
+				// Characters from another font may be wider, so each is placed on its own.
+				if plain(first) {
+					while end < count, plain(line[end]), sameStyle(line[end], first) { end += 1 }
 				}
-				let run = (x..<end).map { index in
-					index < line.count ? line[index].char : " "
-				}.joined()
-				let style = termStyle(cell)
-				if style.bg != termDefaultBg {
-					context.fill(
-						Path(CGRect(x: CGFloat(x) * cellW, y: CGFloat(row) * cellH, width: CGFloat(end - x) * cellW, height: cellH)),
-						with: .color(style.bg)
-					)
-				}
-				if cell.cursor {
-					context.fill(
-						Path(CGRect(x: CGFloat(x) * cellW, y: CGFloat(row) * cellH, width: cellW, height: cellH)),
-						with: .color(Color(hex: 0x74CCA9).opacity(0.28))
-					)
-				}
-				let resolved = context.resolve(
-					Text(run)
-						.font(.system(size: fontSize, weight: cell.bold ? .bold : .regular, design: .monospaced))
+				let style = termStyle(first)
+				let box = CGRect(x: CGFloat(x) * cell.width, y: y, width: CGFloat(end - x) * cell.width, height: cell.height)
+				if style.bg != termDefaultBg { context.fill(Path(box), with: .color(style.bg)) }
+				if first.cursor { context.fill(Path(box), with: .color(Color(hex: 0x74CCA9).opacity(0.45))) }
+				let run = line[x..<end].map(\.char).joined()
+				if first.underline || run.contains(where: { $0 != " " }) {
+					let text = Text(run)
+						.font(.system(size: TermFont.size, weight: first.bold ? .bold : .regular, design: .monospaced))
 						.foregroundStyle(style.fg)
-				)
-				context.draw(resolved, at: CGPoint(x: CGFloat(x) * cellW, y: CGFloat(row) * cellH), anchor: .topLeading)
-				if cell.underline {
-					var path = Path()
-					let y = CGFloat(row + 1) * cellH - 1
-					path.move(to: CGPoint(x: CGFloat(x) * cellW, y: y))
-					path.addLine(to: CGPoint(x: CGFloat(end) * cellW, y: y))
-					context.stroke(path, with: .color(style.fg), lineWidth: 1)
-				}
-				if cell.cursor {
-					context.stroke(
-						Path(CGRect(x: CGFloat(x) * cellW, y: CGFloat(row) * cellH, width: cellW, height: cellH)),
-						with: .color(Color(hex: 0x74CCA9)),
-						lineWidth: 1.4
-					)
+						.underline(first.underline)
+					context.draw(text, at: box.origin, anchor: .topLeading)
 				}
 				x = end
 			}
 		}
 	}
 
-	private func styleKey(_ cell: TermCell) -> Int {
-		cell.fg * 31 + cell.bg * 17 + (cell.bold ? 7 : 0) + (cell.underline ? 13 : 0)
-			+ (cell.inverse ? 19 : 0) + (cell.cursor ? 23 : 0)
+	private func plain(_ cell: TermCell) -> Bool {
+		!cell.cursor && cell.char.unicodeScalars.allSatisfy { $0.value < 0x250 }
+	}
+
+	private func sameStyle(_ a: TermCell, _ b: TermCell) -> Bool {
+		a.fg == b.fg && a.bg == b.bg && a.bold == b.bold && a.underline == b.underline && a.inverse == b.inverse
 	}
 
 	private func termStyle(_ cell: TermCell) -> (fg: Color, bg: Color) {

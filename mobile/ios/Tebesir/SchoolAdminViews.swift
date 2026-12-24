@@ -29,7 +29,7 @@ struct SchoolsAdminView: View {
 				WebPageHeader(
 					title: "Okullar ve sınıflar",
 					subtitle: "Kapsamınızdaki okullar, sınıfları ve tahtaları",
-					trailing: model.me?.can("manage_users") == true
+					trailing: model.schools?.canCreate == true
 						? AnyView(WebButton(label: "Okul ekle", icon: "plus", tone: .primary) { newSchool = true })
 						: nil
 				)
@@ -64,10 +64,14 @@ struct SchoolsAdminView: View {
 					}
 				}
 
-				if rows.isEmpty {
+				if model.schools == nil {
+					if model.loading {
+						LoadingBox()
+					} else {
+						WebLoadError(text: "Okullar yüklenemedi.") { await model.loadSchools() }
+					}
+				} else if rows.isEmpty {
 					emptyState(q, p)
-				} else if model.loading && all.isEmpty {
-					LoadingBox()
 				} else {
 					WebPanel {
 						ForEach(rows) { school in
@@ -139,10 +143,10 @@ struct SchoolsAdminView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
-		.refreshable { await model.loadMore() }
-		.task { if model.schools == nil { await model.loadMore() } }
-		.sheet(isPresented: $newSchool) { SchoolSheet(school: nil).environment(model) }
-		.sheet(item: $editSchool) { school in SchoolSheet(school: school).environment(model) }
+		.refreshable { await model.loadSchools() }
+		.task { await model.loadSchools() }
+		.sheet(isPresented: $newSchool) { SchoolSheet(school: nil) }
+		.sheet(item: $editSchool) { school in SchoolSheet(school: school) }
 	}
 
 	private func place(_ school: SchoolRow) -> String {
@@ -155,12 +159,12 @@ struct SchoolsAdminView: View {
 				Text("Henüz okul yok")
 					.font(.system(size: 14, weight: .semibold))
 					.foregroundStyle(p.baseContent)
-				Text(model.me?.can("manage_users") == true
+				Text(model.schools?.canCreate == true
 					? "İlk okulu ekleyin; ardından sınıfları tanımlayıp tahtaları kaydedebilirsiniz."
 					: "Kapsamınıza atanmış okul bulunmuyor. İl/ilçe BT yöneticinizden okul yetkisi isteyin.")
 					.font(.system(size: 13))
 					.foregroundStyle(p.baseContent.opacity(0.7))
-				if model.me?.can("manage_users") == true {
+				if model.schools?.canCreate == true {
 					WebButton(label: "Okul ekle", icon: "plus", tone: .primary) { newSchool = true }
 				}
 			} else {
@@ -191,6 +195,8 @@ struct SchoolDetailView: View {
 	@State private var deleteRoom: RoomRow?
 	@State private var deleteGroup: SchoolGroup?
 	@State private var assignOpen = false
+	@State private var deleteSchool: SchoolRow?
+	@Environment(\.dismiss) private var dismiss
 
 	var body: some View {
 		let p = Palette.of(scheme)
@@ -213,115 +219,132 @@ struct SchoolDetailView: View {
 						WebStatusCell(label: "Grup", value: "\((detail.groups ?? []).count)", large: true)
 					])
 
-					WebSection(title: "Okul bilgileri") {
-						WebKVRows(rows: [
-							("Kurum kodu", school.code ?? "—", true),
-							("İlçe / İl", place(school), false),
-							("Adres", school.address ?? "—", false),
-							("İletişim", [school.contactName, school.contactPhone].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "), false)
-						])
-					}
-
-					WebSection(
-						title: "Sınıflar",
-						trailing: detail.canManage == true
-							? AnyView(WebButton(label: "Sınıf ekle", icon: "plus", tone: .ghost) {
-								roomSheet = RoomSheetItem(room: nil)
-							})
-							: nil
-					) {
-						if (detail.rooms ?? []).isEmpty {
-							WebEmpty(text: "Bu okulda henüz sınıf yok.")
-						} else {
-							ForEach(detail.rooms ?? []) { room in
-								WebTableRow {
-									VStack(alignment: .leading, spacing: 2) {
-										Text(room.name)
-											.font(.system(size: 13, weight: .medium))
-											.foregroundStyle(p.baseContent)
-										Text([room.block, room.floor.map { "\($0). kat" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + " · \(boards.filter { $0.roomId == room.id }.count) tahta")
-											.font(.system(size: 11))
-											.foregroundStyle(p.baseContent.opacity(0.65))
-									}
-									Spacer(minLength: 0)
-									if detail.canManage == true {
-										WebIconButton(icon: "pencil", label: "Sınıfı düzenle") { roomSheet = RoomSheetItem(room: room) }
-										WebIconButton(icon: "trash", tone: .danger, label: "Sınıfı sil") { deleteRoom = room }
-									}
-								}
-							}
+					WebColumns(weights: [2, 1], minWidth: 760) {
+						WebSection(title: "Okul bilgileri") {
+							WebKVRows(rows: [
+								("Kurum kodu", school.code ?? "—", true),
+								("İlçe / İl", place(school), false),
+								("Adres", school.address ?? "—", false),
+								("İletişim", contact(school), false)
+							])
 						}
-					}
+						.webColumn(1)
 
-					WebSection(
-						title: "Tahta grupları",
-						trailing: detail.canManage == true
-							? AnyView(WebButton(label: "Grup", icon: "plus", tone: .ghost) {
-								groupSheet = GroupSheetItem(group: nil)
-							})
-							: nil
-					) {
-						if (detail.groups ?? []).isEmpty {
-							WebEmpty(text: "Henüz grup yok. Gruplar; komut, yazılım politikası ve güç takvimi hedefi olarak kullanılır (ör. “Laboratuvarlar”, “Sınav salonları”).")
-						} else {
-							ForEach(detail.groups ?? []) { group in
-								WebTableRow {
-									HStack(spacing: 6) {
-										if let color = group.color, !color.isEmpty {
-											Circle().fill(Color(hexString: color) ?? p.primary).frame(width: 8, height: 8)
-										}
-										Text(group.name)
-											.font(.system(size: 13, weight: .medium))
-											.foregroundStyle(p.baseContent)
-										Text("\((group.members ?? []).count) tahta")
-											.font(.system(size: 11, design: .monospaced))
-											.foregroundStyle(p.baseContent.opacity(0.65))
-									}
-									Spacer(minLength: 0)
-									if detail.canManage == true {
-										WebIconButton(icon: "pencil", label: "Adı ve rengi düzenle") { groupSheet = GroupSheetItem(group: group) }
-										WebIconButton(icon: "trash", tone: .danger, label: "Grubu sil") { deleteGroup = group }
-									}
-								}
-							}
-						}
-					}
-
-					WebSection(
-						title: "Bina görünümü",
-						trailing: detail.canManage == true
-							? AnyView(WebButton(label: "Tahta ata / taşı", icon: "arrow.right.arrow.left", tone: .ghost) {
-								assignOpen = true
-							})
-							: nil
-					) {
-						if boards.isEmpty {
-							WebEmpty(text: "Bu okulda kayıtlı tahta yok.")
-						} else {
-							ForEach(boards) { board in
-								NavigationLink { DeviceView(deviceId: board.id) } label: {
+						WebSection(
+							title: "Sınıflar",
+							trailing: detail.canManage == true
+								? AnyView(WebButton(label: "Sınıf ekle", icon: "plus", tone: .ghost) {
+									roomSheet = RoomSheetItem(room: nil)
+								})
+								: nil
+						) {
+							if (detail.rooms ?? []).isEmpty {
+								WebEmpty(text: "Bu okulda henüz sınıf yok.")
+							} else {
+								ForEach(detail.rooms ?? []) { room in
 									WebTableRow {
-										Circle().fill(board.online ? p.success : p.error).frame(width: 7, height: 7)
 										VStack(alignment: .leading, spacing: 2) {
-											Text(board.name ?? "—")
+											Text(room.name)
 												.font(.system(size: 13, weight: .medium))
 												.foregroundStyle(p.baseContent)
-											Text([board.roomName, board.hostname, board.etapVersion.map { "ETAP \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+											Text([room.block, room.floor.map { "\($0). kat" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ") + " · \(boards.filter { $0.roomId == room.id }.count) tahta")
 												.font(.system(size: 11))
 												.foregroundStyle(p.baseContent.opacity(0.65))
-												.lineLimit(1)
 										}
 										Spacer(minLength: 0)
+										if detail.canManage == true {
+											WebIconButton(icon: "pencil", label: "Sınıfı düzenle") { roomSheet = RoomSheetItem(room: room) }
+											WebIconButton(icon: "trash", tone: .danger, label: "Sınıfı sil") { deleteRoom = room }
+										}
 									}
 								}
-								.buttonStyle(.plain)
 							}
+						}
+
+						WebSection(
+							title: "Tahta grupları",
+							trailing: detail.canManage == true
+								? AnyView(WebButton(label: "Grup", icon: "plus", tone: .ghost) {
+									groupSheet = GroupSheetItem(group: nil)
+								})
+								: nil
+						) {
+							if (detail.groups ?? []).isEmpty {
+								WebEmpty(text: "Henüz grup yok. Gruplar; komut, yazılım politikası ve güç takvimi hedefi olarak kullanılır (ör. “Laboratuvarlar”, “Sınav salonları”).")
+							} else {
+								ForEach(detail.groups ?? []) { group in
+									WebTableRow {
+										HStack(spacing: 6) {
+											if let color = group.color, !color.isEmpty {
+												Circle().fill(p.group(color)).frame(width: 8, height: 8)
+											}
+											Text(group.name)
+												.font(.system(size: 13, weight: .medium))
+												.foregroundStyle(p.baseContent)
+											Text("\((group.members ?? []).count) tahta")
+												.font(.system(size: 11, design: .monospaced))
+												.foregroundStyle(p.baseContent.opacity(0.65))
+										}
+										Spacer(minLength: 0)
+										if detail.canManage == true {
+											WebIconButton(icon: "pencil", label: "Adı ve rengi düzenle") { groupSheet = GroupSheetItem(group: group) }
+											WebIconButton(icon: "trash", tone: .danger, label: "Grubu sil") { deleteGroup = group }
+										}
+									}
+								}
+							}
+						}
+						.webColumn(1)
+
+						WebSection(
+							title: "Bina görünümü",
+							trailing: detail.canManage == true
+								? AnyView(WebButton(label: "Tahta ata / taşı", icon: "arrow.right.arrow.left", tone: .ghost) {
+									assignOpen = true
+								})
+								: nil
+						) {
+							if boards.isEmpty {
+								WebEmpty(text: "Bu okulda kayıtlı tahta yok.")
+							} else {
+								ForEach(boards) { board in
+									NavigationLink { DeviceView(deviceId: board.id) } label: {
+										WebTableRow {
+											Circle().fill(board.online ? p.success : p.error).frame(width: 7, height: 7)
+											VStack(alignment: .leading, spacing: 2) {
+												Text(board.name ?? "—")
+													.font(.system(size: 13, weight: .medium))
+													.foregroundStyle(p.baseContent)
+												Text([board.roomName, board.hostname, board.etapVersion.map { "ETAP \($0)" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+													.font(.system(size: 11))
+													.foregroundStyle(p.baseContent.opacity(0.65))
+													.lineLimit(1)
+											}
+											Spacer(minLength: 0)
+										}
+									}
+									.buttonStyle(.plain)
+								}
+							}
+						}
+
+						if detail.canDelete == true {
+							WebSection(title: "Okulu sil") {
+								VStack(alignment: .leading, spacing: 8) {
+									WebNotice(text: boards.isEmpty
+										? "Okul; sınıfları, grupları ve kendine ait kurallarıyla birlikte kalıcı olarak silinir."
+										: "Kayıtlı tahtası olan okul silinemez. Önce tahtaları başka bir okula taşıyın ya da kayıtlarını silin.")
+									WebButton(label: "Okulu sil", icon: "trash", tone: .danger, enabled: boards.isEmpty) { deleteSchool = school }
+								}
+								.padding(12)
+							}
+							.webColumn(1)
 						}
 					}
 				} else if model.loading {
 					LoadingBox()
 				} else {
-					WebEmpty(text: "Okul yüklenemedi.")
+					WebLoadError(text: "Okul yüklenemedi.") { await model.loadSchool(schoolId) }
 				}
 			}
 			.padding(.horizontal, 12)
@@ -329,50 +352,45 @@ struct SchoolDetailView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
+		.refreshable { await model.loadSchool(schoolId) }
 		.task { await model.loadSchool(schoolId) }
 		.sheet(isPresented: $editSchool) {
-			if let school = model.schoolDetail?.school { SchoolSheet(school: school).environment(model) }
+			if let school = model.schoolDetail?.school { SchoolSheet(school: school) }
 		}
 		.sheet(item: $roomSheet) { item in
-			RoomSheet(schoolId: schoolId, room: item.room).environment(model)
+			RoomSheet(schoolId: schoolId, room: item.room)
 		}
 		.sheet(item: $groupSheet) { item in
-			GroupSheet(schoolId: schoolId, group: item.group, detail: model.schoolDetail).environment(model)
+			GroupSheet(schoolId: schoolId, group: item.group, detail: model.schoolDetail)
 		}
 		.sheet(isPresented: $assignOpen) {
-			AssignSheet(schoolId: schoolId, detail: model.schoolDetail).environment(model)
+			AssignSheet(schoolId: schoolId, detail: model.schoolDetail)
 		}
-		.confirmationDialog(
-			"Sınıfı sil",
-			isPresented: Binding(get: { deleteRoom != nil }, set: { if !$0 { deleteRoom = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteRoom { Task { await model.deleteRoom(schoolId, deleteRoom.id) } }
-				deleteRoom = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteRoom = nil }
-		} message: {
-			Text("Sınıftaki tahtalar silinmez, “Sınıfa atanmamış tahtalar” bölümüne taşınır.")
-		}
-		.confirmationDialog(
-			"Grubu sil",
-			isPresented: Binding(get: { deleteGroup != nil }, set: { if !$0 { deleteGroup = nil } }),
-			titleVisibility: .visible
-		) {
-			Button("Sil", role: .destructive) {
-				if let deleteGroup { Task { await model.deleteGroup(schoolId, deleteGroup.id) } }
-				deleteGroup = nil
-			}
-			Button("Vazgeç", role: .cancel) { deleteGroup = nil }
-		} message: {
-			Text("Grup ve bu gruba bağlı politika ile güç takvimleri silinir. Tahtalar silinmez; yalnızca gruptan çıkar.")
-		}
+		.confirmDelete(
+			$deleteRoom,
+			title: { "\($0.name) sınıfını sil" },
+			message: { _ in "Sınıftaki tahtalar silinmez, “Sınıfa atanmamış tahtalar” bölümüne taşınır." }
+		) { await model.deleteRoom(schoolId, $0.id) }
+		.confirmDelete(
+			$deleteGroup,
+			title: { "\($0.name) grubunu sil" },
+			message: { _ in "Grup ve bu gruba bağlı politika ile güç takvimleri silinir. Tahtalar silinmez; yalnızca gruptan çıkar." }
+		) { await model.deleteGroup(schoolId, $0.id) }
+		.confirmDelete(
+			$deleteSchool,
+			title: { "\($0.name) silinsin mi?" },
+			message: { _ in "Okul; sınıfları, grupları ve kendine ait kurallarıyla birlikte kalıcı olarak silinir. Bu işlem geri alınamaz." }
+		) { if await model.deleteSchool($0.id) { dismiss() } }
 	}
 
 	private func place(_ school: SchoolRow) -> String {
 		[school.district, school.city].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " / ")
 	}
+}
+
+private func contact(_ school: SchoolRow) -> String {
+	let parts = [school.contactName, school.contactPhone].compactMap { $0 }.filter { !$0.isEmpty }
+	return parts.isEmpty ? "—" : parts.joined(separator: " · ")
 }
 
 private struct RoomSheetItem: Identifiable {
@@ -403,9 +421,9 @@ private struct SchoolSheet: View {
 			title: school == nil ? "Yeni okul" : "\(school?.name ?? "") bilgileri",
 			subtitle: school == nil ? "Okulu ekledikten sonra sınıfları tanımlayın ve tahta kayıt anahtarı oluşturun." : nil,
 			saveLabel: school == nil ? "Okulu ekle" : "Kaydet",
-			saveEnabled: !name.isEmpty,
+			saveEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			Text("Kurum")
 				.font(.system(size: 14, weight: .semibold))
@@ -421,11 +439,7 @@ private struct SchoolSheet: View {
 			WebField("Adres") {
 				TextField("", text: $address, axis: .vertical)
 					.lineLimit(2...4)
-					.padding(8)
-					.frame(maxWidth: .infinity, alignment: .leading)
-					.background(Palette.of(scheme).base100)
-					.clipShape(RoundedRectangle(cornerRadius: 6))
-					.overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.of(scheme).base300, lineWidth: 1))
+					.webTextArea()
 			}
 			Text("Okuldaki iletişim kişisi")
 				.font(.system(size: 14, weight: .semibold))
@@ -446,19 +460,17 @@ private struct SchoolSheet: View {
 		}
 	}
 
-	private func save() {
-		Task {
-			let id = await model.saveSchool(school?.id, [
-				"name": name,
-				"code": code,
-				"city": city,
-				"district": district,
-				"address": address,
-				"contactName": contactName,
-				"contactPhone": contactPhone
-			])
-			if id != nil { dismiss() }
-		}
+	private func save() async {
+		let id = await model.saveSchool(school?.id, [
+			"name": name,
+			"code": code,
+			"city": city,
+			"district": district,
+			"address": address,
+			"contactName": contactName,
+			"contactPhone": contactPhone
+		])
+		if id != nil { dismiss() }
 	}
 }
 
@@ -477,13 +489,16 @@ private struct RoomSheet: View {
 			title: room == nil ? "Yeni sınıf" : "\(room?.name ?? "") sınıfını düzenle",
 			subtitle: "Tahtalar konsolda bu sınıf adıyla görünür (ör. 9-A, Fizik Lab).",
 			saveLabel: room == nil ? "Sınıfı ekle" : "Kaydet",
-			saveEnabled: !name.isEmpty,
+			saveEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && floorValid,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Sınıf adı") { TextField("9-A", text: $name).webInput() }
 			WebField("Blok") { TextField("", text: $block).webInput() }
-			WebField("Kat") { TextField("Zemin 0", text: $floor).webInput(mono: true).keyboardType(.numberPad) }
+			if !floorValid {
+				WebAlert(text: "Kat bir tam sayı olmalı (zemin 0, bodrum −1).", tone: Palette.of(scheme).error, icon: "xmark.circle")
+			}
+			WebField("Kat") { TextField("Zemin 0", text: $floor).webInput(mono: true).keyboardType(.numbersAndPunctuation) }
 		}
 		.onAppear {
 			name = room?.name ?? ""
@@ -492,16 +507,17 @@ private struct RoomSheet: View {
 		}
 	}
 
-	private func save() {
-		let floorValue: Any = floor.isEmpty ? NSNull() : (Int(floor) ?? 0)
-		Task {
-			let ok = await model.saveRoom(schoolId, room?.id, [
-				"name": name,
-				"block": block,
-				"floor": floorValue
-			])
-			if ok { dismiss() }
-		}
+	private var floorText: String { floor.trimmingCharacters(in: .whitespaces) }
+	private var floorValid: Bool { floorText.isEmpty || Int(floorText).map((-99...99).contains) == true }
+
+	private func save() async {
+		let floorValue: Any = Int(floorText).map { $0 as Any } ?? NSNull()
+		let ok = await model.saveRoom(schoolId, room?.id, [
+			"name": name,
+			"block": block,
+			"floor": floorValue
+		])
+		if ok { dismiss() }
 	}
 }
 
@@ -521,12 +537,27 @@ private struct GroupSheet: View {
 			title: group == nil ? "Yeni tahta grubu" : "\(group?.name ?? "") grubunu düzenle",
 			subtitle: "Grup yalnızca bu okulun tahtalarını içerir.",
 			saveLabel: group == nil ? "Grubu oluştur" : "Kaydet",
-			saveEnabled: !name.isEmpty,
+			saveEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Grup adı") { TextField("Laboratuvarlar", text: $name).webInput() }
-			WebField("Renk") { TextField("#19604E", text: $color).webInput(mono: true) }
+			WebField("Renk") {
+				HStack(spacing: 10) {
+					ForEach(groupColors, id: \.id) { item in
+						Button { color = item.id } label: {
+							Circle()
+								.fill(Palette.of(scheme).group(item.id))
+								.frame(width: 24, height: 24)
+								.overlay(Circle().stroke(Palette.of(scheme).baseContent, lineWidth: color == item.id ? 2 : 0).padding(-3))
+						}
+						.buttonStyle(.plain)
+						.accessibilityLabel(item.label)
+						.accessibilityAddTraits(color == item.id ? .isSelected : [])
+					}
+				}
+				.padding(.vertical, 4)
+			}
 			Text("Gruba eklenecek tahtalar")
 				.font(.system(size: 14, weight: .semibold))
 				.foregroundStyle(Palette.of(scheme).baseContent)
@@ -546,20 +577,18 @@ private struct GroupSheet: View {
 		}
 		.onAppear {
 			name = group?.name ?? ""
-			color = group?.color ?? ""
+			color = group?.color ?? "primary"
 			members = group?.members ?? []
 		}
 	}
 
-	private func save() {
-		Task {
-			let ok = await model.saveGroup(schoolId, group?.id, [
-				"name": name,
-				"color": color,
-				"deviceIds": members
-			])
-			if ok { dismiss() }
-		}
+	private func save() async {
+		let ok = await model.saveGroup(schoolId, group?.id, [
+			"name": name,
+			"color": color,
+			"deviceIds": members
+		])
+		if ok { dismiss() }
 	}
 }
 
@@ -579,7 +608,7 @@ private struct AssignSheet: View {
 			saveLabel: selected.isEmpty ? "Ata" : "\(selected.count) tahtayı taşı",
 			saveEnabled: !selected.isEmpty,
 			onCancel: { dismiss() },
-			onSave: { save() }
+			onSave: { await save() }
 		) {
 			WebField("Hedef sınıf") {
 				WebSelect(
@@ -608,19 +637,7 @@ private struct AssignSheet: View {
 		}
 	}
 
-	private func save() {
-		Task {
-			await model.assignBoards(schoolId, ["roomId": roomId, "deviceIds": selected])
-			dismiss()
-		}
-	}
-}
-
-extension Color {
-	init?(hexString: String) {
-		var value = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
-		if value.hasPrefix("#") { value.removeFirst() }
-		guard value.count == 6, let number = UInt32(value, radix: 16) else { return nil }
-		self.init(hex: number)
+	private func save() async {
+		if await model.assignBoards(schoolId, ["roomId": roomId, "deviceIds": selected]) { dismiss() }
 	}
 }

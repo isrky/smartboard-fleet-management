@@ -55,7 +55,7 @@ struct MoreView: View {
 						hubRow("list.bullet.rectangle", "Toplu işler", "Birden fazla tahtaya gönderilen komutlar") {
 							JobsView()
 						}
-						if model.me?.can("manage_scripts") == true || model.me?.can("manage_software") == true {
+						if model.can("command") {
 							hubRow("doc.text", "Betikler", "İmzalı bakım betikleri") {
 								ScriptsAdminView()
 							}
@@ -75,7 +75,7 @@ struct MoreView: View {
 								EnrollmentView()
 							}
 						}
-						hubRow("gearshape", "Ayarlar", model.settings?.admin == true ? "Hesap, kullanıcılar, ajan ve sürümler" : "Hesap ve şifre") {
+						hubRow("gearshape", "Ayarlar", model.can("manage_users") ? "Hesap, kullanıcılar, ajan ve sürümler" : "Hesap ve parola") {
 							SettingsView()
 						}
 					}
@@ -86,7 +86,7 @@ struct MoreView: View {
 						model.signOut()
 					}
 					Spacer(minLength: 0)
-					Text("Deneysel mobil istemci · 0.1.0")
+					Text("Sürüm \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—")")
 						.font(.system(size: 11))
 						.foregroundStyle(p.baseContent.opacity(0.45))
 				}
@@ -97,7 +97,6 @@ struct MoreView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
-		.task { if model.schools == nil { await model.loadMore() } }
 	}
 
 	@ViewBuilder
@@ -138,48 +137,66 @@ struct MoreView: View {
 	}
 }
 
+/// State of a whole job, as in `src/lib/components/jobs/status.ts`.
+private func jobState(_ job: JobRow) -> String {
+	if (job.pending ?? 0) > 0 { return "running" }
+	if (job.total ?? 0) > 0 && job.cancelled == job.total { return "cancelled" }
+	if (job.failed ?? 0) > 0 { return "failures" }
+	return "completed"
+}
+
 struct JobsView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
-	@State private var kind = ""
-	@State private var status = ""
-	@State private var mine = false
-	@State private var page = 1
+	@State private var filter = JobQuery()
+	/// Job shown beside the list on a tablet; a phone opens it as a page of its own.
+	@State private var open: String?
+	@Environment(\.tablet) private var tablet
+
+	private var filtered: Bool { !filter.kind.isEmpty || !filter.status.isEmpty || filter.mine }
 
 	var body: some View {
-		let p = Palette.of(scheme)
-		let all = model.jobs?.items ?? []
-		let filtered = all.filter { job in
-			(kind.isEmpty || job.kind == kind)
-				&& (status.isEmpty || derivedStatus(job) == status)
-				&& (!mine || job.createdBy == model.me?.user?.id)
+		if tablet {
+			SplitPane(title: "Toplu işler", open: open != nil, onClose: { open = nil }) { narrow in
+				page(narrow: narrow)
+			} detail: {
+				if let open { JobDetailView(jobId: open).id(open) }
+			}
+		} else {
+			page(narrow: false)
 		}
-		let total = all.count
-		let pageSize = max(model.jobs?.pageSize ?? 50, 1)
-		let pages = page + (all.count >= pageSize ? 1 : 0)
+	}
 
-		ScrollView {
+	private func page(narrow: Bool) -> some View {
+		let p = Palette.of(scheme)
+		let items = model.jobs?.items ?? []
+		let strip = model.jobs?.strip
+		let total = model.jobs?.total ?? 0
+		let pageSize = max(model.jobs?.pageSize ?? 40, 1)
+		let pages = max(1, Int(ceil(Double(total) / Double(pageSize))))
+
+		return ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
 					title: "Toplu işler",
-					subtitle: "Birden fazla tahtaya gönderilen komutlar ve tahta bazında sonuçları"
+					subtitle: narrow ? nil : "Birden fazla tahtaya gönderilen komutlar ve tahta bazında sonuçları"
 				)
 
-				WebStatusStrip(cells: [
-					WebStatusCell(label: "Süren iş", value: "\(all.filter { derivedStatus($0) == "running" }.count)", large: true, tint: p.info),
-					WebStatusCell(label: "Hatayla biten iş", value: "\(all.filter { derivedStatus($0) == "failures" }.count)", large: true, tint: p.error),
-					WebStatusCell(label: "Tamamlanan iş", value: "\(all.filter { derivedStatus($0) == "completed" }.count)", large: true, tint: p.success),
-					WebStatusCell(label: "Tahtayı bekleyen komut", value: "\(all.reduce(0) { $0 + ($1.pending ?? 0) })", large: true, tint: p.warning)
-				])
+				if !narrow {
+					WebStatusStrip(cells: [
+						WebStatusCell(label: "Süren iş", value: count(strip?.running), large: true, tint: p.info),
+						WebStatusCell(label: "Hatayla biten iş", value: count(strip?.failures), large: true, tint: p.error),
+						WebStatusCell(label: "Tamamlanan iş", value: count(strip?.completed), large: true, tint: p.success),
+						WebStatusCell(label: "Tahtayı bekleyen komut", value: count(strip?.waiting), large: true, tint: p.warning)
+					])
+				}
 
 				FlowRow(spacing: 8) {
 					WebField("Komut türü") {
 						WebSelect(
 							options: [WebSelectOption(id: "", label: "Tüm komutlar")]
-								+ Array(Set(all.compactMap(\.kind))).sorted().map {
-									WebSelectOption(id: $0, label: commandLabel($0))
-								},
-							selection: $kind,
+								+ (model.jobs?.kinds ?? []).map { WebSelectOption(id: $0, label: commandLabel($0)) },
+							selection: $filter.kind,
 							label: "Komut türü"
 						)
 						.frame(width: 170)
@@ -190,78 +207,50 @@ struct JobsView: View {
 								WebSelectOption(id: "", label: "Tüm durumlar"),
 								WebSelectOption(id: "running", label: "Sürüyor"),
 								WebSelectOption(id: "completed", label: "Tamamlandı"),
-								WebSelectOption(id: "failures", label: "Hatalarla tamamlandı")
+								WebSelectOption(id: "failures", label: "Hatalarla tamamlandı"),
+								WebSelectOption(id: "cancelled", label: "İptal edildi")
 							],
-							selection: $status,
+							selection: $filter.status,
 							label: "Durum"
 						)
 						.frame(width: 170)
 					}
-					WebToggle(label: "Yalnızca benim başlattıklarım", checked: $mine)
-						.padding(.top, 15)
-					if !kind.isEmpty || !status.isEmpty || mine {
-						WebButton(label: "Filtreleri temizle", icon: "xmark", tone: .ghost) {
-							kind = ""
-							status = ""
-							mine = false
-						}
-						.padding(.top, 15)
+					WebToggle(label: "Yalnızca benim başlattıklarım", checked: $filter.mine)
+						.padding(.top, 21)
+					if filtered {
+						WebButton(label: "Filtreleri temizle", icon: "xmark", tone: .ghost) { filter = JobQuery() }
+							.padding(.top, 15)
 					}
 				}
 
-				if all.isEmpty {
+				if model.jobs == nil {
 					if model.loading {
 						LoadingBox()
 					} else {
-						WebPanel {
-							VStack(alignment: .leading, spacing: 4) {
-								Text("Bu filtrelerle toplu iş yok")
-									.font(.system(size: 14, weight: .medium))
-									.foregroundStyle(p.baseContent)
-								Text("Tahtalar sayfasında birden çok tahta seçip komut gönderdiğinizde iş burada görünür.")
-									.font(.system(size: 13))
-									.foregroundStyle(p.baseContent.opacity(0.7))
-							}
-							.padding(12)
-							.frame(maxWidth: .infinity, alignment: .leading)
+						WebLoadError(text: "Toplu işler yüklenemedi.") { await model.loadJobs(filter) }
+					}
+				} else if items.isEmpty {
+					WebPanel {
+						VStack(alignment: .leading, spacing: 4) {
+							Text(filtered ? "Bu filtrelerle toplu iş yok" : "Henüz toplu iş gönderilmedi.")
+								.font(.system(size: 14, weight: .medium))
+								.foregroundStyle(p.baseContent)
+							Text("Tahtalar sayfasında birden çok tahta seçip komut gönderdiğinizde iş burada görünür.")
+								.font(.system(size: 13))
+								.foregroundStyle(p.baseContent.opacity(0.7))
 						}
+						.padding(12)
+						.frame(maxWidth: .infinity, alignment: .leading)
 					}
 				} else {
 					WebPanel {
-						ForEach(filtered) { job in
-							NavigationLink { JobDetailView(jobId: job.id) } label: {
-								WebTableRow {
-									VStack(alignment: .leading, spacing: 3) {
-										HStack(spacing: 6) {
-											Text(job.name ?? commandLabel(job.kind ?? ""))
-												.font(.system(size: 13, weight: .medium))
-												.foregroundStyle(p.baseContent)
-												.lineLimit(1)
-											if (job.name ?? "") != commandLabel(job.kind ?? "") {
-												Text(commandLabel(job.kind ?? ""))
-													.font(.system(size: 11))
-													.foregroundStyle(p.baseContent.opacity(0.65))
-											}
-										}
-										Text(String(job.id.prefix(8)))
-											.font(.system(size: 11, design: .monospaced))
-											.foregroundStyle(p.baseContent.opacity(0.5))
-										HStack(spacing: 8) {
-											Text(Format.relative(job.createdAt))
-												.font(.system(size: 11))
-											Text(Format.dateTime(job.createdAt))
-												.font(.system(size: 11, design: .monospaced))
-										}
-										.foregroundStyle(p.baseContent.opacity(0.65))
-										HStack(spacing: 6) {
-											progressBar(job, p)
-											Text("\((job.succeeded ?? 0) + (job.failed ?? 0))/\(job.total ?? 0) tahta tamamlandı")
-												.font(.system(size: 11, design: .monospaced))
-												.foregroundStyle(p.baseContent.opacity(0.7))
-										}
-									}
-									Spacer(minLength: 0)
-									statusBadge(job, p)
+						ForEach(items) { job in
+							Group {
+								if tablet {
+									Button { open = job.id } label: { row(job, p) }
+										.accessibilityAddTraits(open == job.id ? .isSelected : [])
+								} else {
+									NavigationLink { JobDetailView(jobId: job.id) } label: { row(job, p) }
 								}
 							}
 							.buttonStyle(.plain)
@@ -272,11 +261,8 @@ struct JobsView: View {
 							.font(.system(size: 11, design: .monospaced))
 							.foregroundStyle(p.baseContent.opacity(0.7))
 						Spacer(minLength: 0)
-						if pages > 1 || page > 1 {
-							WebPager(page: page, pages: max(pages, 1)) { next in
-								page = next
-								Task { await model.loadJobs(page: next) }
-							}
+						if pages > 1 {
+							WebPager(page: min(filter.page, pages), pages: pages) { filter.page = $0 }
 						}
 					}
 				}
@@ -286,34 +272,68 @@ struct JobsView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
-		.refreshable { await model.loadJobs(page: page) }
-		.task { await model.loadJobs(page: page) }
+		.refreshable { await model.loadJobs(filter) }
+		.liveScreen(.jobs)
+		.onChange(of: filter.kind) { _, _ in filter.page = 1 }
+		.onChange(of: filter.status) { _, _ in filter.page = 1 }
+		.onChange(of: filter.mine) { _, _ in filter.page = 1 }
+		.task(id: filter) { await model.loadJobs(filter) }
 	}
 
-	private func derivedStatus(_ job: JobRow) -> String {
-		if (job.pending ?? 0) > 0 { return "running" }
-		if (job.failed ?? 0) > 0 { return "failures" }
-		return "completed"
+	private func count(_ value: Int?) -> String { value.map(String.init) ?? "—" }
+
+	private func row(_ job: JobRow, _ p: Palette) -> some View {
+		WebTableRow {
+			VStack(alignment: .leading, spacing: 3) {
+				HStack(spacing: 6) {
+					Text(job.name ?? commandLabel(job.kind ?? ""))
+						.font(.system(size: 13, weight: .medium))
+						.foregroundStyle(p.baseContent)
+						.lineLimit(1)
+					if (job.name ?? "") != commandLabel(job.kind ?? "") {
+						Text(commandLabel(job.kind ?? ""))
+							.font(.system(size: 11))
+							.foregroundStyle(p.baseContent.opacity(0.65))
+							.lineLimit(1)
+					}
+				}
+				Text("\(job.createdBy ?? "Sistem") · \(Format.relative(job.createdAt))")
+					.font(.system(size: 11))
+					.foregroundStyle(p.baseContent.opacity(0.65))
+					.lineLimit(1)
+				HStack(spacing: 6) {
+					progressBar(job, p)
+					Text("\((job.total ?? 0) - (job.pending ?? 0)) / \(job.total ?? 0) tahta bitti")
+						.font(.system(size: 11, design: .monospaced))
+						.foregroundStyle(p.baseContent.opacity(0.7))
+				}
+			}
+			Spacer(minLength: 0)
+			statusBadge(job, p)
+		}
+		.background(open == job.id ? p.base200 : .clear)
+		.overlay(alignment: .leading) {
+			if open == job.id { Rectangle().fill(p.primary).frame(width: 3) }
+		}
 	}
 
 	private func statusBadge(_ job: JobRow, _ p: Palette) -> some View {
-		switch derivedStatus(job) {
+		switch jobState(job) {
 		case "failures": return WebBadge(text: "Hatalarla tamamlandı", tone: p.error)
 		case "running": return WebBadge(text: "Sürüyor", tone: p.info)
+		case "cancelled": return WebBadge(text: "İptal edildi")
 		default: return WebBadge(text: "Tamamlandı", tone: p.success)
 		}
 	}
 
 	private func progressBar(_ job: JobRow, _ p: Palette) -> some View {
-		let total = max(job.total ?? 0, 1)
-		let done = (job.succeeded ?? 0) + (job.failed ?? 0)
-		return GeometryReader { geo in
-			ZStack(alignment: .leading) {
-				RoundedRectangle(cornerRadius: 2).fill(p.base300)
-				RoundedRectangle(cornerRadius: 2)
-					.fill((job.failed ?? 0) > 0 ? p.error : p.primary)
-					.frame(width: geo.size.width * min(1, Double(done) / Double(total)))
-			}
+		let total = Double(max(job.total ?? 0, 1))
+		let done = Double((job.total ?? 0) - (job.pending ?? 0))
+		return ZStack(alignment: .leading) {
+			RoundedRectangle(cornerRadius: 2).fill(p.base300)
+			RoundedRectangle(cornerRadius: 2)
+				.fill((job.failed ?? 0) > 0 ? p.error : p.primary)
+				.frame(width: 90 * min(1, max(0, done / total)))
 		}
 		.frame(width: 90, height: 6)
 	}
@@ -323,90 +343,79 @@ struct JobDetailView: View {
 	let jobId: String
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
+	@State private var asking = ""
+	@State private var confirming = false
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		let detail = model.jobDetail
+		// Another job may still be loaded from the previous page.
+		let detail = model.jobDetail?.job?.id == jobId ? model.jobDetail : nil
 		let commands = detail?.commands ?? []
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
-					title: detail?.job?.name ?? "İş",
-					subtitle: detail.map { "\(commandLabel($0.job?.kind ?? "")) · \(Format.relative($0.job?.createdAt))" } ?? ""
+					title: detail?.job?.name ?? commandLabel(detail?.job?.kind ?? "İş"),
+					subtitle: detail?.job.map {
+						"\(commandLabel($0.kind ?? "")) · \($0.createdBy ?? "Sistem") · \(Format.relative($0.createdAt))"
+					}
 				)
-				if let detail, let job = detail.job {
-					let succeeded = commands.filter { $0.status == "succeeded" }.count
-					let failed = commands.filter { $0.status == "failed" || $0.status == "expired" }.count
-					let pending = commands.filter { $0.status == "queued" || $0.status == "sent" }.count
+				if let job = detail?.job {
+					let cancellable = commands.filter { $0.status == "queued" || $0.status == "sent" }.count
+					let failed = job.failed ?? 0
 					WebStatusStrip(cells: [
-						WebStatusCell(label: "Tahta", value: "\(commands.count)", large: true),
-						WebStatusCell(label: "Başarılı", value: "\(succeeded)", large: true, tint: p.success),
+						WebStatusCell(label: "Hedef tahta", value: "\(job.total ?? 0)", large: true),
+						WebStatusCell(label: "Başarılı", value: "\(job.succeeded ?? 0)", large: true, tint: p.success),
 						WebStatusCell(label: "Başarısız", value: "\(failed)", large: true, tint: p.error),
-						WebStatusCell(label: "Bekleyen", value: "\(pending)", large: true, tint: p.warning)
+						WebStatusCell(label: "Süren veya bekleyen", value: "\(job.pending ?? 0)", large: true, tint: p.warning)
 					])
 
-					if model.me?.can("command") == true {
+					if model.can("command"), failed > 0 || cancellable > 0 {
 						FlowRow(spacing: 8) {
 							if failed > 0 {
-								WebButton(label: "Başarısızları tekrar dene", icon: "arrow.clockwise", tone: .normal) {
-									Task { await model.jobAction(job.id, "retry") }
-								}
+								WebButton(label: "Başarısızları yeniden dene", icon: "arrow.clockwise") { ask("retry") }
 							}
-							if pending > 0 {
-								WebButton(label: "Bekleyenleri iptal et", icon: "xmark.circle", tone: .danger) {
-									Task { await model.jobAction(job.id, "cancel") }
-								}
+							if cancellable > 0 {
+								WebButton(label: "Bekleyenleri iptal et", icon: "xmark.circle", tone: .danger) { ask("cancel") }
 							}
+						}
+						.confirmationDialog(
+							asking == "retry" ? "Başarısız tahtalara yeniden gönder" : "Bekleyen komutları iptal et",
+							isPresented: $confirming,
+							titleVisibility: .visible,
+							presenting: asking
+						) { action in
+							Button(action == "retry" ? "Yeniden gönder" : "İptal et", role: action == "retry" ? nil : .destructive) {
+								Task { _ = await model.jobAction(jobId, action) }
+							}
+							Button("Vazgeç", role: .cancel) {}
+						} message: { action in
+							Text(
+								action == "retry"
+									? "\(commandLabel(job.kind ?? "")) komutu, başarısız olan veya süresi dolan \(failed) tahtaya yeni bir iş olarak gönderilecek. Başarılı tahtalar etkilenmez."
+									: "Henüz tahtada çalışmaya başlamamış \(cancellable) komut iptal edilecek. Çalışmakta olanlar ve bitenler etkilenmez. Bu işlem geri alınamaz."
+							)
+						}
+					}
+
+					if let args = job.summary, !args.isEmpty {
+						WebSection(title: "Komut ayrıntıları") {
+							WebKVRows(rows: args.map { (argLabel($0.key), $0.value, true) })
 						}
 					}
 
 					WebSection(title: "Komutlar") {
 						if commands.isEmpty {
-							WebEmpty(text: "Henüz sonuç yok.")
+							WebEmpty(text: "Bu durumda tahta yok.")
 						} else {
-							VStack(spacing: 0) {
-								ForEach(commands) { command in
-									WebTableRow {
-										VStack(alignment: .leading, spacing: 3) {
-											Text(command.deviceName ?? "—")
-												.font(.system(size: 13, weight: .medium))
-												.foregroundStyle(p.baseContent)
-											Text(command.schoolName ?? "")
-												.font(.system(size: 11))
-												.foregroundStyle(p.baseContent.opacity(0.65))
-											if let message = command.progressMessage, !message.isEmpty {
-												Text(message)
-													.font(.system(size: 11))
-													.foregroundStyle(p.baseContent.opacity(0.6))
-													.lineLimit(1)
-											}
-											if let error = command.error, !error.isEmpty {
-												Text(error)
-													.font(.system(size: 11, design: .monospaced))
-													.foregroundStyle(p.error)
-													.lineLimit(4)
-											}
-											if let output = command.output, !output.isEmpty {
-												Text(output.trimmingCharacters(in: .whitespacesAndNewlines))
-													.font(.system(size: 11, design: .monospaced))
-													.foregroundStyle(p.baseContent.opacity(0.65))
-													.lineLimit(6)
-											}
-										}
-										Spacer(minLength: 0)
-										WebBadge(
-											text: commandStatusLabel(command.status ?? ""),
-											tone: command.status == "failed"
-												? p.error
-												: command.status == "succeeded" ? p.success : p.baseContent.opacity(0.6)
-										)
-									}
-								}
+							LazyVStack(spacing: 0) {
+								ForEach(commands) { command in commandRow(command, p) }
 							}
 						}
 					}
-				} else {
+				} else if model.loading {
 					LoadingBox()
+				} else {
+					WebLoadError(text: "İş yüklenemedi.") { await model.loadJob(id: jobId) }
 				}
 			}
 			.padding(.horizontal, 12)
@@ -414,59 +423,116 @@ struct JobDetailView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
+		.refreshable { await model.loadJob(id: jobId) }
+		.liveScreen(.job)
 		.task { await model.loadJob(id: jobId) }
+	}
+
+	private func ask(_ action: String) {
+		asking = action
+		confirming = true
+	}
+
+	private func argLabel(_ key: String) -> String {
+		switch key {
+		case "title": return "Başlık"
+		case "body": return "Mesaj"
+		case "style": return "Görünüm"
+		case "durationSec": return "Süre (saniye)"
+		case "delaySec": return "Gecikme (saniye)"
+		case "pct": return "Yüzde"
+		case "packages": return "Paketler"
+		case "scriptId": return "Betik"
+		case "version": return "Sürüm"
+		case "interpreter": return "Yorumlayıcı"
+		case "timeoutSec": return "Zaman aşımı (sn)"
+		case "sinceHours": return "Son kaç saat"
+		case "macs": return "MAC adresleri"
+		case "fileName", "name": return "Dosya"
+		case "url": return "Video bağlantısı"
+		case "loop": return "Döngü"
+		case "volume": return "Ses düzeyi"
+		default: return key
+		}
+	}
+
+	private func commandRow(_ command: CommandRow, _ p: Palette) -> some View {
+		WebTableRow {
+			VStack(alignment: .leading, spacing: 3) {
+				Text(command.deviceName ?? "—")
+					.font(.system(size: 13, weight: .medium))
+					.foregroundStyle(p.baseContent)
+				Text(command.schoolName ?? "")
+					.font(.system(size: 11))
+					.foregroundStyle(p.baseContent.opacity(0.65))
+				if let message = command.progressMessage, !message.isEmpty {
+					Text(message)
+						.font(.system(size: 11))
+						.foregroundStyle(p.baseContent.opacity(0.6))
+						.lineLimit(1)
+				}
+				if let error = command.error, !error.isEmpty {
+					Text(error)
+						.font(.system(size: 11, design: .monospaced))
+						.foregroundStyle(p.error)
+						.lineLimit(4)
+				}
+				if let output = command.output, !output.isEmpty {
+					Text(output.trimmingCharacters(in: .whitespacesAndNewlines))
+						.font(.system(size: 11, design: .monospaced))
+						.foregroundStyle(p.baseContent.opacity(0.65))
+						.lineLimit(6)
+				}
+			}
+			Spacer(minLength: 0)
+			WebBadge(
+				text: commandStatusLabel(command.status ?? ""),
+				tone: command.status == "failed" ? p.error : command.status == "succeeded" ? p.success : nil
+			)
+		}
 	}
 }
 
 struct AuditView: View {
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
-	@State private var query = ""
-	@State private var user = ""
-	@State private var action = ""
-	@State private var target = ""
-	@State private var from = ""
-	@State private var to = ""
-	@State private var page = 1
+	@State private var filter = AuditQuery()
+
+	private var filtered: Bool {
+		var plain = filter
+		plain.page = 1
+		return plain != AuditQuery()
+	}
+
+	/// Changing any filter starts again from the first page.
+	private func field(_ path: WritableKeyPath<AuditQuery, String>) -> Binding<String> {
+		Binding(
+			get: { filter[keyPath: path] },
+			set: { value in
+				guard filter[keyPath: path] != value else { return }
+				filter[keyPath: path] = value
+				filter.page = 1
+			}
+		)
+	}
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		let all = model.audit?.items ?? []
+		let rows = model.audit?.items ?? []
 		let total = model.audit?.total ?? 0
-		let pageSize = max(model.audit?.pageSize ?? 50, 1)
+		let pageSize = max(model.audit?.pageSize ?? 40, 1)
 		let pages = max(1, Int(ceil(Double(total) / Double(pageSize))))
-		let rows = all.filter { row in
-			let q = query.lowercased()
-			let matchesQuery = q.isEmpty
-				|| (row.action ?? "").lowercased().contains(q)
-				|| (row.userEmail ?? "").lowercased().contains(q)
-				|| (row.targetId ?? "").lowercased().contains(q)
-				|| (row.ip ?? "").lowercased().contains(q)
-			let matchesUser = user.isEmpty || row.userEmail == user
-			let matchesAction = action.isEmpty || (row.action ?? "").hasPrefix(action)
-			let matchesTarget = target.isEmpty || row.targetType == target
-			let matchesFrom = from.isEmpty || (row.ts ?? "") >= from
-			let matchesTo = to.isEmpty || (row.ts ?? "") <= to + "T23:59:59Z"
-			return matchesQuery && matchesUser && matchesAction && matchesTarget && matchesFrom && matchesTo
-		}
-		let users = Array(Set(all.compactMap(\.userEmail))).sorted()
-		let actions = Array(Set(all.compactMap { $0.action?.split(separator: ".").first.map(String.init) })).sorted()
-		let targets = Array(Set(all.compactMap(\.targetType))).sorted()
-		let last24h = all.filter { row in
-			guard let date = Format.date(row.ts) else { return false }
-			return Date().timeIntervalSince(date) <= 86_400
-		}.count
-		let actors = Set(all.compactMap(\.userEmail)).count
-		let hasFilters = !query.isEmpty || !user.isEmpty || !action.isEmpty || !target.isEmpty || !from.isEmpty || !to.isEmpty
+		let options = model.audit?.options
+		let strip = model.audit?.strip
 
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(title: "Denetim kaydı", subtitle: "Konsolda kim, ne zaman, hangi tahtada ne yaptı")
 
 				WebStatusStrip(cells: [
-					WebStatusCell(label: "Eşleşen kayıt", value: "\(total)", large: true),
-					WebStatusCell(label: "Son 24 saat", value: "\(last24h)", large: true),
-					WebStatusCell(label: "Farklı kullanıcı", value: "\(actors)", large: true)
+					WebStatusCell(label: "Eşleşen kayıt", value: strip?.total.map(String.init) ?? "—", large: true),
+					WebStatusCell(label: "Son 24 saat", value: strip?.last24h.map(String.init) ?? "—", large: true),
+					WebStatusCell(label: "Farklı kullanıcı", value: strip?.actors.map(String.init) ?? "—", large: true)
 				])
 
 				WebSection(title: "Filtreler") {
@@ -474,7 +540,7 @@ struct AuditView: View {
 						FlowRow(spacing: 8) {
 							WebField("Ara") {
 								WebSearchField(
-									text: $query,
+									text: field(\.text),
 									placeholder: "İşlem, e-posta, hedef, IP veya ayrıntı",
 									submitLabel: nil
 								)
@@ -483,8 +549,8 @@ struct AuditView: View {
 							WebField("Kullanıcı") {
 								WebSelect(
 									options: [WebSelectOption(id: "", label: "Tüm kullanıcılar")]
-										+ users.map { WebSelectOption(id: $0, label: $0) },
-									selection: $user,
+										+ (options?.users ?? []).map { WebSelectOption(id: $0.id, label: $0.name ?? $0.email ?? $0.id) },
+									selection: field(\.user),
 									label: "Kullanıcı"
 								)
 								.frame(width: 180)
@@ -492,8 +558,8 @@ struct AuditView: View {
 							WebField("İşlem grubu") {
 								WebSelect(
 									options: [WebSelectOption(id: "", label: "Tüm işlemler")]
-										+ actions.map { WebSelectOption(id: $0, label: "\($0).*") },
-									selection: $action,
+										+ (options?.actions ?? []).map { WebSelectOption(id: $0, label: "\($0).*") },
+									selection: field(\.action),
 									label: "İşlem grubu"
 								)
 								.frame(width: 160)
@@ -501,27 +567,20 @@ struct AuditView: View {
 							WebField("Hedef türü") {
 								WebSelect(
 									options: [WebSelectOption(id: "", label: "Tüm hedefler")]
-										+ targets.map { WebSelectOption(id: $0, label: $0) },
-									selection: $target,
+										+ (options?.targetTypes ?? []).map { WebSelectOption(id: $0, label: $0) },
+									selection: field(\.target),
 									label: "Hedef türü"
 								)
 								.frame(width: 150)
 							}
 							WebField("Başlangıç") {
-								TextField("YYYY-MM-DD", text: $from).webInput(mono: true).frame(width: 130)
+								WebDateField(label: "Başlangıç", value: field(\.from))
 							}
 							WebField("Bitiş") {
-								TextField("YYYY-MM-DD", text: $to).webInput(mono: true).frame(width: 130)
+								WebDateField(label: "Bitiş", value: field(\.to))
 							}
-							if hasFilters {
-								WebButton(label: "Filtreleri temizle", icon: "xmark", tone: .ghost) {
-									query = ""
-									user = ""
-									action = ""
-									target = ""
-									from = ""
-									to = ""
-								}
+							if filtered {
+								WebButton(label: "Filtreleri temizle", icon: "xmark", tone: .ghost) { filter = AuditQuery() }
 								.padding(.top, 15)
 							}
 						}
@@ -529,22 +588,26 @@ struct AuditView: View {
 					.padding(12)
 				}
 
-				if all.isEmpty {
+				if model.audit == nil {
 					if model.loading {
 						LoadingBox()
 					} else {
-						WebPanel {
-							VStack(alignment: .leading, spacing: 4) {
-								Text("Bu filtrelerle kayıt yok")
-									.font(.system(size: 14, weight: .medium))
-									.foregroundStyle(p.baseContent)
+						WebLoadError(text: "Denetim kaydı yüklenemedi.") { await model.loadAudit(filter) }
+					}
+				} else if rows.isEmpty {
+					WebPanel {
+						VStack(alignment: .leading, spacing: 4) {
+							Text(filtered ? "Bu filtrelerle kayıt yok" : "Henüz kayıt yok")
+								.font(.system(size: 14, weight: .medium))
+								.foregroundStyle(p.baseContent)
+							if filtered {
 								Text("Tarih aralığını genişletin ya da filtreleri temizleyin.")
 									.font(.system(size: 13))
 									.foregroundStyle(p.baseContent.opacity(0.7))
 							}
-							.padding(12)
-							.frame(maxWidth: .infinity, alignment: .leading)
 						}
+						.padding(12)
+						.frame(maxWidth: .infinity, alignment: .leading)
 					}
 				} else {
 					WebPanel {
@@ -606,10 +669,7 @@ struct AuditView: View {
 							.foregroundStyle(p.baseContent.opacity(0.7))
 						Spacer(minLength: 0)
 						if pages > 1 {
-							WebPager(page: page, pages: pages) { next in
-								page = next
-								Task { await model.loadAudit(page: next) }
-							}
+							WebPager(page: min(filter.page, pages), pages: pages) { filter.page = $0 }
 						}
 					}
 				}
@@ -619,7 +679,13 @@ struct AuditView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
-		.refreshable { await model.loadAudit(page: page) }
-		.task { await model.loadAudit(page: page) }
+		.refreshable { await model.loadAudit(filter) }
+		.task(id: filter) {
+			if !filter.text.isEmpty {
+				try? await Task.sleep(for: .milliseconds(300))
+				if Task.isCancelled { return }
+			}
+			await model.loadAudit(filter)
+		}
 	}
 }

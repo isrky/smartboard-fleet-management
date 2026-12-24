@@ -56,6 +56,20 @@ struct Palette {
 		scheme == .dark ? .dark : .light
 	}
 
+	/// Colour of a device group, stored by name so it follows the theme.
+	func group(_ name: String?) -> Color {
+		switch name {
+		case "primary": return primary
+		case "secondary": return secondary
+		case "accent": return accent
+		case "info": return info
+		case "success": return success
+		case "warning": return warning
+		case "error": return error
+		default: return neutral
+		}
+	}
+
 	func severity(_ tone: String) -> Color {
 		switch tone {
 		case "critical": return error
@@ -102,6 +116,10 @@ enum Format {
 
 	static func relative(_ isoString: String?) -> String {
 		guard let date = date(isoString) else { return "—" }
+		return relative(date)
+	}
+
+	static func relative(_ date: Date) -> String {
 		// The web console clamps clock skew to "just now" instead of showing future times.
 		let seconds = max(0, Int(Date().timeIntervalSince(date)))
 		switch seconds {
@@ -120,6 +138,23 @@ enum Format {
 		return date.formatted(.dateTime.day().month(.abbreviated).year().hour().minute().locale(tr))
 	}
 
+	/// Calendar day as the server writes it, e.g. "2026-12-24".
+	static let day: DateFormatter = {
+		let f = DateFormatter()
+		f.locale = Locale(identifier: "en_US_POSIX")
+		f.calendar = Calendar(identifier: .gregorian)
+		f.dateFormat = "yyyy-MM-dd"
+		return f
+	}()
+
+	/// Time of day as the server writes it, e.g. "07:45".
+	static let time: DateFormatter = {
+		let f = DateFormatter()
+		f.locale = Locale(identifier: "en_US_POSIX")
+		f.dateFormat = "HH:mm"
+		return f
+	}()
+
 	static func shortDate(_ isoString: String?) -> String {
 		guard let date = date(isoString) else { return "—" }
 		return date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(tr))
@@ -131,34 +166,36 @@ func commandLabel(_ kind: String) -> String {
 	case "reboot": return "Yeniden başlat"
 	case "shutdown": return "Kapat"
 	case "lock_screen": return "Ekranı kilitle"
-	case "unlock_screen": return "Kilidi aç"
+	case "unlock_screen": return "Ekran kilidini aç"
 	case "touch_lock": return "Dokunmatiği kilitle"
 	case "touch_unlock": return "Dokunmatik kilidini aç"
-	case "message": return "Ekran mesajı"
+	case "message": return "Ekrana mesaj"
 	case "screenshot": return "Ekran görüntüsü"
 	case "set_volume": return "Ses düzeyi"
 	case "set_brightness": return "Parlaklık"
 	case "apt_install": return "Paket kur"
 	case "apt_remove": return "Paket kaldır"
-	case "apt_upgrade": return "Güncellemeleri kur"
-	case "run_script": return "Script çalıştır"
-	case "collect_logs": return "Log topla"
-	case "wake_neighbor": return "Komşuyu uyandır"
-	case "agent_update": return "Ajan güncelle"
-	case "set_power_schedule": return "Güç takvimi"
+	case "apt_upgrade": return "Güncelle"
+	case "run_script": return "Betik çalıştır"
+	case "collect_logs": return "Günlük topla"
+	case "wake_neighbor": return "Komşudan uyandır"
+	case "agent_update": return "Ajanı güncelle"
+	case "set_power_schedule": return "Güç takvimi uygula"
+	case "push_file": return "Dosya gönder"
+	case "play_video_url": return "Video oynat (URL)"
 	default: return kind
 	}
 }
 
 func commandStatusLabel(_ status: String) -> String {
 	switch status {
-	case "queued": return "Sırada"
+	case "queued": return "Kuyrukta"
 	case "sent": return "Gönderildi"
-	case "acked": return "Alındı"
+	case "acked": return "Çalışıyor"
 	case "succeeded": return "Başarılı"
-	case "failed": return "Hatalı"
-	case "expired": return "Süresi geçti"
-	case "cancelled": return "İptal"
+	case "failed": return "Başarısız"
+	case "expired": return "Süresi doldu"
+	case "cancelled": return "İptal edildi"
 	default: return status
 	}
 }
@@ -174,10 +211,10 @@ func alertStatusLabel(_ status: String) -> String {
 
 func roleLabel(_ role: String) -> String {
 	switch role {
-	case "superadmin": return "Sistem yöneticisi"
+	case "superadmin": return "Süper yönetici"
 	case "school_admin": return "Okul yöneticisi"
 	case "technician": return "Teknisyen"
-	default: return "Görüntüleyici"
+	default: return "İzleyici"
 	}
 }
 
@@ -198,12 +235,22 @@ func severityLabel(_ severity: String) -> String {
 	}
 }
 
+/// The server counts weekdays from Sunday (0), like JavaScript.
+func weekdayName(_ weekday: Int) -> String {
+	let days = ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"]
+	return days.indices.contains(weekday) ? days[weekday] : "—"
+}
+
+/// Colour names a device group can have (`src/lib/components/schools/colors.ts`).
+let groupColors: [(id: String, label: String)] = [
+	("neutral", "Koyu"), ("primary", "Yeşil"), ("secondary", "Mavi gri"), ("accent", "Sarı"),
+	("info", "Mavi"), ("success", "Açık yeşil"), ("warning", "Turuncu"), ("error", "Kırmızı")
+]
+
 func scheduleText(_ frequency: String, _ time: String, _ weekday: Int?, _ dayOfMonth: Int?) -> String {
-	let days = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 	switch frequency {
 	case "weekly":
-		let index = max(0, min(6, (weekday ?? 1) - 1))
-		return "\(days[index]) \(time)"
+		return "\(weekdayName(weekday ?? 1)) \(time)"
 	case "monthly":
 		return "Ayın \(dayOfMonth ?? 1). günü \(time)"
 	default:

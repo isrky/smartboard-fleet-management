@@ -176,38 +176,92 @@ struct DeviceRow: View {
 	}
 }
 
+/// Line over time. Gaps in the data stay gaps instead of being drawn as zero.
 struct MetricChart: View {
 	let title: String
-	let values: [Double]
+	let unit: String
+	let points: [(ts: String, value: Double?)]
 	let color: Color
 	@Environment(\.colorScheme) private var scheme
+
+	private struct Sample: Identifiable {
+		let id: Int
+		let date: Date
+		let value: Double
+		/// Samples of one uninterrupted run share a segment.
+		let segment: Int
+	}
+
+	private var samples: [Sample] {
+		var segment = 0
+		var out: [Sample] = []
+		for (index, point) in points.enumerated() {
+			guard let value = point.value, let date = Format.date(point.ts) else {
+				segment += 1
+				continue
+			}
+			out.append(Sample(id: index, date: date, value: value, segment: segment))
+		}
+		return out
+	}
+
 	var body: some View {
 		let p = Palette.of(scheme)
+		let samples = samples
 		VStack(alignment: .leading, spacing: 2) {
-			Text(title)
-				.font(.caption2)
-				.foregroundStyle(p.baseContent.opacity(0.6))
-			if values.count > 1 {
-				Chart(Array(values.enumerated()), id: \.offset) { index, value in
+			HStack {
+				Text(title)
+					.font(.caption2)
+					.foregroundStyle(p.baseContent.opacity(0.6))
+				Spacer(minLength: 0)
+				if let last = samples.last {
+					Text("Şu an \(Self.text(last.value, unit))")
+						.font(.system(size: 11, design: .monospaced))
+						.foregroundStyle(p.baseContent)
+				}
+			}
+			if samples.count > 1 {
+				Chart(samples) { sample in
 					LineMark(
-						x: .value("Zaman", index),
-						y: .value(title, value)
+						x: .value("Zaman", sample.date),
+						y: .value(title, sample.value),
+						series: .value("Bölüm", sample.segment)
 					)
 					.foregroundStyle(color)
 					.lineStyle(StrokeStyle(lineWidth: 2))
 				}
 				.chartYScale(domain: 0...100)
-				.chartXAxis(.hidden)
+				.chartXAxis {
+					AxisMarks(preset: .aligned, values: .automatic(desiredCount: 4)) { _ in
+						AxisValueLabel(format: spansDays(samples) ? .dateTime.day().month(.abbreviated) : .dateTime.hour().minute())
+							.font(.system(size: 8))
+							.foregroundStyle(p.baseContent.opacity(0.5))
+					}
+				}
 				.chartYAxis {
-					AxisMarks(position: .leading, values: [0, 50, 100]) { value in
+					AxisMarks(position: .leading, values: [0, 50, 100]) { _ in
 						AxisGridLine().foregroundStyle(p.base300)
 						AxisValueLabel().font(.system(size: 8)).foregroundStyle(p.baseContent.opacity(0.5))
 					}
 				}
-				.frame(height: 80)
+				.environment(\.locale, Locale(identifier: "tr_TR"))
+				.frame(height: 96)
+				// The top axis label is centred on its line and would touch the title.
+				.padding(.top, 5)
 			} else {
 				Text("Veri yok").font(.caption2).foregroundStyle(p.baseContent.opacity(0.5)).frame(height: 40)
 			}
 		}
+	}
+
+	private func spansDays(_ samples: [Sample]) -> Bool {
+		guard let first = samples.first, let last = samples.last else { return false }
+		return last.date.timeIntervalSince(first.date) > 36 * 3600
+	}
+
+	/// Turkish writes the percent sign first (%35,1); other units trail the value.
+	static func text(_ value: Double, _ unit: String) -> String {
+		let number = value.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "tr_TR")))
+		return unit == "%" ? "%\(number)" : "\(number)\(unit)"
 	}
 }

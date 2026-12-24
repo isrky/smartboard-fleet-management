@@ -8,7 +8,7 @@ struct ScriptsAdminView: View {
 
 	var body: some View {
 		let p = Palette.of(scheme)
-		let scripts = model.scripts
+		let scripts = model.scripts ?? []
 		let signed = scripts.filter { $0.signed == true }.count
 
 		ScrollView {
@@ -42,14 +42,16 @@ struct ScriptsAdminView: View {
 						large: true,
 						tint: signed == scripts.count ? p.success : p.error
 					),
-					WebStatusCell(label: "İmza anahtarı", value: "—", mono: true)
+					WebStatusCell(label: "İmza anahtarı", value: short(model.me?.scriptKey), mono: true)
 				])
 
 				if scripts.isEmpty {
-					if model.loading {
+					if model.scripts != nil {
+						emptyState(p)
+					} else if model.loading {
 						LoadingBox()
 					} else {
-						emptyState(p)
+						WebLoadError(text: "Betikler yüklenemedi.") { await model.loadScripts() }
 					}
 				} else {
 					WebPanel {
@@ -81,7 +83,7 @@ struct ScriptsAdminView: View {
 												.font(.system(size: 11, design: .monospaced))
 											Text("\(script.lines ?? 0) satır · \(script.timeoutSec ?? 300) sn")
 												.font(.system(size: 11, design: .monospaced))
-											Text("SHA-256 —")
+											Text("SHA-256 \(short(script.sha256))")
 												.font(.system(size: 11, design: .monospaced))
 										}
 										.foregroundStyle(p.baseContent.opacity(0.65))
@@ -112,9 +114,11 @@ struct ScriptsAdminView: View {
 		}
 		.background(p.base100.ignoresSafeArea())
 		.navigationBarTitleDisplayMode(.inline)
-		.task { if model.scripts.isEmpty { await model.loadMore() } }
-		.refreshable { await model.loadMore() }
+		.task { await model.loadScripts() }
+		.refreshable { await model.loadScripts() }
 	}
+
+	private func short(_ hex: String?) -> String { hex.map { String($0.prefix(12)) + "…" } ?? "—" }
 
 	private func emptyState(_ p: Palette) -> some View {
 		WebPanel {
@@ -141,7 +145,7 @@ struct ScriptsAdminView: View {
 						Task { await model.seedScripts() }
 					}
 				} else {
-					Text("Betik eklemek için yazılım yönetimi yetkisi gerekir.")
+					Text("Betik eklemek için betik yönetimi yetkisi gerekir.")
 						.font(.system(size: 13))
 						.foregroundStyle(p.baseContent.opacity(0.7))
 				}
@@ -171,9 +175,10 @@ struct ScriptEditorView: View {
 		let current = existing?.id == scriptId ? existing : nil
 		let isGlobal = model.me?.canManageGlobal == true
 		let schoolOptions: [(String, String)] = isGlobal
-			? [("", "Tüm okullar")] + (model.schools?.schools ?? []).map { ($0.id, $0.name) }
+			? [("", "Tüm okullar")] + (model.me?.schools ?? []).map { ($0.id, $0.name) }
 			: (model.me?.schools ?? []).map { ($0.id, $0.name) }
-		let canEdit = scriptId == nil || current?.canEdit != false
+		// Never offer to save a script that has not arrived: the empty form would replace it.
+		let canEdit = scriptId == nil ? canManage : (loaded && current?.canEdit == true)
 		ScrollView {
 			VStack(alignment: .leading, spacing: 12) {
 				WebPageHeader(
@@ -183,83 +188,100 @@ struct ScriptEditorView: View {
 						: "Kaydettiğinizde yeni sürüm imzalanır."
 				)
 
-				WebSection(title: "Ayrıntılar") {
-					VStack(alignment: .leading, spacing: 8) {
-						if scriptId == nil, !schoolOptions.isEmpty {
-							WebField("Okul") {
-								WebSelect(
-									options: schoolOptions.map { WebSelectOption(id: $0.0, label: $0.1) },
-									selection: $schoolId,
-									label: "Okul"
-								)
-							}
-						}
-						WebField("Ad") { TextField("ör. Yazıcı kuyruğunu temizle", text: $name).webInput() }
-						WebField("Açıklama") {
-							TextField("Ne yapar, ders sırasında çalıştırmak güvenli mi?", text: $description, axis: .vertical)
-								.lineLimit(2...4)
-								.padding(8)
-								.frame(maxWidth: .infinity, alignment: .leading)
-								.background(p.base100)
-								.clipShape(RoundedRectangle(cornerRadius: 6))
-								.overlay(RoundedRectangle(cornerRadius: 6).stroke(p.base300, lineWidth: 1))
-						}
-						FlowRow(spacing: 8) {
-							WebField("Yorumlayıcı") {
-								WebSelect(
-									options: [
-										WebSelectOption(id: "bash", label: "bash"),
-										WebSelectOption(id: "python3", label: "python3")
-									],
-									selection: $interpreter,
-									label: "Yorumlayıcı"
-								)
-								.frame(width: 140)
-							}
-							WebField("Zaman aşımı (sn)") {
-								TextField("300", text: $timeout)
-									.webInput(mono: true)
-									.keyboardType(.numberPad)
-									.frame(width: 120)
-							}
-						}
+				if scriptId != nil && !loaded {
+					if model.loading {
+						LoadingBox()
+					} else {
+						WebLoadError(text: "Betik yüklenemedi.") { await load() }
 					}
-					.padding(12)
-					.disabled(!canEdit)
-				}
-
-				if !canEdit {
-					WebNotice(text: "Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
-						.padding(.horizontal, 4)
-				}
-
-				WebSection(title: "Betik") {
-					TextEditor(text: $bodyText)
-						.font(.system(size: 12, design: .monospaced))
-						.scrollContentBackground(.hidden)
-						.frame(minHeight: 280)
-						.padding(8)
-						.background(p.base100)
-						.clipShape(RoundedRectangle(cornerRadius: 8))
-						.overlay(RoundedRectangle(cornerRadius: 8).stroke(p.base300, lineWidth: 1))
+				} else {
+				WebColumns(weights: [2, 1], minWidth: 760) {
+					WebSection(title: "Ayrıntılar") {
+						VStack(alignment: .leading, spacing: 8) {
+							if scriptId == nil, !schoolOptions.isEmpty {
+								WebField("Okul") {
+									WebSelect(
+										options: schoolOptions.map { WebSelectOption(id: $0.0, label: $0.1) },
+										selection: $schoolId,
+										label: "Okul"
+									)
+								}
+							}
+							WebField("Ad") { TextField("ör. Yazıcı kuyruğunu temizle", text: $name).webInput() }
+							WebField("Açıklama") {
+								TextField("Ne yapar, ders sırasında çalıştırmak güvenli mi?", text: $description, axis: .vertical)
+									.lineLimit(2...4)
+						.webTextArea()
+							}
+							FlowRow(spacing: 8) {
+								WebField("Yorumlayıcı") {
+									WebSelect(
+										options: [
+											WebSelectOption(id: "bash", label: "bash"),
+											WebSelectOption(id: "python3", label: "python3")
+										],
+										selection: $interpreter,
+										label: "Yorumlayıcı"
+									)
+									.frame(width: 140)
+								}
+								WebField("Zaman aşımı (sn)") {
+									TextField("300", text: $timeout)
+										.webInput(mono: true)
+										.keyboardType(.numberPad)
+										.frame(width: 120)
+								}
+							}
+						}
 						.padding(12)
 						.disabled(!canEdit)
-				}
+					}
+					.webColumn(1)
 
-				if let existing, existing.id == scriptId {
-					WebSection(title: "İmza") {
-						VStack(alignment: .leading, spacing: 0) {
-							WebKVRows(rows: [
-								("Sürüm", "v\(existing.version ?? 1)", true),
-								("Son güncelleme", Format.relative(existing.updatedAt), false),
-								("Güncelleyen", existing.updatedByName ?? "—", false),
-								("Okul", existing.schoolName ?? "Tüm okullar", false),
-								("İmza", existing.signed == true ? "Geçerli" : "Geçersiz", false)
-							])
+					if !canEdit {
+						WebNotice(text: "Bu betik başka bir okula ait; yalnızca görüntüleyebilirsiniz.")
+							.padding(.horizontal, 4)
+							.webColumn(1)
+					}
+
+					WebSection(title: "Betik") {
+						TextEditor(text: $bodyText)
+							.font(.system(size: 12, design: .monospaced))
+							.autocorrectionDisabled()
+							.textInputAutocapitalization(.never)
+							.scrollContentBackground(.hidden)
+							.frame(minHeight: 280)
+							.padding(8)
+							.background(p.base100)
+							.clipShape(RoundedRectangle(cornerRadius: 8))
+							.overlay(RoundedRectangle(cornerRadius: 8).stroke(p.base300, lineWidth: 1))
+							.padding(12)
+							.disabled(!canEdit)
+					}
+
+					if let existing, existing.id == scriptId {
+						WebSection(title: "İmza") {
+							VStack(alignment: .leading, spacing: 0) {
+								WebKVRows(rows: [
+									("Sürüm", "v\(existing.version ?? 1)", true),
+									("Son güncelleme", Format.relative(existing.updatedAt), false),
+									("Güncelleyen", existing.updatedByName ?? "—", false),
+									("Okul", existing.schoolName ?? "Tüm okullar", false),
+									("SHA-256", existing.sha256 ?? "—", true),
+									("İmza anahtarı", model.me?.scriptKey ?? "—", true),
+									("İmza", existing.signed == true ? "Geçerli" : "Geçersiz", false)
+								])
+							}
+						}
+						.webColumn(1)
+						if existing.signed != true {
+							WebAlert(
+								text: "İmza anahtarı değişmiş olabilir. Betiği yeniden kaydederek yeni anahtarla imzalayın; o zamana kadar tahtalar bu betiği reddeder.",
+								tone: p.error
+							)
+							.webColumn(1)
 						}
 					}
-					WebNotice(text: "İmza anahtarı değişmiş olabilir. Betiği yeniden kaydederek yeni anahtarla imzalayın; o zamana kadar tahtalar bu betiği reddeder.")
-						.padding(.horizontal, 4)
 				}
 
 				if canEdit {
@@ -270,7 +292,8 @@ struct ScriptEditorView: View {
 							: "v\((current?.version ?? existing?.version ?? 1) + 1) olarak kaydet",
 						icon: "square.and.arrow.down",
 						tone: .primary,
-						enabled: !name.isEmpty && !bodyText.isEmpty && !model.busy
+						enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && !bodyText.isEmpty
+							&& (10...3600).contains(Int(timeout) ?? 0) && !model.busy
 					) {
 						save()
 					}
@@ -278,6 +301,7 @@ struct ScriptEditorView: View {
 							WebButton(label: "Sil", icon: "trash", tone: .danger) { deleteOpen = true }
 						}
 					}
+				}
 				}
 			}
 			.padding(.horizontal, 12)
@@ -287,21 +311,9 @@ struct ScriptEditorView: View {
 		.navigationBarTitleDisplayMode(.inline)
 		.task {
 			if scriptId == nil {
-				if model.me?.canManageGlobal == true, model.schools == nil { await model.loadSchools() }
-				if schoolId.isEmpty {
-					schoolId = model.me?.schools?.first?.id ?? model.schools?.schools?.first?.id ?? ""
-				}
-			}
-			if let scriptId, !loaded {
-				await model.loadScript(id: scriptId)
-				if let item = model.scriptDetail, item.id == scriptId {
-					name = item.name
-					description = item.description ?? ""
-					interpreter = item.interpreter ?? "bash"
-					timeout = "\(item.timeoutSec ?? 300)"
-					bodyText = item.body ?? ""
-					loaded = true
-				}
+				if schoolId.isEmpty, model.me?.canManageGlobal != true { schoolId = model.me?.schools?.first?.id ?? "" }
+			} else if !loaded {
+				await load()
 			}
 		}
 		.confirmationDialog("Betik silinsin mi?", isPresented: $deleteOpen, titleVisibility: .visible) {
@@ -316,6 +328,21 @@ struct ScriptEditorView: View {
 		}
 	}
 
+	private var canManage: Bool { model.can("manage_scripts") }
+
+	private func load() async {
+		guard let scriptId else { return }
+		await model.loadScript(id: scriptId)
+		guard let item = model.scriptDetail, item.id == scriptId else { return }
+		name = item.name
+		description = item.description ?? ""
+		interpreter = item.interpreter ?? "bash"
+		timeout = "\(item.timeoutSec ?? 300)"
+		bodyText = item.body ?? ""
+		schoolId = item.schoolId ?? ""
+		loaded = true
+	}
+
 	private func save() {
 		Task {
 			let id = await model.saveScript(scriptId, [
@@ -326,8 +353,8 @@ struct ScriptEditorView: View {
 				"timeoutSec": Int(timeout) ?? 300,
 				"body": bodyText
 			])
-			if id != nil && scriptId == nil { dismiss() }
-			if id != nil { loaded = false }
+			guard id != nil else { return }
+			if scriptId == nil { dismiss() } else { await load() }
 		}
 	}
 }

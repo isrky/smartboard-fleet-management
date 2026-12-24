@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 enum RemotePhase: Equatable {
@@ -10,117 +9,113 @@ enum RemotePhase: Equatable {
 	case error
 }
 
-/// Fetches the tunnel ticket and mirrors `VNCClient` so the whole screen observes one object.
+/// Fetches the tunnel ticket and follows one `VNCClient`.
 @MainActor
 final class RemoteDesktopController: ObservableObject {
 	@Published private(set) var phase: RemotePhase = .idle
 	@Published private(set) var status: String?
 	@Published private(set) var image: UIImage?
-	@Published private(set) var fbWidth = 0
-	@Published private(set) var fbHeight = 0
 	@Published private(set) var serverViewOnly = false
+	/// Resolution the board sends at; nil = its own.
+	@Published private(set) var scale: String?
 
 	private var client: VNCClient?
-	private var bag = Set<AnyCancellable>()
+	/// Counts sessions: a ticket or event of an earlier one is ignored.
+	private var run = 0
+	private var slowCheck: Task<Void, Never>?
 
-	func start(deviceId: String, model: AppModel, viewOnly: Bool, quality: String) async {
-		stop()
+	func start(deviceId: String, model: AppModel, viewOnly: Bool, quality: String, reduced: Bool = false) async {
+		close()
+		let current = run
 		phase = .starting
 		status = nil
 		image = nil
-		fbWidth = 0
-		fbHeight = 0
 		serverViewOnly = false
+		scale = quality == "speed" || reduced ? "1280x720" : nil
 
-		let scale = quality == "speed" ? "1280x720" : nil
-		guard let ticket = await model.remoteTicket(deviceId: deviceId, terminal: false, viewOnly: viewOnly, scale: scale) else {
+		let ticket = await model.remoteTicket(deviceId: deviceId, terminal: false, viewOnly: viewOnly, scale: scale)
+		// The page was left, or the session stopped, while the ticket was on its way.
+		guard current == run else { return }
+		guard let url = ticket?.url.flatMap(URL.init(string:)) else {
 			phase = .error
 			status = model.error ?? "Uzak oturum başlatılamadı."
+			model.clearError()
 			return
 		}
-		guard let raw = ticket.url, let url = URL(string: raw) else {
-			phase = .error
-			status = "Tünel adresi alınamadı"
-			return
-		}
-		serverViewOnly = ticket.viewOnly ?? false
+		serverViewOnly = !viewOnly && ticket?.viewOnly == true
 		phase = .connecting
-		let client = VNCClient(url: url, viewOnly: viewOnly || serverViewOnly)
-		if serverViewOnly { client.markServerViewOnly() }
+		let client = VNCClient(url: url, viewOnly: viewOnly || serverViewOnly, deep: quality == "quality") { [weak self] event in
+			MainActor.assumeIsolated {
+				guard let self, self.run == current else { return }
+				self.handle(event)
+			}
+		}
 		self.client = client
-		bind(client)
 		client.connect()
+
+		if quality == "auto", !reduced {
+			// Like the web's automatic mode: a link that needs this long for one screen gets fewer pixels.
+			slowCheck = Task { [weak self] in
+				while self?.phase == .connecting { try? await Task.sleep(for: .milliseconds(200)) }
+				try? await Task.sleep(for: .seconds(6))
+				guard let self, !Task.isCancelled, self.run == current, self.phase == .connected else { return }
+				self.slowCheck = nil
+				await self.start(deviceId: deviceId, model: model, viewOnly: viewOnly, quality: quality, reduced: true)
+			}
+		}
 	}
 
 	func stop() {
+		let had = isLive
+		close()
+		image = nil
+		if had {
+			phase = .ended
+			status = TunnelEnd.user.text
+		}
+	}
+
+	private func close() {
+		run += 1
+		slowCheck?.cancel()
+		slowCheck = nil
 		client?.disconnect()
 		client = nil
-		bag.removeAll()
-		phase = .ended
-		status = "Oturum kapandı"
-		image = nil
 	}
 
 	var isLive: Bool {
 		phase == .starting || phase == .connecting || phase == .connected
 	}
 
-	func setViewOnly(_ value: Bool) {
-		client?.setViewOnly(value)
+	func setViewOnly(_ value: Bool) { client?.setViewOnly(value || serverViewOnly) }
+	func pointer(x: Int, y: Int, mask: Int) { client?.pointer(x: x, y: y, mask: mask) }
+	func key(_ key: RemoteKey) { client?.press([VNCClient.keysym(key)]) }
+	func ctrlAltDel() { client?.press([VNCClient.control, VNCClient.alt, VNCClient.keysym(.delete)]) }
+
+	func type(_ text: String) {
+		for char in text { if let key = VNCClient.keysym(char) { client?.press([key]) } }
 	}
 
-	func pointer(x: Int, y: Int, mask: Int) {
-		client?.sendPointer(x: x, y: y, mask: mask)
+	func control(_ char: Character) {
+		if let key = VNCClient.keysym(char) { client?.press([VNCClient.control, key]) }
 	}
 
-	func type(_ char: Character) {
-		client?.sendChar(char)
-	}
-
-	func backspace() {
-		client?.sendKey(0xFF08, down: true)
-		client?.sendKey(0xFF08, down: false)
-	}
-
-	func ctrlAltDel() {
-		client?.sendCtrlAltDel()
-	}
-
-	private func bind(_ client: VNCClient) {
-		client.$phase.sink { [weak self] value in
-			Task { @MainActor in
-				guard let self else { return }
-				switch value {
-				case .connecting: self.phase = .connecting
-				case .connected:
-					self.phase = .connected
-					self.status = nil
-				case .ended: self.phase = .ended
-				case .error: self.phase = .error
-				}
-			}
+	private func handle(_ event: VNCClient.Event) {
+		switch event {
+		case .connected:
+			phase = .connected
+			status = nil
+		case .frame(let image):
+			self.image = image
+		case .ready:
+			slowCheck?.cancel()
+			slowCheck = nil
+		case .ended(let end):
+			close()
+			image = nil
+			phase = end.failed ? .error : .ended
+			status = end.text
 		}
-		.store(in: &bag)
-
-		client.$status.sink { [weak self] value in
-			Task { @MainActor in self?.status = value }
-		}
-		.store(in: &bag)
-
-		client.$image.sink { [weak self] value in
-			Task { @MainActor in self?.image = value }
-		}
-		.store(in: &bag)
-
-		client.$width.sink { [weak self] value in
-			Task { @MainActor in self?.fbWidth = value }
-		}
-		.store(in: &bag)
-
-		client.$height.sink { [weak self] value in
-			Task { @MainActor in self?.fbHeight = value }
-		}
-		.store(in: &bag)
 	}
 }
 
@@ -140,10 +135,10 @@ struct NativeRemoteDesktopView: View {
 	@State private var quality = "auto"
 	@State private var fullscreen = false
 	@State private var didAutoStart = false
-	@State private var typed = ""
 	// Touch lock: keeps the panel at the board from fighting the remote pointer.
 	@State private var touchLocked = false
-	@FocusState private var typing: Bool
+	@State private var typing = false
+	@AppStorage("rd.quality") private var savedQuality = "auto"
 
 	private let qualityOptions = [
 		WebSelectOption(id: "auto", label: "Otomatik"),
@@ -194,14 +189,40 @@ struct NativeRemoteDesktopView: View {
 		.task {
 			guard autoStart, !didAutoStart, online, canRemote, hasVnc, session.phase == .idle else { return }
 			didAutoStart = true
-			await session.start(deviceId: deviceId, model: model, viewOnly: viewOnly, quality: quality)
+			quality = savedQuality
+			await start()
+		}
+		.onAppear { quality = savedQuality }
+		.onChange(of: session.phase) { _, phase in
+			guard phase == .ended || phase == .error else { return }
+			typing = false
+			fullscreen = false
+			unlockTouch()
 		}
 		.onDisappear {
-			if touchLocked {
-				touchLocked = false
-				Task { await model.sendCommand(deviceId: deviceId, kind: "touch_unlock") }
-			}
+			// Full screen covers this view, but the session goes on.
+			guard !fullscreen else { return }
+			unlockTouch()
 			session.stop()
+		}
+	}
+
+	/// The board must not stay locked once nobody is looking at it.
+	private func unlockTouch() {
+		guard touchLocked else { return }
+		touchLocked = false
+		Task { _ = await model.sendCommand(deviceIds: [deviceId], kind: "touch_unlock", notify: false) }
+	}
+
+	private func start() async {
+		await session.start(deviceId: deviceId, model: model, viewOnly: viewOnly, quality: quality)
+	}
+
+	private func setTouchLock(_ on: Bool) {
+		touchLocked = on
+		Task {
+			let sent = await model.sendCommand(deviceIds: [deviceId], kind: on ? "touch_lock" : "touch_unlock", notify: false)
+			if sent == nil { touchLocked = !on }
 		}
 	}
 
@@ -209,23 +230,26 @@ struct NativeRemoteDesktopView: View {
 		FlowLayout(spacing: 8) {
 			statusGroup(p)
 			WebSelect(options: qualityOptions, selection: $quality, label: "Görüntü kalitesi")
+				.onChange(of: quality) { _, value in
+					guard value != savedQuality else { return }
+					savedQuality = value
+					// The board encodes for one resolution per session, so a live one starts again.
+					if session.isLive { Task { await start() } }
+				}
 
 			if session.isLive {
 				WebToggle(label: "Yalnızca izle", checked: $viewOnly, enabled: !session.serverViewOnly)
 					.onChange(of: viewOnly) { _, value in session.setViewOnly(value) }
-				WebToggle(label: "Dokunmatiği kilitle", checked: $touchLocked, enabled: session.phase == .connected)
-					.onChange(of: touchLocked) { _, value in
-						Task {
-							await model.sendCommand(
-								deviceId: deviceId,
-								kind: value ? "touch_lock" : "touch_unlock"
-							)
-						}
-					}
+				if model.can("command") {
+					WebToggle(
+						label: "Dokunmatiği kilitle",
+						checked: Binding(get: { touchLocked }, set: setTouchLock),
+						enabled: session.phase == .connected
+					)
 				WebButton(label: "Bildirim gönder", icon: "bell.badge") {
 					Task {
-						await model.sendCommand(
-							deviceId: deviceId,
+						_ = await model.sendCommand(
+							deviceIds: [deviceId],
 							kind: "message",
 							args: [
 								"title": .string("Uzaktan destek"),
@@ -236,7 +260,8 @@ struct NativeRemoteDesktopView: View {
 						)
 					}
 				}
-				WebButton(label: "Ctrl+Alt+Del", icon: "keyboard", enabled: session.phase == .connected && !viewOnly) {
+				}
+				WebButton(label: "Ctrl+Alt+Del", icon: "keyboard", enabled: session.phase == .connected && !readOnly) {
 					session.ctrlAltDel()
 				}
 				WebButton(label: "Tam ekran", icon: "arrow.up.left.and.arrow.down.right") {
@@ -253,7 +278,7 @@ struct NativeRemoteDesktopView: View {
 					tone: .primary,
 					enabled: online
 				) {
-					Task { await session.start(deviceId: deviceId, model: model, viewOnly: viewOnly, quality: quality) }
+					Task { await start() }
 				}
 			}
 		}
@@ -282,8 +307,8 @@ struct NativeRemoteDesktopView: View {
 				if session.serverViewOnly || viewOnly {
 					WebBadge(text: "Yalnızca izle", icon: "eye")
 				}
-				if quality == "speed" {
-					WebBadge(text: "1280x720", mono: true)
+				if let scale = session.scale {
+					WebBadge(text: scale, mono: true)
 				}
 				if quality == "auto" {
 					WebBadge(text: "Otomatik", icon: "gauge.with.dots.needle.33percent")
@@ -297,7 +322,7 @@ struct NativeRemoteDesktopView: View {
 		case .connected: return "Bağlı"
 		case .connecting, .starting: return "Bağlanıyor…"
 		case .error: return "Bağlantı kurulamadı"
-		case .ended: return "Oturum sona erdi"
+		case .ended: return session.status ?? "Oturum sona erdi"
 		case .idle: return "Bağlı değil"
 		}
 	}
@@ -310,56 +335,44 @@ struct NativeRemoteDesktopView: View {
 		}
 	}
 
+	private var readOnly: Bool { viewOnly || session.serverViewOnly }
+
 	@ViewBuilder
 	private func screen(_ p: Palette) -> some View {
-		if session.phase == .connected || session.phase == .connecting {
-			if session.image != nil || session.phase == .connected {
-				VStack(spacing: 0) {
-					RemoteCanvas(
-						image: session.image,
-						fbWidth: session.fbWidth,
-						fbHeight: session.fbHeight,
-						viewOnly: viewOnly || session.serverViewOnly,
-						onPointer: { x, y, mask in session.pointer(x: x, y: y, mask: mask) },
-						onTap: { typing = true }
-					)
-					.overlay {
-						TextField("", text: $typed)
-							.focused($typing)
-							.textInputAutocapitalization(.never)
-							.autocorrectionDisabled()
-							.opacity(0.01)
-							.frame(width: 1, height: 1)
-							.onChange(of: typed) { old, new in
-								if new.hasPrefix(old), new.count > old.count {
-									for char in new.dropFirst(old.count) {
-										session.type(char)
-									}
-									if new.count > 40 { typed = "" }
-								} else if old.hasPrefix(new), new.count < old.count {
-									for _ in 0..<(old.count - new.count) { session.backspace() }
-									typed = new
-								} else {
-									typed = new
-								}
-							}
-					}
-					chalkTray(p)
-				}
+		VStack(spacing: 0) {
+			if let image = session.image, session.phase == .connected {
+				surface(image, keys: !fullscreen)
+					.clipShape(RoundedRectangle(cornerRadius: 4))
+					.overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x142223).opacity(0.7), lineWidth: 4))
+			} else if session.isLive {
+				connectingScreen(p)
 			} else {
-				VStack(spacing: 0) {
-					connectingScreen(p)
-					chalkTray(p)
-				}
-			}
-		} else {
-			VStack(spacing: 0) {
 				StripedScreen(
 					text: online
 						? "Bağlandığınızda tahtada bir uyarı görünür; ayarlıysa öğretmenden onay istenir."
 						: "Tahta çevrimdışı. Tahta açılıp ağa bağlandığında yeniden deneyin."
 				)
-				chalkTray(p)
+			}
+			chalkTray(p)
+		}
+	}
+
+	private func surface(_ image: UIImage, keys: Bool) -> some View {
+		RemoteCanvas(
+			image: image,
+			viewOnly: readOnly,
+			onPointer: { x, y, mask in session.pointer(x: x, y: y, mask: mask) },
+			onTap: { typing = true }
+		)
+		.background {
+			// Only one of the page and the full-screen cover may own the keyboard.
+			if keys {
+				KeyInput(
+					active: $typing,
+					onText: { session.type($0) },
+					onKey: { session.key($0) },
+					onControl: { session.control($0) }
+				)
 			}
 		}
 	}
@@ -389,32 +402,27 @@ struct NativeRemoteDesktopView: View {
 	private var fullscreenView: some View {
 		ZStack(alignment: .topTrailing) {
 			Color(hex: 0x0B1411).ignoresSafeArea()
-			if let image = session.image, session.fbWidth > 0, session.fbHeight > 0 {
-				RemoteCanvas(
-					image: image,
-					fbWidth: session.fbWidth,
-					fbHeight: session.fbHeight,
-					viewOnly: viewOnly || session.serverViewOnly,
-					onPointer: { x, y, mask in session.pointer(x: x, y: y, mask: mask) },
-					onTap: {}
-				)
-				.frame(maxWidth: .infinity, maxHeight: .infinity)
+			if let image = session.image {
+				surface(image, keys: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else {
+				ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
 			}
 			Button {
+				typing = false
 				fullscreen = false
 			} label: {
 				Image(systemName: "xmark")
 					.foregroundStyle(.white)
 					.padding(12)
+					.background(.black.opacity(0.4), in: Circle())
 			}
+			.accessibilityLabel("Tam ekrandan çık")
 		}
 	}
 }
 
 private struct RemoteCanvas: View {
-	let image: UIImage?
-	let fbWidth: Int
-	let fbHeight: Int
+	let image: UIImage
 	let viewOnly: Bool
 	let onPointer: (Int, Int, Int) -> Void
 	let onTap: () -> Void
@@ -424,67 +432,55 @@ private struct RemoteCanvas: View {
 	@State private var moved = false
 
 	var body: some View {
-		let ratio = fbWidth > 0 && fbHeight > 0 ? CGFloat(fbWidth) / CGFloat(fbHeight) : 16 / 9
 		GeometryReader { geo in
 			ZStack {
 				Color(hex: 0x1B302B)
-				if let image {
-					Image(uiImage: image)
-						.resizable()
-						.interpolation(.none)
-						.scaledToFit()
-				}
+				Image(uiImage: image)
+					.resizable()
+					.interpolation(.medium)
+					.scaledToFit()
 			}
 			.contentShape(Rectangle())
 			.gesture(
 				DragGesture(minimumDistance: 0)
 					.onChanged { value in
-						guard !viewOnly, fbWidth > 0, fbHeight > 0 else { return }
+						let point = map(value.location, in: geo.size)
 						if !pressed {
 							pressed = true
 							moved = false
+						} else if point == last {
+							return
 						}
-						if abs(value.translation.width) > 2 || abs(value.translation.height) > 2 {
-							moved = true
-						}
-						let point = map(value.location, in: geo.size)
-						if point != last {
-							last = point
-							onPointer(point.0, point.1, 1)
-						}
+						if abs(value.translation.width) > 4 || abs(value.translation.height) > 4 { moved = true }
+						last = point
+						onPointer(point.0, point.1, 1)
 					}
 					.onEnded { _ in
-						if pressed {
-							onPointer(last.0, last.1, 0)
-							pressed = false
-						}
+						guard pressed else { return }
+						pressed = false
+						onPointer(last.0, last.1, 0)
 						if !moved { onTap() }
-					}
+					},
+				including: viewOnly ? .none : .all
 			)
 		}
-		.aspectRatio(ratio, contentMode: .fit)
-		.clipShape(RoundedRectangle(cornerRadius: 4))
-		.overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(hex: 0x142223).opacity(0.7), lineWidth: 4))
+		.aspectRatio(image.size, contentMode: .fit)
+		.accessibilityLabel("Tahta ekranı")
 	}
 
 	private func map(_ location: CGPoint, in size: CGSize) -> (Int, Int) {
-		let fw = CGFloat(max(fbWidth, 1))
-		let fh = CGFloat(max(fbHeight, 1))
-		let scale = min(size.width / fw, size.height / fh)
-		let drawWidth = fw * scale
-		let drawHeight = fh * scale
-		let originX = (size.width - drawWidth) / 2
-		let originY = (size.height - drawHeight) / 2
-		let x = Int(((location.x - originX) / scale).rounded())
-		let y = Int(((location.y - originY) / scale).rounded())
-		return (min(max(x, 0), fbWidth - 1), min(max(y, 0), fbHeight - 1))
+		let scale = min(size.width / image.size.width, size.height / image.size.height)
+		let originX = (size.width - image.size.width * scale) / 2
+		let originY = (size.height - image.size.height * scale) / 2
+		let x = Int((location.x - originX) / scale)
+		let y = Int((location.y - originY) / scale)
+		return (min(max(x, 0), Int(image.size.width) - 1), min(max(y, 0), Int(image.size.height) - 1))
 	}
 }
 
 struct StripedScreen: View {
 	let text: String
 	@Environment(\.colorScheme) private var scheme
-	@State private var tick = 0
 
 	var body: some View {
 		let p = Palette.of(scheme)

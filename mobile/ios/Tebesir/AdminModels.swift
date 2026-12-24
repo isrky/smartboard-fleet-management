@@ -31,6 +31,7 @@ struct SchoolDetail: Codable {
 	let groups: [SchoolGroup]?
 	let boards: [SchoolBoard]?
 	let canManage: Bool?
+	let canDelete: Bool?
 }
 
 struct AlertRuleRow: Codable, Identifiable {
@@ -69,8 +70,16 @@ struct AlertMeta: Codable {
 	let rules: [AlertRuleRow]?
 	let channels: [ChannelRow]?
 	let kinds: [String]?
+	let kindMeta: [String: AlertKindMeta]?
+	let capabilities: NotifyCapabilities?
 	let canManageGlobal: Bool?
 	let schools: [School]?
+}
+
+/// Which notification channels the server is set up for.
+struct NotifyCapabilities: Codable {
+	let smtp: Bool?
+	let telegram: Bool?
 }
 
 struct EnrollmentTokenRow: Codable, Identifiable {
@@ -83,6 +92,18 @@ struct EnrollmentTokenRow: Codable, Identifiable {
 	let maxUses: Int?
 	let expiresAt: String?
 	let createdAt: String?
+	let createdBy: String?
+}
+
+/// A board that enrolled with one of the live tokens.
+struct TokenBoard: Codable, Identifiable {
+	let id: String
+	let tokenId: String?
+	let name: String?
+	let hostname: String?
+	let status: String?
+	let roomName: String?
+	let enrolledAt: String?
 }
 
 struct RecentEnrollment: Codable, Identifiable {
@@ -101,6 +122,7 @@ struct EnrollmentResponse: Codable {
 	let rooms: [RoomRow]?
 	let tokens: [EnrollmentTokenRow]?
 	let recent: [RecentEnrollment]?
+	let boards: [TokenBoard]?
 	let enrolledWeek: Int?
 	let latestRelease: String?
 	let canManageReleases: Bool?
@@ -155,6 +177,8 @@ struct ReleaseRow: Codable, Identifiable {
 	let notes: String?
 	let uploadedAt: String?
 	let source: String?
+	/// Boards running this version.
+	let boards: Int?
 	var id: String { version }
 }
 
@@ -164,6 +188,7 @@ struct SettingsResponse: Codable {
 	let users: [AdminUserRow]?
 	let agent: AgentSettings?
 	let releases: [ReleaseRow]?
+	let signingFingerprint: String?
 	let schools: [School]?
 	let canManageReleases: Bool?
 }
@@ -173,7 +198,18 @@ struct SoftwareStrip: Codable {
 	let pending: Int?
 	let upgradablePackages: Int?
 	let packages: Int?
+	let belowTarget: Int?
+	let nonCompliant: Int?
 	let policies: Int?
+}
+
+struct PolicySummary: Codable {
+	let boards: Int?
+	let compliant: Int?
+	let missingRequired: Int?
+	let forbiddenPresent: Int?
+	let belowTarget: Int?
+	let etapUnknown: Int?
 }
 
 struct SoftwarePolicy: Codable, Identifiable {
@@ -189,6 +225,7 @@ struct SoftwarePolicy: Codable, Identifiable {
 	let enabled: Bool?
 	let createdAt: String?
 	let manageable: Bool?
+	let summary: PolicySummary?
 }
 
 struct SoftwareUpdateBoard: Codable, Identifiable {
@@ -308,12 +345,9 @@ struct ActionOK: Codable {
 
 struct IDResponse: Codable {
 	let id: String?
-	let created: Bool?
-	let version: Int?
+}
+
+struct PasswordResponse: Codable {
+	/// Changing the password ends every session, so this device gets a new one.
 	let token: String?
-	let command: String?
-	let script: String?
-	let label: String?
-	let expiresAt: String?
-	let seeded: Int?
 }

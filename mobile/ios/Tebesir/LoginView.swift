@@ -8,6 +8,9 @@ struct LoginView: View {
 	@State private var visible = false
 	@State private var showServer = false
 	@State private var server = ServerConfig.baseURLString
+	@FocusState private var field: Field?
+
+	private enum Field { case email, password }
 
 	var body: some View {
 		let p = Palette.of(scheme)
@@ -43,7 +46,7 @@ struct LoginView: View {
 				.padding(.top, 8)
 
 				if let error = model.error {
-					WebAlert(text: loginError(error), tone: p.error, icon: "xmark.circle")
+					WebAlert(text: error, tone: p.error, icon: "xmark.circle")
 				}
 
 				VStack(alignment: .leading, spacing: 6) {
@@ -57,6 +60,9 @@ struct LoginView: View {
 								.keyboardType(.emailAddress)
 								.textContentType(.username)
 								.autocorrectionDisabled()
+								.submitLabel(.next)
+								.focused($field, equals: .email)
+								.onSubmit { field = .password }
 						}
 						.webInput()
 					}
@@ -74,6 +80,9 @@ struct LoginView: View {
 								}
 							}
 							.textContentType(.password)
+							.submitLabel(.go)
+							.focused($field, equals: .password)
+							.onSubmit { submit() }
 							.autocorrectionDisabled()
 							.textInputAutocapitalization(.never)
 							Button {
@@ -100,8 +109,7 @@ struct LoginView: View {
 					enabled: !model.busy && !email.isEmpty && !password.isEmpty,
 					fullWidth: true
 				) {
-					ServerConfig.save(server)
-					Task { await model.login(email: email, password: password) }
+					submit()
 				}
 				.padding(.top, 4)
 				.overlay(alignment: .leading) {
@@ -124,7 +132,7 @@ struct LoginView: View {
 
 				if showServer {
 					WebField("Mobil API adresi") {
-						TextField("https://mobile-api.example.com", text: $server)
+						TextField(ServerConfig.defaultBaseURL, text: $server)
 							.textInputAutocapitalization(.never)
 							.keyboardType(.URL)
 							.autocorrectionDisabled()
@@ -145,7 +153,7 @@ struct LoginView: View {
 						Image(systemName: "checkmark.shield")
 							.font(.system(size: 13))
 							.foregroundStyle(p.baseContent.opacity(0.7))
-						Text("Oturum 7 gün boyunca açık kalır. Ortak kullanılan bilgisayarlarda işiniz bitince çıkış yapın.")
+						Text("Oturum 7 gün boyunca açık kalır. Ortak kullanılan cihazlarda işiniz bitince çıkış yapın.")
 					}
 				}
 				.font(.system(size: 13))
@@ -162,11 +170,15 @@ struct LoginView: View {
 		.background(p.base100.ignoresSafeArea())
 	}
 
-	private func loginError(_ error: String) -> String {
-		let lower = error.lowercased()
-		if lower.contains("invalid") || lower.contains("credential") || lower.contains("hatalı") {
-			return "E-posta veya parola hatalı."
+	private func submit() {
+		guard !model.busy, !email.isEmpty, !password.isEmpty else { return }
+		if let problem = ServerConfig.problem(server) {
+			model.error = problem
+			showServer = true
+			return
 		}
-		return "Oturum açılamadı. Lütfen tekrar deneyin."
+		ServerConfig.save(server)
+		server = ServerConfig.baseURLString
+		Task { await model.login(email: email.trimmingCharacters(in: .whitespaces), password: password) }
 	}
 }
