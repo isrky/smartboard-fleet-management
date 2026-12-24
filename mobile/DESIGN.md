@@ -28,6 +28,9 @@ Shared sources:
 | empty state (`px-3 py-10 text-center`)    | `WebEmpty`                | `WebEmpty`                |
 | `dl grid grid-cols-[9rem_1fr]`            | `WebKVRow`                | `WebKVRows`               |
 
+| page grid (`lg:grid-cols-…`) | `WebColumns` | `WebColumns` |
+| `aside` navigation (tablets) | `Sidebar` | `Sidebar` |
+
 Rules:
 
 - Panel/card background is `base100` with a 1 px `base300` border, radius 8. Do **not** use filled
@@ -41,6 +44,25 @@ Rules:
 - No invented microcopy. Take Turkish strings from `messages/tr.json` or the web page.
 - Do not add extra controls that the web page does not have.
 - Keep every existing API call, permission check, debug route and action working.
+
+## Tablets
+
+Android tablets (window from 600 × 480 dp) and iPads (regular width and height) get the web console's
+layout instead of the phone's tab bar. Both apps use the same measures, in dp and points.
+
+- **Navigation:** the web's sidebar with its groups and order. From a window width of 1100 it is 236
+  wide with full labels; below that it is a narrow rail with an icon and a short label
+  (`AppSection.shortLabel`). A section's first page has no top bar; a page opened from it does.
+- **Lists with records:** boards and jobs open the record in a `SplitPane`, beside a 360 wide list when
+  the content is at least 860 wide, otherwise on top of the list. Turning the tablet must not restart
+  the page: a connected terminal or remote desktop stays connected.
+- **Pages:** `WebColumns` puts panels side by side from its `minWidth` on. Below that they stack in
+  the order of the source, so write them in the order the phone should show. The status strip, gauges,
+  key-value rows and quick actions choose their number of columns by width.
+- **Boards:** the list is the web's table where at least its small set of columns fits, else rows.
+
+Layouts follow the width they are given, never the device model, so split screen and small tablets
+need no code of their own. Check every page change on a phone, and on a tablet in both orientations.
 
 ## Web page → mobile file map
 
@@ -60,6 +82,7 @@ Rules:
 | `(app)/enrollment/+page.svelte`  | `ui/EnrollmentScreen.kt`                        | `EnrollmentView.swift`                             |
 | `(app)/settings/+page.svelte`    | `ui/SettingsScreen.kt`                          | `SettingsView.swift`                               |
 | shell / navigation               | `MainActivity.kt`                               | `App.swift` + `MoreViews.swift`                    |
+| shell on tablets                 | `ui/Sidebar.kt`, `ui/AdaptiveLayout.kt`         | `TabletShell.swift`, `AdaptiveLayout.swift`        |
 
 Device detail, remote desktop and terminal are already ported — do not regress them.
 

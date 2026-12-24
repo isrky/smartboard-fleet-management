@@ -1,12 +1,14 @@
-# Tebeşir Mobile (experimental)
+# Tebeşir Mobile
 
 Two native clients for the Tebeşir console — **Android (Kotlin + Jetpack Compose)** and
 **iOS (SwiftUI)** — plus a small bearer-token API that lets them talk to the same database and
 better-auth sessions as the web app. Remote desktop and terminal are native too: the apps speak
 RFB and the PTY framing directly over the gateway tunnel, with no WebView.
 
-> This directory is intentionally outside the production app. Nothing in `src/`, `gateway/` or
-> `agent/` is changed. Once the clients are accepted, they can be promoted into the main project.
+The API does not repeat the console's rules. Permissions, form validation, commands, automations,
+notifications, the audit log and pushed files come from `src/lib/server/core/` and its neighbours, which
+the SvelteKit app uses too. That code must not import `$lib` or `$app` at run time: the API runs it
+under plain Bun.
 
 ## What is included
 
@@ -41,13 +43,13 @@ The two clients deliberately use the **same palette** as the web console (`tebes
 Both platforms talk to the same gateway tunnel as the web console, but implement the client side
 natively:
 
-| Piece     | Android                                                                           | iOS                                                    |
-| --------- | --------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Transport | OkHttp WebSocket (`Sec-WebSocket-Protocol: binary`)                               | `URLSessionWebSocketTask`                              |
-| RFB       | `remote/VncSession.kt` — 3.3/3.8, 32bpp true colour, Raw + CopyRect + DesktopSize | `VNCClient.swift` — same subset                        |
-| Terminal  | `remote/TerminalSession.kt` + xterm parser (CSI/SGR/alternate screen/scrollback)  | `TerminalClient.swift` + Swift port of the same parser |
-| Rendering | Compose `Canvas`                                                                  | SwiftUI `Canvas`                                       |
-| Input     | touch → RFB pointer events; hidden text field → key events                        | `DragGesture` → RFB pointer; `TextField` → key events  |
+| Piece     | Android                                                            | iOS                                          |
+| --------- | ------------------------------------------------------------------ | -------------------------------------------- |
+| Transport | `remote/TunnelSocket.kt` (OkHttp)                                  | `TunnelSocket.swift` (`URLSession`)          |
+| RFB       | `remote/VncClient.kt`: 3.3/3.8, true colour, Raw, CopyRect, resize | `VNCClient.swift`: the same subset           |
+| Terminal  | `remote/TerminalClient.kt` + `remote/TerminalEmulator.kt`          | `TerminalClient.swift`                       |
+| Rendering | Compose `Canvas`                                                   | SwiftUI `Canvas`                             |
+| Input     | touch → RFB pointer; `ui/KeyInput.kt` → keys                       | touch → RFB pointer; `KeyInput.swift` → keys |
 
 ### Design source: the web markup, not a new theme
 
@@ -86,9 +88,8 @@ badges, flat 32 dp buttons) and the web labels:
 | `root kabuğu`, `Terminali aç`, terminal notice                                       | same                 | same                 |
 | 16:9 `border-4` screen with the chalk tray, 65vh dark terminal pane                  | same                 | same                 |
 
-The custom key chips (`Ctrl`, `Esc`, `Tab`, arrows, `Ctrl+C/D/L`) were removed: the web terminal
-does not show them either. Tapping the remote screen or the terminal pane focuses a hidden text
-field and opens the platform keyboard, mirroring noVNC/xterm's textarea.
+Phone keyboards have no `Esc`, `Tab`, `Ctrl` or arrows, so both screens show a row with those keys and
+a button that opens the keyboard; the terminal's row also pastes. `Ctrl` applies to the next key.
 
 Colours come from the same tokens on all three surfaces: `base100`, `base200`, `base300`,
 `baseContent`, `primary`, `secondary`, `accent`, `neutral`, `info`, `success`, `warning`, `error`
@@ -105,7 +106,7 @@ iOS (SwiftUI) ─────┘                                │
                                                     └─ WebSocket tickets → gateway /tunnel → RFB / PTY
 ```
 
-- `mobile/server/` — experimental API (`:8790`). It shares RBAC rules, school scoping, audit log,
+- `mobile/server/` — JSON API (`:8790`). It shares RBAC rules, school scoping, audit log,
   tickets and the gateway control channel with the web app.
 - `mobile/android/` — Gradle project, app id `tr.edu.tebesir.mobile`.
 - `mobile/ios/` — SwiftUI project generated with XcodeGen, bundle id `tr.edu.tebesir.mobile`.
@@ -124,7 +125,7 @@ iOS (SwiftUI) ─────┘                                │
 ## Run the mobile API
 
 ```sh
-DATABASE_URL=postgres://arif@127.0.0.1:5434/local \
+DATABASE_URL=postgres://root:mysecretpassword@127.0.0.1:5434/local \
 BETTER_AUTH_SECRET=dev-placeholder-secret-dev-placeholder \
 WEB_ORIGIN=http://127.0.0.1:5173 \
 GATEWAY_PUBLIC_URL=ws://127.0.0.1:8787 \
@@ -133,8 +134,9 @@ bun mobile/server/index.ts
 ```
 
 The API listens on `http://127.0.0.1:8790`. Emulator uses `http://10.0.2.2:8790`, iOS simulator
-uses `http://127.0.0.1:8790`. For a physical device, change `ApiConfig.BASE_URL` /
-`APIClient.baseURL` to the Mac's LAN address.
+uses `http://127.0.0.1:8790`. For another server, tap **Sunucu** on the login screen; the choice is kept
+on the device. Release builds accept only `https://`; debug builds also accept `http://`, for testing on
+the local network.
 
 Health check and smoke test:
 
@@ -158,7 +160,7 @@ bun mobile/scripts/mock-tunnel.ts            # ws://127.0.0.1:8899
 
 # terminal 2: API with the override
 MOBILE_DEV_TUNNEL=ws://127.0.0.1:8899 \
-DATABASE_URL=postgres://arif@127.0.0.1:5434/local \
+DATABASE_URL=postgres://root:mysecretpassword@127.0.0.1:5434/local \
 BETTER_AUTH_SECRET=dev-placeholder-secret-dev-placeholder \
 WEB_ORIGIN=http://127.0.0.1:5173 \
 GATEWAY_PUBLIC_URL=ws://127.0.0.1:8787 \
@@ -249,7 +251,7 @@ and never ships in a release build.
 All routes require `Authorization: Bearer <session-token>` except login/health.
 
 ```
-POST /api/v1/login
+POST /api/v1/login | /logout
 GET  /api/v1/me | /overview | /devices | /devices/:id?range=6h|24h|7d
 GET  /api/v1/alerts?tab=active|history&severity= | /alerts/meta
 POST /api/v1/alerts/ack | /alerts/delete
@@ -278,48 +280,32 @@ POST /api/v1/devices/:id/terminal # returns a gateway tunnel ticket (PTY, cols/r
 GET  /api/v1/stream               # Server-Sent Events
 ```
 
+Errors are `{ "error": "<Turkish text>", "code": "<stable code>" }`. Sign-in attempts are limited per
+account and per client address; behind a proxy, set `ADDRESS_HEADER` (and `XFF_DEPTH`) as for the web
+console, otherwise all clients share one address. Pushed files are stored in `UPLOAD_DIR`, which must be
+the web console's directory, because the boards download them from there.
+
 ## Known limits
 
-- **Real-board validation**: the native transports are verified end-to-end against the mock
-  tunnel on both simulators/emulator; a real x11vnc/PTY session still needs a school board.
-- **Quality tiers**: the web's experimental `rdQuality.ts` ladder is not reproduced; `Hız` maps
-  to the same `1280x720` server-side scale, `Otomatik`/`Dengeli`/`Kalite` request the native board
-  resolution.
-- **Clipboard / text selection**: the web's noVNC clipboard panel and terminal text selection have
-  no native equivalent yet. Typing goes through the hidden text field (noVNC/xterm behaviour); the
-  custom key chips were intentionally removed because the web terminal does not show them either.
-- **Web-only data/actions**: the experimental mobile API does not expose every field used by the
-  web pages (overview trend points, bulk-selection actions, school alert/update counts, software
-  below-target lists, script hashes/run dialog, global command tab, audit details/CSV export,
-  per-token enrollment boards, release upload, permission matrix). Those sections are present but
-  show the data the API provides; the rest stays in the web console.
-- **Theme / locale switch**: the apps follow the system light/dark appearance; there is no in-app
-  `tebesir`/`karatahta` selector and no TR/EN switch (the web console has both).
-- Agent release upload needs a file picker; listing and update commands are native, uploading is
-  still done from the web console.
-- Notification-channel “send test” is kept in the web console; rules/channels can be created,
-  edited and deleted natively.
-- The API binds loopback by default; expose it only through a TLS reverse proxy if a physical
-  device must connect.
-- The demo Postgres lives in `/tmp`; after a reboot recreate it with the project's migration and
-  seed commands.
+- **Real boards**: remote desktop and terminal are verified against the mock tunnel; a session with a
+  real x11vnc/PTY still needs a school board.
+- **Quality tiers**: `Hız` asks the board for `1280x720`; `Otomatik` starts at the native resolution and
+  falls back to that when the connection is slow.
+- **Clipboard**: the terminal pastes text; copying from it and the remote desktop's clipboard panel exist
+  only on the web.
+- **Web only**: agent release upload, CSV export of the audit log, the list of single commands under jobs,
+  policy remediation details and live screen previews of boards.
+- **Language and theme**: the apps are in Turkish and follow the phone's light/dark setting.
+- **Push notifications**: none. Alerts reach a closed app only through the e-mail, Telegram and webhook
+  channels. Push needs a Firebase project and a paid Apple Developer account.
 
 ## Validation
 
 ```sh
-bun mobile/scripts/api-smoke.ts
+bun run check                        # includes the API's types
+DATABASE_URL=… bun run test:mobile   # API tests; the database must be migrated
+bun mobile/scripts/api-smoke.ts      # against a running API
 mobile/scripts/compare.sh --no-build
 ```
 
-For the native transports:
-
-```sh
-# Android: tap the terminal field and run a command
-adb shell input tap 540 2127 && adb shell input text "colors" && adb shell input keyevent 66
-# RFB pointer round-trip: tap inside the remote canvas; the mock crosshair moves
-```
-
-Last verified with 2 schools, 16 boards (12 online), 5 open alerts, 1 power schedule, the mock
-RFB/PTY tunnel, and screenshots for `device/<uuid>/remote` + `device/<uuid>/terminal` on both
-platforms in both `tebesir` (light) and `karatahta` (dark) appearances. The terminal surface itself
-is always the dark chalkboard colour, exactly like xterm in the web console.
+`deploy.yml` runs the first two for every change, `mobile.yml` builds both apps.

@@ -35,6 +35,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      # the mobile API tests run against a migrated database
+      db:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -44,6 +55,8 @@ jobs:
       - run: bun run lint
       - run: bun run check
       - run: bunx vitest --run --project server
+      - run: bun run db:migrate
+      - run: bun run test:mobile
 
   build:
     needs: test

@@ -125,7 +125,7 @@ docker compose run --rm tools bun run seed -- --email <first-admin-email> --pass
 
 ### Mobile API on the server
 
-The Android/iOS clients talk to the experimental JSON API, not to the SvelteKit HTML routes. It
+The Android/iOS clients talk to the JSON API in `mobile/server`, not to the SvelteKit HTML routes. It
 shares the same Postgres, `BETTER_AUTH_SECRET`, `TUNNEL_TICKET_SECRET` and `SIGNING_KEY_SEED` as the
 gateway, so remote-desktop tickets and RBAC stay identical.
 
@@ -156,9 +156,11 @@ mobile/dist/TebesirMobile-0.2.0-dev.ipa   # development-signed IPA (registered d
 
 - The APK is signed with `mobile/android/release.keystore` (alias `tebesir`, store/key password
   from `TEBESIR_STORE_PASSWORD` / `TEBESIR_KEY_PASSWORD`). Keep that file for future updates; a different key makes updates impossible.
-- The IPA uses the free personal team `Q9A23RX83H`. Its provisioning profile lists the three
-  devices already registered in Xcode and expires after 7 days. Add a new iPhone UDID in Xcode,
-  then re-export; it is not a TestFlight/App Store build.
+- The IPA is signed with the team `Q9A23RX83H` and runs only on devices registered with it, until its
+  provisioning profile expires after a year. To add a device, connect it to a Mac with Xcode (USB or the same
+  network) and build for it with
+  `xcodebuild … -allowProvisioningUpdates -allowProvisioningDeviceRegistration`; it is not a
+  TestFlight/App Store build.
 - Rebuild the APK with a different server baked in:
   `./gradlew :app:assembleRelease -PmobileApiUrl=https://mobile-api.example.com`.
 - Rebuild the IPA after changing the server default: update `ServerConfig.defaultBaseURL` in
