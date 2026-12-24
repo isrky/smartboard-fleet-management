@@ -1,6 +1,6 @@
 // Pure helpers shared by the power-schedule editor (browser) and the /schedules actions (server).
 // Weekly grid rows are Monday-first, matching the Turkish week; PowerSchedule uses 0 = Sunday.
-import type { PowerSchedule } from '$lib/protocol';
+import type { PowerSchedule } from '../../protocol';
 
 export type DayRow = {
 	/** 0 = Sunday … 6 = Saturday (same as PowerSchedule.days[].weekday) */

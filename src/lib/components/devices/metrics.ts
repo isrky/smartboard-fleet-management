@@ -1,5 +1,5 @@
 // Health numbers derived from a board's telemetry snapshot or a live telemetry event.
-import type { TelemetrySnapshot } from '$lib/server/db/schema/fleet';
+import type { TelemetrySnapshot } from '../../server/db/schema/fleet';
 
 export type Metrics = {
 	cpuPct: number;

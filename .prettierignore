@@ -15,3 +15,12 @@ bun.lockb
 /project.inlang/
 /messages/tr.json
 /messages/en.json
+
+# Mobile app build output
+/mobile/android/.gradle/
+/mobile/android/build/
+/mobile/android/app/build/
+/mobile/ios/build/
+/mobile/ios/*.xcodeproj/
+/mobile/dist/
+/mobile/compare/

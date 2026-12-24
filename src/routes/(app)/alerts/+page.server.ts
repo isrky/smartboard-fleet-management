@@ -2,7 +2,7 @@ import { error, fail } from '@sveltejs/kit';
 import { and, asc, desc, eq, gte, inArray, isNull, ne, or, sql as dsql } from 'drizzle-orm';
 import { canManageFor, canSee } from '$lib/server/alerts/access';
 import { parseChannelForm, parseRuleForm, readChannelConfig } from '$lib/server/alerts/forms';
-import { notifyCapabilities, sendTest } from '$lib/server/alerts/notify';
+import { notifyCapabilities, sendTest, testNotice } from '$lib/server/alerts/notify';
 import { audit } from '$lib/server/audit';
 import { selectedSchoolId } from '$lib/server/context';
 import { db } from '$lib/server/db';
@@ -490,21 +490,7 @@ export const actions: Actions = {
 		await assertChannelManageable(scope, id);
 		const [ch] = await db.select().from(notificationChannel).where(eq(notificationChannel.id, id));
 		if (!ch) error(404, 'Not found');
-		const origin = event.url.origin;
-		const subject = `🧪 [Tebeşir] Test bildirimi: ${ch.name}`;
-		const result = await sendTest(ch, {
-			subject,
-			text: `Bu bir test bildirimidir. ${scope.email} tarafından ${new Date().toISOString()} tarihinde gönderildi.\n\n${origin}/alerts?tab=channels`,
-			payload: {
-				state: 'test',
-				severity: 'info',
-				title: 'Test notification',
-				message: `Sent by ${scope.email}`,
-				deviceName: '—',
-				schoolName: '—',
-				url: `${origin}/alerts?tab=channels`
-			}
-		});
+		const result = await sendTest(ch, testNotice(ch.name, scope.email, event.url.origin));
 		await audit(
 			event,
 			'notification_channel.test',

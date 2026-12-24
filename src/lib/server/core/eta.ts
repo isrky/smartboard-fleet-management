@@ -32,6 +32,23 @@ export function etaClassroom(
 	return sameSchoolCode(reg.schoolCode, schoolCode) ? reg.unitName.trim() : null;
 }
 
+/** A board's ETA Kayıt entry, checked against its school and current room. */
+export function etaView(
+	reg: EtaRegistration | null,
+	schoolCode: string | null | undefined,
+	roomName: string | null
+) {
+	if (!reg) return null;
+	const schoolMatches = sameSchoolCode(reg.schoolCode, schoolCode);
+	const unit = reg.unitName.trim();
+	return {
+		...reg,
+		schoolMatches,
+		inRoom: !!unit && roomName != null && roomKey(unit) === roomKey(roomName),
+		applicable: reg.registered && schoolMatches && !!unit
+	};
+}
+
 export type EtaApplyResult = { roomId: string; roomName: string; created: boolean };
 
 /**

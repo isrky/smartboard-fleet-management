@@ -1,11 +1,11 @@
 // Parse/validate the power-schedule editor form. No DB access (unit-tested).
-import { powerSchedule, type PowerSchedule } from '$lib/protocol';
+import { powerSchedule, type PowerSchedule } from '../../protocol';
 import {
 	gridProblems,
 	gridFromSchedule,
 	isIsoDate,
 	WEEK_ORDER
-} from '$lib/components/alerts/schedule';
+} from '../../components/alerts/schedule';
 
 export type ScheduleScope =
 	| { kind: 'global'; schoolId: null; groupId: null }

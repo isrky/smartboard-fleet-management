@@ -2,6 +2,9 @@
 import type { Component } from 'svelte';
 import type { LucideProps } from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
+import { groupColors, type GroupColor } from './colors';
+
+export { groupColors, type GroupColor };
 
 export type CountItem = {
 	label: string;
@@ -34,18 +37,6 @@ export type BoardRow = {
 	upgradableCount: number;
 	alerts: number;
 };
-
-export const groupColors = [
-	'neutral',
-	'primary',
-	'secondary',
-	'accent',
-	'info',
-	'success',
-	'warning',
-	'error'
-] as const;
-export type GroupColor = (typeof groupColors)[number];
 
 export type GroupRow = { id: string; name: string; color: GroupColor; deviceIds: string[] };
 

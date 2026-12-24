@@ -1,4 +1,4 @@
-# Experimental mobile HTTP API (JSON + SSE) for the native Android/iOS clients.
+# Mobile HTTP API (JSON + SSE) for the native Android/iOS clients.
 # Shares the web console's Postgres, secrets and gateway. Build context is the repo root.
 FROM oven/bun:1.4
 
@@ -11,6 +11,10 @@ RUN bun install --frozen-lockfile --production
 COPY tsconfig.json ./
 COPY src ./src
 COPY mobile/server ./mobile/server
+
+# The volume is shared with the web console, which runs as uid 1000 (`node` there, `bun` here).
+RUN mkdir -p /app/data/releases && chown -R bun:bun /app/data
+USER bun
 
 EXPOSE 8790
 

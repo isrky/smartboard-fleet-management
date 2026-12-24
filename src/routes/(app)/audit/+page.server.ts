@@ -2,7 +2,7 @@ import { asc, desc, eq, inArray, isNotNull, and, sql } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { auditLog, user, userSchool } from '$lib/server/db/schema';
 import { authorize } from '$lib/server/rbac';
-import { auditScope, auditWhere, parseFilters } from './filters.server';
+import { auditScope, auditWhere, parseFilters } from '$lib/server/core/audit-filter';
 import type { PageServerLoad } from './$types';
 
 const PAGE_SIZE = 50;

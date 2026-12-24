@@ -1,10 +1,11 @@
 import { fail } from '@sveltejs/kit';
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { parseRange, rangeSpec } from '$lib/components/devices/metrics';
+import { parseRange } from '$lib/components/devices/metrics';
 import { parseTab } from '$lib/components/devices/nav';
 import { audit } from '$lib/server/audit';
-import { applyEtaRoom, roomKey, sameSchoolCode } from '$lib/server/core/eta';
+import { applyEtaRoom, etaView } from '$lib/server/core/eta';
+import { metricSeries } from '$lib/server/core/metrics';
 import { signTicket } from '$lib/server/core/tickets';
 import { db } from '$lib/server/db';
 import {
@@ -15,7 +16,6 @@ import {
 	deviceEvent,
 	deviceGroup,
 	deviceGroupMember,
-	deviceMetric,
 	devicePackage,
 	deviceUpgradable,
 	remoteSession,
@@ -27,33 +27,7 @@ import { loadScopedDevice } from '$lib/server/devices/fleet';
 import { authorize, can } from '$lib/server/rbac';
 import { control, publish } from '$lib/server/realtime';
 import { gatewayUrl, secrets } from '$lib/server/secrets';
-import type { EtaRegistration } from '$lib/protocol';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
-
-async function metricSeries(deviceId: string, range: ReturnType<typeof parseRange>) {
-	const spec = rangeSpec[range];
-	// Inline the (constant, integer) bucket size: a bound parameter would make the SELECT and
-	// GROUP BY expressions differ and Postgres would reject the query.
-	const bucket = sql`date_bin(${sql.raw(`'${Math.trunc(spec.bucketMinutes)} minutes'`)}::interval, ${deviceMetric.ts}, timestamptz '2000-01-01')`;
-	const rows = await db
-		.select({
-			t: sql<number>`extract(epoch from ${bucket}) * 1000`.mapWith(Number),
-			cpu: sql<number>`round(avg(${deviceMetric.cpuPct})::numeric, 1)`.mapWith(Number),
-			mem: sql<number>`round(avg(${deviceMetric.memPct})::numeric, 1)`.mapWith(Number),
-			disk: sql<number>`round(avg(${deviceMetric.diskPct})::numeric, 1)`.mapWith(Number),
-			temp: sql<number | null>`round(avg(${deviceMetric.tempC})::numeric, 1)`
-		})
-		.from(deviceMetric)
-		.where(
-			and(
-				eq(deviceMetric.deviceId, deviceId),
-				sql`${deviceMetric.ts} > now() - ${`${spec.hours} hours`}::interval`
-			)
-		)
-		.groupBy(bucket)
-		.orderBy(bucket);
-	return rows.map((r) => ({ ...r, temp: r.temp == null ? null : Number(r.temp) }));
-}
 
 export const load: PageServerLoad = async ({ locals, params, url, depends }) => {
 	depends('app:device');
@@ -142,7 +116,7 @@ export const load: PageServerLoad = async ({ locals, params, url, depends }) => 
 
 	switch (tab) {
 		case 'overview':
-			return { ...base, metrics: await metricSeries(d.id, range) };
+			return { ...base, metrics: await metricSeries(db, d.id, range) };
 		case 'software': {
 			const [packages, upgradable] = await Promise.all([
 				db
@@ -234,30 +208,17 @@ export const load: PageServerLoad = async ({ locals, params, url, depends }) => 
 					.where(or(isNull(deviceGroup.schoolId), eq(deviceGroup.schoolId, d.schoolId)))
 					.orderBy(asc(deviceGroup.name))
 			]);
-			return { ...base, rooms, groupOptions, eta: await etaView(d, place?.roomName ?? null) };
+			const [owner] = await db
+				.select({ code: school.code })
+				.from(school)
+				.where(eq(school.id, d.schoolId));
+			const eta = etaView(d.etaRegistration, owner?.code, place?.roomName ?? null);
+			return { ...base, rooms, groupOptions, eta };
 		}
 		default:
 			return base;
 	}
 };
-
-/** The board's ETA Kayıt entry, checked against its school and current room. */
-async function etaView(
-	d: { schoolId: string; etaRegistration: EtaRegistration | null },
-	roomName: string | null
-) {
-	const reg = d.etaRegistration;
-	if (!reg) return null;
-	const [s] = await db.select({ code: school.code }).from(school).where(eq(school.id, d.schoolId));
-	const schoolMatches = sameSchoolCode(reg.schoolCode, s?.code);
-	const unit = reg.unitName.trim();
-	return {
-		...reg,
-		schoolMatches,
-		inRoom: !!unit && roomName != null && roomKey(unit) === roomKey(roomName),
-		applicable: reg.registered && schoolMatches && !!unit
-	};
-}
 
 // ---------------------------------------------------------------------------
 // Actions

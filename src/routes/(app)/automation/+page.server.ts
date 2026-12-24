@@ -5,7 +5,7 @@ import { canManageFor } from '$lib/server/alerts/access';
 import { audit } from '$lib/server/audit';
 import { executeAutomation } from '$lib/server/automation/run';
 import { nextRun, type AutomationSchedule } from '$lib/server/automation/schedule';
-import { parseAutomationForm } from '$lib/server/automation/forms';
+import { automationKinds, parseAutomationForm } from '$lib/server/automation/forms';
 import { privilegedKinds } from '$lib/server/commands';
 import { resolveTargets } from '$lib/server/core/targets';
 import { db } from '$lib/server/db';
@@ -69,10 +69,9 @@ export const load: PageServerLoad = async (event) => {
 
 	const schoolNames = new Map(targets.schools.map((s) => [s.id, s.name]));
 	const groupNames = new Map(targets.groups.map((g) => [g.id, g.name]));
-	const kinds = commandKinds.filter(
-		(k) =>
-			k !== 'set_power_schedule' && (!privilegedKinds.includes(k) || can(scope, 'manage_software'))
-	) as CommandKind[];
+	const kinds: CommandKind[] = automationKinds.filter(
+		(k) => !privilegedKinds.includes(k) || can(scope, 'manage_software')
+	);
 
 	const [scripts, releases] = await Promise.all([
 		db

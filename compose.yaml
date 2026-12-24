@@ -94,7 +94,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
-  # Mobile HTTP API for the experimental Android/iOS clients. Opt-in profile: `--profile mobile`
+  # Mobile HTTP API for the Android/iOS clients. Opt-in profile: `--profile mobile`
   # (deploy/deploy.sh enables it). Expose it through the same Cloudflare Tunnel, e.g.
   # mobile-api.<domain> -> http://mobile-api:8790.
   mobile-api:
@@ -110,8 +110,15 @@ services:
       MOBILE_ORIGIN: ${MOBILE_ORIGIN:-https://tebesir-mobile.isrky.dev}
       WEB_ORIGIN: ${ORIGIN:-https://tebesir.isrky.dev}
       GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-wss://tebesir.isrky.dev}
+      # files pushed from the apps go where the web console serves them to the boards
+      UPLOAD_DIR: /app/data/releases/uploads
+      # client address for sign-in limits and audit logs, as for web
+      ADDRESS_HEADER: ${ADDRESS_HEADER:-CF-Connecting-IP}
+      XFF_DEPTH: ${XFF_DEPTH:-1}
     ports:
       - 127.0.0.1:${MOBILE_API_PORT:-8791}:8790
+    volumes:
+      - releases:/app/data/releases
     depends_on:
       db: { condition: service_healthy }
       # same schema as web/gateway; optional so `--profile mobile` alone still starts

@@ -6,7 +6,7 @@ import { db } from '$lib/server/db';
 import { auditLog } from '$lib/server/db/schema';
 import { authorize } from '$lib/server/rbac';
 import { csvRow } from '../csv';
-import { auditWhere, parseFilters } from '../filters.server';
+import { auditWhere, parseFilters } from '$lib/server/core/audit-filter';
 import type { RequestHandler } from './$types';
 
 const BATCH = 1000;

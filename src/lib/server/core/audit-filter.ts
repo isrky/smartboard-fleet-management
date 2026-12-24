@@ -1,7 +1,7 @@
-// Shared by the audit page and its CSV export so both honour exactly the same filters and scope.
+// Audit log filters and visibility, shared by the web page, its CSV export and the mobile API.
 import { and, eq, gte, ilike, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
-import { auditLog } from '$lib/server/db/schema';
-import type { Scope } from '$lib/server/rbac';
+import { auditLog } from '../db/schema';
+import type { Scope } from './permissions';
 
 export type AuditFilters = {
 	q: string;

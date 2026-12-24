@@ -1,6 +1,6 @@
 // Form parsing/validation for automations. No DB access (script/release existence is checked
 // by the page server); pure enough to unit-test.
-import { commandArgs, commandKinds, type CommandKind } from '$lib/protocol';
+import { commandArgs, commandKinds, type CommandKind } from '../../protocol';
 import {
 	DEFAULT_TIMEZONE,
 	TIME_RE,
@@ -63,6 +63,14 @@ function words(value: string): string[] {
 	];
 }
 
+/**
+ * Kinds an automation can store. A pushed file or a video needs its own dialog, and the server
+ * pushes power schedules itself.
+ */
+export const automationKinds: CommandKind[] = commandKinds.filter(
+	(k) => k !== 'set_power_schedule' && k !== 'push_file' && k !== 'play_video_url'
+);
+
 /** Command arguments as the automation stores them (server-side builders fill script/update). */
 export function parseAutomationArgs(
 	kind: CommandKind,
@@ -113,6 +121,8 @@ export function parseAutomationArgs(
 		}
 		case 'lock_screen':
 		case 'unlock_screen':
+		case 'touch_lock':
+		case 'touch_unlock':
 		case 'screenshot':
 			return { ok: true, args: {} };
 		default:

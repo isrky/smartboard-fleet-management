@@ -1,0 +1,4 @@
+{
+	"extends": "../../gateway/tsconfig.json",
+	"include": ["**/*.ts", "../scripts/**/*.ts"]
+}

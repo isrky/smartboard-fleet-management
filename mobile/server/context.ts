@@ -1,28 +1,44 @@
-// Shared state for the experimental mobile API: database, better-auth (bearer), RBAC scope,
-// audit and the Postgres LISTEN/NOTIFY bridge used by the console.
+// Shared state for the mobile API: database, better-auth (bearer), RBAC scope, audit and the
+// Postgres LISTEN/NOTIFY bridge used by the console. Rules (who may do what, which school an audit
+// entry belongs to) come from src/lib/server/core, the same modules the web console uses.
 import { eq } from 'drizzle-orm';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { betterAuth } from 'better-auth/minimal';
 import { bearer } from 'better-auth/plugins';
-import { createDb } from '../../src/lib/server/db/client';
-import * as schema from '../../src/lib/server/db/schema';
+import { schoolOfTarget, type AuditTarget } from '../../src/lib/server/core/audit-school';
 import {
 	CONTROL_CHANNEL,
 	EVENTS_CHANNEL,
 	type ControlMessage,
 	type FleetEvent
 } from '../../src/lib/server/core/bus';
+import {
+	actionsOf,
+	asRole,
+	can,
+	canManageFor,
+	canSee,
+	type Action,
+	type Scope as BaseScope
+} from '../../src/lib/server/core/permissions';
 import { resolveSecrets } from '../../src/lib/server/core/secrets';
+import { createDb } from '../../src/lib/server/db/client';
+import * as schema from '../../src/lib/server/db/schema';
 import { env } from './env';
+import { HttpError } from './http';
+
+export { actionsOf, asRole, can, canManageFor, canSee, schema };
+export type { Action };
 
 export const { db, client: sql } = createDb(env.databaseUrl, { max: 10, onnotice: () => {} });
-export { schema };
 export const secrets = resolveSecrets({
 	BETTER_AUTH_SECRET: env.authSecret,
 	TUNNEL_TICKET_SECRET: env.tunnelSecret,
 	SIGNING_KEY_SEED: env.signingSeed
 });
 
+// Only used in-process (`auth.api.*`): its HTTP routes are not exposed, so signing in always goes
+// through /api/v1/login with its throttling and audit entry.
 export const auth = betterAuth({
 	baseURL: env.origin,
 	secret: env.authSecret,
@@ -37,75 +53,18 @@ export const auth = betterAuth({
 	plugins: [bearer()]
 });
 
-// ---------------------------------------------------------------------------
-// RBAC (mirrors src/lib/server/rbac.ts)
-
-export type Action =
-	| 'view'
-	| 'command'
-	| 'remote'
-	| 'terminal'
-	| 'enroll'
-	| 'manage_school'
-	| 'manage_software'
-	| 'manage_scripts'
-	| 'manage_alerts'
-	| 'manage_users'
-	| 'audit';
-
-export type Role = 'viewer' | 'technician' | 'school_admin' | 'superadmin';
-
-const matrix: Record<Role, Action[]> = {
-	viewer: ['view'],
-	technician: ['view', 'command', 'remote', 'enroll'],
-	school_admin: [
-		'view',
-		'command',
-		'remote',
-		'enroll',
-		'manage_school',
-		'manage_software',
-		'manage_alerts',
-		'audit'
-	],
-	superadmin: [
-		'view',
-		'command',
-		'remote',
-		'terminal',
-		'enroll',
-		'manage_school',
-		'manage_software',
-		'manage_scripts',
-		'manage_alerts',
-		'manage_users',
-		'audit'
-	]
-};
-
-export type Scope = {
-	userId: string;
-	email: string;
+export type Scope = BaseScope & {
 	name: string;
-	role: Role;
-	schoolIds: string[] | null;
+	locale: 'tr' | 'en';
+	/** The better-auth session behind this request. */
+	sessionId: string;
 };
-
-export function asRole(value: unknown): Role {
-	return value === 'viewer' ||
-		value === 'technician' ||
-		value === 'school_admin' ||
-		value === 'superadmin'
-		? value
-		: 'viewer';
-}
 
 export async function loadScope(user: {
 	id: string;
 	email: string;
-	name: string;
 	role?: unknown;
-}): Promise<Scope> {
+}): Promise<BaseScope> {
 	const role = asRole(user.role);
 	const schoolIds =
 		role === 'superadmin'
@@ -116,49 +75,46 @@ export async function loadScope(user: {
 						.from(schema.userSchool)
 						.where(eq(schema.userSchool.userId, user.id))
 				).map((r) => r.id);
-	return { userId: user.id, email: user.email, name: user.name, role, schoolIds };
+	return { userId: user.id, email: user.email, role, schoolIds };
 }
 
-export function can(scope: Scope, action: Action, schoolId?: string | null): boolean {
-	if (!matrix[scope.role].includes(action)) return false;
-	if (schoolId && scope.schoolIds && !scope.schoolIds.includes(schoolId)) return false;
-	return true;
-}
-
-export function permissions(scope: Scope): Action[] {
-	return matrix[scope.role];
-}
-
-/** id list for `where(inArray(col, ...))`; scoped with no schools must match nothing. */
-export function scopeSchools(scope: Scope): string[] | null {
-	return scope.schoolIds;
-}
-
-export class HttpError extends Error {
-	status: number;
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
-
-export async function requireScope(req: Request, action: Action = 'view') {
+/** The caller's current rights, or null when the session is gone. */
+export async function sessionScope(req: Request): Promise<Scope | null> {
 	const session = await auth.api.getSession({ headers: req.headers });
-	if (!session) throw new HttpError(401, 'Unauthorized');
-	const user = session.user as typeof session.user & { role?: unknown };
-	const scope = await loadScope(user);
-	if (!can(scope, action)) throw new HttpError(403, 'Forbidden');
+	if (!session) return null;
+	const user = session.user as typeof session.user & { role?: unknown; locale?: unknown };
+	return {
+		...(await loadScope(user)),
+		name: user.name,
+		locale: user.locale === 'en' ? 'en' : 'tr',
+		sessionId: session.session.id
+	};
+}
+
+export async function requireScope(req: Request): Promise<Scope> {
+	const scope = await sessionScope(req);
+	if (!scope) throw new HttpError(401, 'unauthorized');
+	requireAction(scope, 'view');
 	return scope;
 }
 
+/** Throws 403 unless the scope may do `action` (in `schoolId`, when given). */
+export function requireAction(scope: BaseScope, action: Action, schoolId?: string | null) {
+	if (!can(scope, action, schoolId)) throw new HttpError(403, 'forbidden');
+}
+
+export function requireManageFor(scope: BaseScope, schoolId: string | null) {
+	if (!canManageFor(scope, schoolId)) throw new HttpError(403, 'forbidden');
+}
+
 // ---------------------------------------------------------------------------
-// Audit & tunnels
+// Audit & control channel
 
 export async function audit(
-	scope: Scope,
+	scope: BaseScope,
 	ip: string | null,
 	action: string,
-	target?: { type: string; id: string },
+	target?: AuditTarget,
 	details?: Record<string, unknown>
 ) {
 	await db.insert(schema.auditLog).values({
@@ -167,19 +123,26 @@ export async function audit(
 		action,
 		targetType: target?.type,
 		targetId: target?.id,
+		// School admins only see entries that carry one of their schools.
+		schoolId: await schoolOfTarget(db, target, scope.schoolIds),
 		details,
 		ip
 	});
 }
 
-export function clientIp(req: Request): string | null {
-	const forwarded = req.headers.get('x-forwarded-for');
-	if (forwarded) return forwarded.split(',')[0]!.trim();
-	return req.headers.get('x-real-ip');
-}
-
 export async function control(msg: ControlMessage) {
 	await sql.notify(CONTROL_CHANNEL, JSON.stringify(msg));
+}
+
+/** Ask the gateway to resend agent config: to these boards, or to every board when omitted. */
+export async function pushConfig(deviceIds?: string[]) {
+	if (deviceIds && deviceIds.length === 0) return;
+	try {
+		await control({ type: 'config', deviceIds });
+	} catch (err) {
+		// The change is saved; boards also get their config when they reconnect.
+		console.error('mobile api: config push failed', err);
+	}
 }
 
 export async function publishEvent(e: FleetEvent) {
@@ -218,9 +181,4 @@ export async function subscribe(listener: (e: FleetEvent) => void) {
 	await ensureListen();
 	listeners.add(listener);
 	return () => listeners.delete(listener);
-}
-
-/** Events for scoped users only: drop events from schools they cannot see. */
-export function schoolOf(e: FleetEvent): string | null {
-	return 'schoolId' in e ? e.schoolId : null;
 }

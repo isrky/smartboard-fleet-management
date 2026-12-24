@@ -1,17 +1,12 @@
 import { error, fail, type RequestEvent } from '@sveltejs/kit';
 import { and, asc, count, eq, inArray, isNull, ne } from 'drizzle-orm';
-import { z } from 'zod';
-import {
-	asGroupColor,
-	groupColors,
-	type BoardRow,
-	type GroupRow
-} from '$lib/components/schools/model';
+import { asGroupColor, type BoardRow, type GroupRow } from '$lib/components/schools/model';
 import { audit } from '$lib/server/audit';
 import { db } from '$lib/server/db';
 import { alert, device, deviceGroup, deviceGroupMember, room, school } from '$lib/server/db/schema';
 import { authorize } from '$lib/server/rbac';
 import { control } from '$lib/server/realtime';
+import { groupSchema, roomSchema } from '$lib/server/schools/forms';
 import { formId, formIds, parseForm, updateSchool, uuid } from '../schools.server';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -109,25 +104,6 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
 // Actions — every one is `manage_school` on this school, and every row it touches
 // is re-checked to belong to this school.
 // ---------------------------------------------------------------------------
-
-const roomSchema = z.object({
-	name: z.string().trim().min(1, 'required').max(60, 'too_long'),
-	block: z
-		.string()
-		.trim()
-		.max(30, 'too_long')
-		.transform((v) => v || null),
-	floor: z
-		.string()
-		.trim()
-		.regex(/^(-?\d{1,2})?$/, 'floor_format')
-		.transform((v) => (v === '' ? null : Number(v)))
-});
-
-const groupSchema = z.object({
-	name: z.string().trim().min(1, 'required').max(60, 'too_long'),
-	color: z.enum(groupColors, 'required')
-});
 
 async function begin(event: RequestEvent) {
 	const id = schoolId(event.params as { id: string });

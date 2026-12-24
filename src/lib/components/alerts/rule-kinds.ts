@@ -1,5 +1,5 @@
 // Per-kind metadata for alert rules. Pure (no i18n) so the server can validate with it too.
-import type { AlertKind } from '$lib/server/db/schema/fleet';
+import type { AlertKind } from '../../server/db/schema/fleet';
 
 export type { AlertKind };
 

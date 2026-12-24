@@ -5,6 +5,7 @@ import { commandKinds, type CommandKind } from '$lib/protocol';
 import { emptyCounts, isBucket, statusesOf, type JobCounts } from '$lib/components/jobs/status';
 import { audit } from '$lib/server/audit';
 import { createCommands, privilegedKinds } from '$lib/server/commands';
+import { argsSummary, retryArgs } from '$lib/server/core/command-service';
 import { db } from '$lib/server/db';
 import { command, commandStatuses, device, job, room, school, user } from '$lib/server/db/schema';
 import { authorize, can, schoolFilter, type Scope } from '$lib/server/rbac';
@@ -145,44 +146,6 @@ export const load: PageServerLoad = async ({ locals, params, url, depends }) => 
 	};
 };
 
-/** Human-readable, non-secret summary of the job arguments (never the script body). */
-function argsSummary(
-	kind: string,
-	args: Record<string, unknown>
-): { key: string; value: string }[] {
-	const pick = (...keys: string[]) =>
-		keys
-			.filter((k) => args[k] != null && args[k] !== '')
-			.map((k) => ({
-				key: k,
-				value: Array.isArray(args[k]) ? (args[k] as unknown[]).join(' ') : String(args[k])
-			}));
-	switch (kind) {
-		case 'message':
-			return pick('title', 'body', 'style', 'durationSec');
-		case 'reboot':
-		case 'shutdown':
-			return pick('delaySec');
-		case 'set_volume':
-		case 'set_brightness':
-			return pick('pct');
-		case 'apt_install':
-		case 'apt_remove':
-		case 'apt_upgrade':
-			return pick('packages');
-		case 'run_script':
-			return pick('scriptId', 'version', 'interpreter', 'timeoutSec');
-		case 'collect_logs':
-			return pick('sinceHours');
-		case 'wake_neighbor':
-			return pick('macs');
-		case 'agent_update':
-			return pick('version');
-		default:
-			return [];
-	}
-}
-
 export const actions: Actions = {
 	/** New job, same kind and arguments, targeting only the boards that failed or expired. */
 	retry: async (event) => {
@@ -201,17 +164,9 @@ export const actions: Actions = {
 			.where(and(visible(scope, src.id), inArray(command.status, ['failed', 'expired'])));
 		if (failed.length === 0) return fail(400, { error: 'nothing' as const });
 
-		// run_script / agent_update args are rebuilt from trusted rows by createCommands.
-		const args =
-			kind === 'run_script'
-				? { scriptId: src.args.scriptId }
-				: kind === 'agent_update'
-					? { version: src.args.version, origin: event.url.origin }
-					: src.args;
-
 		const result = await createCommands(scope, {
 			kind,
-			args,
+			args: { ...retryArgs(kind, src.args), origin: event.url.origin },
 			target: { deviceIds: failed.map((f) => f.id) },
 			name: src.name
 		});

@@ -18,6 +18,8 @@ type Socket = {
 	stage: 'version' | 'security' | 'result' | 'clientinit' | 'ready';
 	buffer: Buffer;
 	frame: Uint8Array;
+	/** Bytes per pixel the client asked for: 4 (0RGB) or 2 (big-endian 5-6-5). */
+	depth: 2 | 4;
 	pointer: { x: number; y: number };
 	lastPointer: { x: number; y: number };
 	lastSent: number;
@@ -77,6 +79,7 @@ function createSocket(): Socket {
 		stage: 'version',
 		buffer: Buffer.alloc(0),
 		frame: new Uint8Array(W * H * 4),
+		depth: 4,
 		pointer: { x: W / 2, y: H / 2 },
 		lastPointer: { x: W / 2, y: H / 2 },
 		lastSent: 0,
@@ -202,8 +205,15 @@ function framebufferMessage(s: Socket, x: number, y: number, w: number, h: numbe
 	header.writeUInt16BE(w, 8);
 	header.writeUInt16BE(h, 10);
 	header.writeInt32BE(0, 12); // Raw encoding
-	const pixels = Buffer.alloc(w * h * 4);
+	const pixels = Buffer.alloc(w * h * s.depth);
 	for (let row = 0; row < h; row++) {
+		if (s.depth === 2) {
+			for (let col = 0; col < w; col++) {
+				const [, r, g, b] = s.frame.subarray(((y + row) * W + x + col) * 4);
+				pixels.writeUInt16BE(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3), (row * w + col) * 2);
+			}
+			continue;
+		}
 		const src = ((y + row) * W + x) * 4;
 		pixels.set(s.frame.subarray(src, src + w * 4), row * w * 4);
 	}
@@ -212,8 +222,7 @@ function framebufferMessage(s: Socket, x: number, y: number, w: number, h: numbe
 
 function sendFull(ws: WS) {
 	drawScene(ws.data);
-	// A single 3.7 MB WebSocket message hits the 1 MB receive limit in URLSession; x11vnc
-	// splits large raw updates too. Bands keep each message around 360 KB.
+	// x11vnc splits large updates into several rectangles too.
 	const band = 72;
 	for (let y = 0; y < H; y += band) {
 		ws.send(framebufferMessage(ws.data, 0, y, W, Math.min(band, H - y)));
@@ -270,14 +279,15 @@ function pumpVnc(ws: WS) {
 			if (!consume(s, 1)) return;
 			ws.send(serverInit());
 			s.stage = 'ready';
-			sendFull(ws);
 			continue;
 		}
 		const type = consume(s, 1);
 		if (!type) return;
 		switch (type[0]) {
 			case 0: {
-				if (!consume(s, 19)) return;
+				const format = consume(s, 19);
+				if (!format) return;
+				s.depth = format[3] === 16 ? 2 : 4;
 				break;
 			}
 			case 2: {

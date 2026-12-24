@@ -172,3 +172,5 @@ if (firstDevice && scheduleList?.length) {
 }
 
 console.log(process.exitCode ? 'SMOKE FAILED' : 'SMOKE OK');
+
+export {};

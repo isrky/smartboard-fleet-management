@@ -1,7 +1,7 @@
 // Form parsing/validation for alert rules and notification channels. No DB access (unit-tested).
 import { z } from 'zod';
 import { alertKinds, severities } from '../db/schema/fleet';
-import { kindMeta } from '$lib/components/alerts/rule-kinds';
+import { kindMeta } from '../../components/alerts/rule-kinds';
 
 const uuid = z.uuid();
 const optionalUuid = z
