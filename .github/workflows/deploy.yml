@@ -8,7 +8,7 @@
 # the previous release). The agent has its own workflow (agent.yml).
 #
 #   secret   DEPLOY_SSH_KEY      private key whose authorized_keys entry forces /opt/tebesir/deploy.sh
-#   secret   DEPLOY_KNOWN_HOSTS  the server's host key line(s) (ssh-keyscan)
+#   secret   DEPLOY_KNOWN_HOSTS  the server's host key line(s) (ssh-keyscan -p 2222; they start with [host]:2222)
 #   secret   DEPLOY_HOST         the server's address (a secret, so it is masked in public logs)
 #   variable DEPLOY_HOST         any non-empty value enables the deploy job; deploy is skipped if unset
 name: deploy
@@ -116,7 +116,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # the key's forced command runs deploy.sh with this sha; it never gets a shell. The job token
           # goes on stdin so the server can pull from GHCR without storing a credential.
-          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+          ssh -p 2222 -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
             "root@$HOST" "$GITHUB_SHA" <<< "$GH_TOKEN"
       - name: Check the public site
         run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null https://tebesir.isrky.dev/login
