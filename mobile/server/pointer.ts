@@ -59,8 +59,9 @@ async function open(c: Ctx) {
 	if (pointers.size >= MAX_OPEN) fail(503, 'pointer.busy');
 	const { sessionId, path } = await createTunnel(c, 'vnc', {
 		viewOnly: false,
-		scale: SCALE,
-		depth: 16
+		// No `depth`: the agent passes it to x11vnc as an option that x11vnc does not know, so it exits. The
+		// 16-bit pixels are asked for over RFB instead.
+		scale: SCALE
 	});
 	// One board at a time; a refused request above leaves the current one alone.
 	for (const [id, p] of pointers) {

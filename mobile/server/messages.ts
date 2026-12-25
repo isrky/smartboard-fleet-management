@@ -217,6 +217,7 @@ const pointerEnds: [RegExp, string][] = [
 	[/wayland/, 'Bu tahtanın ekranı uzaktan kullanılamıyor (Wayland).'],
 	[/device offline|agent_disconnected/, 'Tahta çevrimdışı oldu.'],
 	[/unreachable/, 'Tahtaya bağlanılamadı.'],
+	[/vnc_unavailable/, 'Tahtada ekran paylaşımı başlatılamadı.'],
 	[/idle/, 'Uzun süre kullanılmadığı için bağlantı kapandı.']
 ];
 

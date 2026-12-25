@@ -15,13 +15,19 @@ export const board = {
 export const pixelAt = (x: number, y: number) =>
 	((x >> 6) << 11) | (((y >> 5) & 63) << 5) | ((x ^ y) & 31);
 
-type Data = { buffer: Buffer; stage: number };
+type Data = { buffer: Buffer; stage: number; depth: boolean };
+
+/** Whether the tunnel's ticket asks for a colour depth. */
+function wantsDepth(url: string): boolean {
+	const body = new URL(url).searchParams.get('ticket')?.split('.')[0] ?? '';
+	return 'depth' in JSON.parse(Buffer.from(body, 'base64url').toString() || '{}');
+}
 
 const server = Bun.serve<Data>({
 	port: 0,
 	hostname: '127.0.0.1',
 	fetch: (req, srv) =>
-		srv.upgrade(req, { data: { buffer: Buffer.alloc(0), stage: 0 } })
+		srv.upgrade(req, { data: { buffer: Buffer.alloc(0), stage: 0, depth: wantsDepth(req.url) } })
 			? undefined
 			: new Response(null, { status: 426 }),
 	websocket: {
@@ -31,11 +37,13 @@ const server = Bun.serve<Data>({
 				board.refuse = '';
 				return;
 			}
+			// As on real boards: x11vnc has no such option and exits before it accepts a connection.
+			if (ws.data.depth) return ws.close(4500, 'vnc_unavailable');
 			board.open++;
 			ws.send(Buffer.from('RFB 003.008\n'));
 		},
-		close() {
-			board.open--;
+		close(ws) {
+			if (ws.data.stage) board.open--;
 		},
 		message(ws, message) {
 			const d = ws.data;
