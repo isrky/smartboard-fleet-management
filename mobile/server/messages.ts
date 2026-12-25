@@ -72,6 +72,17 @@ const texts: Record<string, string> = {
 	telegram_missing: 'Sunucuda Telegram botu ayarlı değil.',
 	test_failed: 'Test bildirimi gönderilemedi: {detail}',
 
+	// push notifications
+	'push.token': 'Bu cihaz bildirimler için kaydedilemedi. Uygulamayı kapatıp yeniden açın.',
+	'push.unavailable': 'Sunucuda anlık bildirim henüz ayarlı değil.',
+	'push.missing': 'Bu cihaz bildirimler için kayıtlı değil. Bildirimleri kapatıp yeniden açın.',
+	'push.failed': 'Bildirim gönderilemedi: {detail}',
+	'push.too_many_tests': 'Çok fazla deneme gönderildi. {detail} sonra yeniden deneyin.',
+
+	// pointer relay
+	'pointer.gone': 'Bağlantı kapandı. Yeniden bağlanın.',
+	'pointer.busy': 'Sunucuda çok fazla açık bağlantı var. Biraz sonra yeniden deneyin.',
+
 	// enrollment
 	'enrollment.invalid_school': 'Geçerli bir okul seçin.',
 	'enrollment.invalid_room': 'Seçilen sınıf bu okula ait değil.',
@@ -199,19 +210,17 @@ export function storedMessage(message: string | null): string | null {
 	return texts[message] ?? message;
 }
 
-const alertTexts: [RegExp, string][] = [
-	[/^Offline for (\d+) min$/, '$1 dakikadır çevrimdışı'],
-	[/^CPU (-?\d+)% for (\d+) min$/, 'İşlemci $2 dakikadır %$1'],
-	[/^Memory (-?\d+)% for (\d+) min$/, 'Bellek $2 dakikadır %$1'],
-	[/^Temperature (-?\d+)°C$/, 'Sıcaklık $1°C'],
-	[/^Disk (\d+)% full$/, 'Disk %$1 dolu'],
-	[/^(\d+) updates pending$/, '$1 güncelleme bekliyor'],
-	[/^Forbidden packages: (.+)$/, 'Yasak paketler: $1']
+export { alertText } from '../../src/lib/server/core/alert-text';
+
+const pointerEnds: [RegExp, string][] = [
+	[/consent_denied/, 'Tahtadaki kullanıcı izin vermedi.'],
+	[/wayland/, 'Bu tahtanın ekranı uzaktan kullanılamıyor (Wayland).'],
+	[/device offline|agent_disconnected/, 'Tahta çevrimdışı oldu.'],
+	[/unreachable/, 'Tahtaya bağlanılamadı.'],
+	[/idle/, 'Uzun süre kullanılmadığı için bağlantı kapandı.']
 ];
 
-/** The rule engine (`core/alerts.ts`) stores English sentences. */
-export function alertText(message: string): string {
-	for (const [pattern, text] of alertTexts)
-		if (pattern.test(message)) return message.replace(pattern, text);
-	return message;
+/** Why the pointer relay's connection to a board ended (close reasons of the gateway and agent). */
+export function pointerEnd(reason: string): string {
+	return pointerEnds.find(([pattern]) => pattern.test(reason))?.[1] ?? 'Tahta bağlantıyı kapattı.';
 }

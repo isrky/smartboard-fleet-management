@@ -110,6 +110,8 @@ services:
       MOBILE_ORIGIN: ${MOBILE_ORIGIN:-https://tebesir-mobile.isrky.dev}
       WEB_ORIGIN: ${ORIGIN:-https://tebesir.isrky.dev}
       GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:-wss://tebesir.isrky.dev}
+      # the pointer relay opens tunnels itself (same compose network)
+      GATEWAY_INTERNAL_URL: http://gateway:8787
       # files pushed from the apps go where the web console serves them to the boards
       UPLOAD_DIR: /app/data/releases/uploads
       # client address for sign-in limits and audit logs, as for web

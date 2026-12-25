@@ -1052,6 +1052,8 @@ private struct LiveScreenModifier: ViewModifier {
 
 /// Error alert and short confirmations, once for the whole app.
 private struct MessagesModifier: ViewModifier {
+	/// Open sheets below which this view is the one in front; 1 inside a sheet of its own.
+	let sheets: Int
 	@Environment(AppModel.self) private var model
 	@Environment(\.colorScheme) private var scheme
 
@@ -1061,7 +1063,7 @@ private struct MessagesModifier: ViewModifier {
 			.alert(
 				"Hata",
 				isPresented: Binding(
-					get: { model.error != nil && model.me != nil && model.openSheets == 0 },
+					get: { model.error != nil && model.me != nil && model.openSheets == sheets },
 					set: { if !$0 { model.clearError() } }
 				)
 			) {
@@ -1112,5 +1114,5 @@ extension View {
 	}
 
 	func liveScreen(_ screen: LiveScreen) -> some View { modifier(LiveScreenModifier(screen: screen)) }
-	func appMessages() -> some View { modifier(MessagesModifier()) }
+	func appMessages(sheets: Int = 0) -> some View { modifier(MessagesModifier(sheets: sheets)) }
 }

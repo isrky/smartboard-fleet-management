@@ -6,6 +6,7 @@ import { handle } from './app';
 import { sql } from './context';
 import { env } from './env';
 import { setSocketAddress } from './http';
+import { closePointers } from './pointer';
 
 const server = Bun.serve({
 	port: env.port,
@@ -28,6 +29,7 @@ console.log(
 );
 
 async function shutdown() {
+	closePointers();
 	await server.stop(true);
 	await sql.end({ timeout: 5 });
 	process.exit(0);

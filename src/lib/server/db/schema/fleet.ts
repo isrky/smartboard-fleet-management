@@ -16,7 +16,7 @@ import {
 	uuid
 } from 'drizzle-orm/pg-core';
 import type { EtaRegistration, PowerSchedule } from '../../../protocol';
-import { user } from './auth';
+import { session, user } from './auth';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -501,6 +501,30 @@ export const notificationChannel = pgTable('notification_channel', {
 	/** email: { to: string[] }, telegram: { chatId }, webhook: { url } */
 	config: jsonb('config').$type<Record<string, unknown>>().notNull(),
 	enabled: boolean('enabled').notNull().default(true),
+	createdAt: createdAt()
+});
+
+/**
+ * Phones and tablets that receive alerts as push notifications. A row belongs to the session
+ * that registered it, so signing out (or being signed out) also ends the notifications.
+ */
+export const pushPlatforms = ['ios'] as const;
+export type PushPlatform = (typeof pushPlatforms)[number];
+
+export const pushDevice = pgTable('push_device', {
+	id: id(),
+	sessionId: text('session_id')
+		.notNull()
+		.unique()
+		.references(() => session.id, { onDelete: 'cascade' }),
+	platform: text('platform', { enum: pushPlatforms }).notNull(),
+	/** The device token Apple gave this installation (hex). */
+	token: text('token').notNull().unique(),
+	/** Development builds have tokens only Apple's sandbox knows; corrected on the first send. */
+	sandbox: boolean('sandbox').notNull().default(false),
+	minSeverity: text('min_severity', { enum: severities }).notNull().default('warning'),
+	/** Also tell when a problem is over. */
+	resolved: boolean('resolved').notNull().default(false),
 	createdAt: createdAt()
 });
 

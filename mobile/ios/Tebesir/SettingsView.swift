@@ -177,6 +177,8 @@ struct SettingsView: View {
 					.padding(12)
 				}
 
+				PushSection().webColumn(1)
+
 				WebSection(title: "Şifre değiştir") {
 					VStack(alignment: .leading, spacing: 8) {
 						WebField("Mevcut şifre") { SecureField("", text: $currentPassword).webInput() }

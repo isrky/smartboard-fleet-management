@@ -82,6 +82,12 @@ final class AppModel {
 	var softwareDetail: SoftwareDetail?
 	var schoolDetail: SchoolDetail?
 	var debugRoute: String?
+	/// null until read, or when the server is older than push notifications.
+	var push: PushStatus?
+	/// The user turned notifications off for this app in the iOS settings.
+	var pushDenied = false
+	/// Board or alert list a tapped notification asks for.
+	var opened: OpenedNotification?
 
 	private(set) var deviceQuery = DeviceQuery()
 	private(set) var alertQuery = AlertQuery()
@@ -116,13 +122,13 @@ final class AppModel {
 		}
 	}
 
-	private var api: APIClient { APIClient(token: token) }
+	var api: APIClient { APIClient(token: token) }
 
 	func can(_ action: String) -> Bool { me?.can(action) == true }
 	var canManageGlobal: Bool { me?.canManageGlobal == true }
 
 	/// `quiet` is for automatic refreshes: show no alert, but still sign out when the session ended.
-	private func handle(_ err: Error, quiet: Bool = false) {
+	func handle(_ err: Error, quiet: Bool = false) {
 		if err is CancellationError { return }
 		guard let apiError = err as? APIError else {
 			if !quiet { error = "Beklenmeyen bir hata oluştu" }
@@ -140,7 +146,7 @@ final class AppModel {
 
 	/// Runs a change and reports whether it worked, so a sheet closes only on success.
 	@discardableResult
-	private func change(_ notice: String? = nil, _ work: () async throws -> Void) async -> Bool {
+	func change(_ notice: String? = nil, _ work: () async throws -> Void) async -> Bool {
 		error = nil
 		do {
 			try await work()
@@ -182,6 +188,7 @@ final class AppModel {
 		do {
 			me = try await api.get("/api/v1/me")
 			connectLive()
+			Task { await startPush() }
 		} catch {
 			handle(error)
 			return
@@ -227,6 +234,7 @@ final class AppModel {
 		liveRefresh?.cancel()
 		liveRefresh = nil
 		pending = []
+		stopPush()
 		Keychain.delete()
 		token = nil
 		me = nil
@@ -517,6 +525,7 @@ final class AppModel {
 		liveTask?.cancel()
 		liveTask = nil
 		connectLive()
+		Task { await checkPushPermission() }
 		pending.formUnion([.overview, .boards, .device, .alerts, .jobs, .job])
 		scheduleRefresh(after: 0.2)
 	}
@@ -580,7 +589,7 @@ final class AppModel {
 	// Small JSON helpers
 	// -----------------------------------------------------------------------
 
-	private func payload(_ object: [String: Any]) throws -> Data {
+	func payload(_ object: [String: Any]) throws -> Data {
 		try JSONSerialization.data(withJSONObject: object, options: [])
 	}
 

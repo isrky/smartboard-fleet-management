@@ -129,6 +129,16 @@ struct MainView: View {
 			tablet = fits
 			if let route = model.debugRoute { section = AppSection(debugRoute: route) }
 		}
+		.onChange(of: model.opened, initial: true) {
+			// Without a single board the notification is about several alerts.
+			guard let opened = model.opened, opened.deviceId == nil else { return }
+			section = .alerts
+			model.opened = nil
+		}
+		.sheet(item: Binding(
+			get: { model.opened?.deviceId == nil ? nil : model.opened },
+			set: { model.opened = $0 }
+		)) { NotificationSheet(deviceId: $0.deviceId ?? "") }
 		// In the background the system also draws the app in sizes it does not have; following those
 		// would throw away the open page.
 		.onChange(of: fits) { if phase == .active { tablet = fits } }

@@ -19,6 +19,10 @@ export const env = {
 	/** Web console origin: webUrl links, and where boards download files and agent binaries. */
 	webOrigin: (vars.WEB_ORIGIN ?? 'http://127.0.0.1:5173').replace(/\/$/, ''),
 	gateway: (vars.GATEWAY_PUBLIC_URL ?? 'ws://127.0.0.1:8787').replace(/\/$/, ''),
+	/** The gateway as this process reaches it, for the pointer relay (`pointer.ts`). */
+	internalGateway: (vars.GATEWAY_INTERNAL_URL || vars.GATEWAY_PUBLIC_URL || 'ws://127.0.0.1:8787')
+		.replace(/\/$/, '')
+		.replace(/^http/, 'ws'),
 	/** Dev-only: point remote/terminal tickets at `mobile/scripts/mock-tunnel.ts`. */
 	devTunnel: production ? undefined : vars.MOBILE_DEV_TUNNEL?.replace(/\/$/, ''),
 	databaseUrl: required('DATABASE_URL', 'postgres://arif@127.0.0.1:5434/local'),

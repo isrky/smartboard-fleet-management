@@ -278,7 +278,13 @@ POST /api/v1/devices/:id/action   # rename|move|groups|notes|applyEta|revoke|can
 POST /api/v1/devices/:id/remote   # returns a gateway tunnel ticket (RFB)
 POST /api/v1/devices/:id/terminal # returns a gateway tunnel ticket (PTY, cols/rows)
 GET  /api/v1/stream               # Server-Sent Events
+GET/POST/DELETE /api/v1/push | POST /push/test       # this session's device: token, choices, trial
+POST /api/v1/devices/:id/pointer | POST/DELETE /pointer/:id | GET /pointer/:id/view?w=&h=&out=
 ```
+
+`/pointer` is a mouse for clients that cannot open a WebSocket: this server holds the remote desktop
+session (via `GATEWAY_INTERNAL_URL`), the client posts `{ events: [{ t: 'move', x, y }, …] }` and may ask
+for the part of the screen around the pointer as a PNG. Sessions end after 45 seconds without a request.
 
 Errors are `{ "error": "<Turkish text>", "code": "<stable code>" }`. Sign-in attempts are limited per
 account and per client address; behind a proxy, set `ADDRESS_HEADER` (and `XFF_DEPTH`) as for the web
@@ -296,8 +302,19 @@ the web console's directory, because the boards download them from there.
 - **Web only**: agent release upload, CSV export of the audit log, the list of single commands under jobs,
   policy remediation details and live screen previews of boards.
 - **Language and theme**: the apps are in Turkish and follow the phone's light/dark setting.
-- **Push notifications**: none. Alerts reach a closed app only through the e-mail, Telegram and webhook
-  channels. Push needs a Firebase project and a paid Apple Developer account.
+- **Push notifications**: iPhone and iPad only; Android needs a Firebase project.
+
+## Push notifications
+
+The gateway sends alerts to every signed-in iPhone/iPad that asked for them under Ayarlar → Profil →
+Bildirimler, limited to the schools its user may see and independent of the rules' channels. Boards with
+the same problem in one school share a notification. "Görüldü" on the notification acknowledges the alert;
+an Apple Watch paired with the phone shows both.
+
+The server needs a key: developer.apple.com → Certificates, Identifiers & Profiles → Keys → new key with
+"Apple Push Notifications service". Put it into the server's `.env` as `APNS_KEY`, `APNS_KEY_ID` and
+`APNS_TEAM_ID` (see `.env.example`), then recreate `gateway` and `mobile-api`. Without a key everything
+else works and the app says that none is set.
 
 ## Validation
 

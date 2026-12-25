@@ -2,6 +2,7 @@
 // opening and resolving alerts and sending notifications on transitions.
 import { eq, gt, inArray, isNull, ne, sql as dsql } from 'drizzle-orm';
 import { evaluateRule, type DeviceFacts } from '../../src/lib/server/core/alerts';
+import type { PushEvent } from '../../src/lib/server/core/push';
 import {
 	alert,
 	alertRule,
@@ -16,6 +17,7 @@ import { db, publish } from './ctx';
 import { env } from './env';
 import { log } from './log';
 import { notify } from './notify';
+import { push } from './push';
 
 type Rule = typeof alertRule.$inferSelect;
 
@@ -44,6 +46,7 @@ export async function runAlertEngine() {
 	const active = await db.select().from(alert).where(ne(alert.status, 'resolved'));
 	const activeKey = new Map(active.map((a) => [`${a.ruleId}:${a.deviceId}`, a]));
 	const now = new Date();
+	const changes: PushEvent[] = [];
 
 	for (const rule of rules) {
 		if (!averages.has(rule.durationMin)) {
@@ -65,23 +68,49 @@ export async function runAlertEngine() {
 			const verdict = evaluateRule(rule, facts, now);
 			const existing = activeKey.get(`${rule.id}:${d.id}`);
 			if (verdict.firing && !existing) {
-				await openAlert(rule, d, verdict.message);
+				const id = await openAlert(rule, d, verdict.message);
+				if (id) changes.push(pushEvent('opened', id, rule, d, verdict.message));
 			} else if (!verdict.firing && existing) {
 				await resolveAlert(existing.id, rule, d, existing.message);
+				changes.push(pushEvent('resolved', existing.id, rule, d, existing.message));
 			}
 		}
 	}
+	// Together at the end, so boards with the same problem share one notification.
+	push(changes);
 }
 
 type Dev = { id: string; name: string; schoolId: string; schoolName: string };
 
-async function openAlert(rule: Rule, d: Dev, message: string) {
+function pushEvent(
+	state: PushEvent['state'],
+	alertId: string,
+	rule: Rule,
+	d: Dev,
+	message: string
+): PushEvent {
+	return {
+		state,
+		alertId,
+		ruleId: rule.id,
+		ruleName: rule.name,
+		severity: rule.severity,
+		message,
+		deviceId: d.id,
+		deviceName: d.name,
+		schoolId: d.schoolId,
+		schoolName: d.schoolName
+	};
+}
+
+/** Returns the new alert's id, or null when it was already open. */
+async function openAlert(rule: Rule, d: Dev, message: string): Promise<string | null> {
 	const [row] = await db
 		.insert(alert)
 		.values({ ruleId: rule.id, deviceId: d.id, severity: rule.severity, message })
 		.onConflictDoNothing()
 		.returning({ id: alert.id });
-	if (!row) return;
+	if (!row) return null;
 	log.info('alert opened', { rule: rule.name, deviceId: d.id, message });
 	publish({
 		type: 'alert',
@@ -100,6 +129,7 @@ async function openAlert(rule: Rule, d: Dev, message: string) {
 		schoolName: d.schoolName,
 		url: `${env.PUBLIC_URL}/devices/${d.id}`
 	});
+	return row.id;
 }
 
 async function resolveAlert(id: string, rule: Rule, d: Dev, message: string) {

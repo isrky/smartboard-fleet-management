@@ -62,6 +62,8 @@ struct AlertsAdminView: View {
 					)
 				] : []))
 
+				PushHint()
+
 				WebTabBar(items: tabItems(counts), selection: $tab)
 
 				if listing {

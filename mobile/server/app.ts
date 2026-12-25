@@ -10,6 +10,8 @@ import { clientIp, CORS, HttpError, json, readBody } from './http';
 import { jobRoutes } from './jobs';
 import { messageFor } from './messages';
 import { overviewRoutes } from './overview';
+import { pointerRoutes } from './pointer';
+import { pushRoutes } from './push';
 import { findRoute, type Route } from './router';
 import { schoolRoutes } from './schools';
 import { softwareRoutes } from './software';
@@ -28,6 +30,8 @@ export const routes: Route[] = [
 	...schoolRoutes,
 	...softwareRoutes,
 	...enrollmentRoutes,
+	...pointerRoutes,
+	...pushRoutes,
 	...streamRoutes
 ];
 

@@ -2,12 +2,14 @@ import SwiftUI
 
 @main
 struct TebesirApp: App {
+	@UIApplicationDelegateAdaptor(PushDelegate.self) private var push
 	@State private var model = AppModel()
 
 	var body: some Scene {
 		WindowGroup {
 			RootView()
 				.environment(model)
+				.onAppear { push.model = model }
 		}
 	}
 }

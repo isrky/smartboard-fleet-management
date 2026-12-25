@@ -17,6 +17,7 @@ dist/
 ios/TebesirMobile.xcodeproj/
 ios/*.xcodeproj/
 ios/Tebesir/Info.plist
+ios/Tebesir/Tebesir.entitlements
 ios/build/
 ios/DerivedData/
 *.xcuserstate

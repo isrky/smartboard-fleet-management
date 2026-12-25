@@ -7,6 +7,8 @@ import { eq, inArray } from 'drizzle-orm';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { board, pixelAt } from './fake-board';
 import type { ControlMessage, FleetEvent } from '../../../src/lib/server/core/bus';
 
 const suite = process.env.DATABASE_URL ? describe : describe.skip;
@@ -786,6 +788,219 @@ suite('mobile API', () => {
 				const expected = who === 'admin' && path === '/api/v1/users' ? 403 : 200;
 				expect([who, path, (await call(who, 'GET', path)).status]).toEqual([who, path, expected]);
 			}
+	});
+
+	describe('pointer relay', () => {
+		const open = async (who = 'admin', id = boardA) =>
+			call(who, 'POST', `/api/v1/devices/${id}/pointer`);
+		const send = (id: string, events: unknown[], who = 'admin') =>
+			call(who, 'POST', `/api/v1/pointer/${id}`, { events });
+
+		test('moves, clicks, drags, scrolls and types on the board', async () => {
+			const res = await open();
+			expect(res.body).toMatchObject({ state: 'ready', width: 1280, height: 720, x: 640, y: 360 });
+			expect((await auditOf('remote.start', boardA)).length).toBeGreaterThan(0);
+			board.log.length = 0;
+			const { id } = res.body;
+			const moved = await send(id, [
+				{ t: 'move', x: 10, y: -20.4 },
+				{ t: 'click' },
+				{ t: 'click', button: 'right' },
+				{ t: 'scroll', y: 2 },
+				{ t: 'scroll', y: -1 },
+				{ t: 'hold' },
+				{ t: 'move', x: 48, y: 0 },
+				{ t: 'release' },
+				{ t: 'to', x: 99_999, y: -5 },
+				{ t: 'key', key: 'shift+F5' },
+				{ t: 'key', key: 'nonsense' },
+				{ t: 'text', text: 'aş' },
+				{ t: 'unknown' },
+				null
+			]);
+			expect(moved.body).toMatchObject({ state: 'ready', x: 1279, y: 0 });
+			await settled();
+			expect(board.log).toEqual([
+				...['0:650,340', '1:650,340', '0:650,340', '4:650,340', '0:650,340'],
+				...['16:650,340', '0:650,340', '16:650,340', '0:650,340', '8:650,340', '0:650,340'],
+				...['1:650,340', '1:674,340', '1:698,340', '0:698,340', '0:1279,0'],
+				...['+ffe1', '+ffc2', '-ffc2', '-ffe1', '+61', '-61', '+100015f', '-100015f']
+			]);
+		});
+
+		test('shows the screen around the pointer and does not load the same area twice', async () => {
+			const { id } = (await open()).body;
+			const view = async (query: string) => {
+				const res = await handle(
+					new Request(`http://mobile.test/api/v1/pointer/${id}/view?${query}`, {
+						headers: { authorization: `Bearer ${tokens.admin}` }
+					})
+				);
+				expect(res.headers.get('content-type')).toBe('image/png');
+				const file = Buffer.from(await res.arrayBuffer());
+				const [w, h] = [file.readUInt32BE(16), file.readUInt32BE(20)];
+				const raw = inflateSync(file.subarray(41, 41 + file.readUInt32BE(33)));
+				const line = 1 + w * 3;
+				for (let y = 1; y < h; y++)
+					for (let i = 1; i < line; i++) raw[y * line + i] += raw[(y - 1) * line + i];
+				const at = (x: number, y: number) => [
+					...raw.subarray(y * line + 1 + x * 3, y * line + 4 + x * 3)
+				];
+				return { w, h, at, region: res.headers.get('x-region') };
+			};
+			const started = Date.now();
+			board.sent = 0;
+			const near = await view('w=200&h=100&out=200');
+			expect(near).toMatchObject({ w: 200, h: 100, region: '540,310,200,100' });
+			for (const [x, y] of [
+				[0, 0],
+				[199, 99],
+				[37, 61]
+			]) {
+				const v = pixelAt(540 + x, 310 + y);
+				expect(near.at(x, y)).toEqual(
+					[((v >> 11) * 255) / 31, (((v >> 5) & 63) * 255) / 63, ((v & 31) * 255) / 31].map(
+						Math.floor
+					)
+				);
+			}
+			const first = board.sent;
+			expect(first).toBeLessThan(300 * 200);
+			await view('w=200&h=100&out=200');
+			expect(board.sent).toBe(first);
+			expect(await view('w=1280&h=720&out=320')).toMatchObject({
+				w: 320,
+				h: 180,
+				region: '0,0,1280,720'
+			});
+			// Never by running into the time limit.
+			expect(Date.now() - started).toBeLessThan(2000);
+		});
+
+		test('belongs to one session, needs the right and closes', async () => {
+			const { id } = (await open()).body;
+			expect((await open('viewer')).status).toBe(403);
+			expect((await open('admin', boardB)).status).toBe(404);
+			expect((await send(id, [], 'root')).status).toBe(404);
+			await call('root', 'DELETE', `/api/v1/pointer/${id}`);
+			expect((await send(id, [])).status).toBe(200);
+			// A second board replaces the first.
+			const next = (await open('admin', boardA2)).body.id;
+			expect((await send(id, [])).body.code).toBe('pointer.gone');
+			await settled();
+			expect(board.open).toBe(1);
+			await call('admin', 'DELETE', `/api/v1/pointer/${next}`);
+			await settled();
+			expect(board.open).toBe(0);
+		});
+
+		test('says why the board refused', async () => {
+			board.refuse = 'consent_denied';
+			expect((await open()).body).toMatchObject({
+				state: 'ended',
+				error: 'Tahtadaki kullanıcı izin vermedi.'
+			});
+		});
+	});
+
+	describe('push notifications', () => {
+		const token = (c: string) => c.repeat(64);
+		const rows = async (t: string) =>
+			ctx.db.select().from(ctx.schema.pushDevice).where(eq(ctx.schema.pushDevice.token, t));
+		const register = (who: string, body: Json) => call(who, 'POST', '/api/v1/push', body);
+
+		test('a device registers, changes its choice and moves between accounts', async () => {
+			expect((await call('viewer', 'GET', '/api/v1/push')).body.device).toBeNull();
+			expect((await register('viewer', { token: 'nope', platform: 'ios' })).status).toBe(400);
+			expect((await register('viewer', { token: token('a'), platform: 'x' })).status).toBe(400);
+			expect((await register('viewer', { token: token('a'), platform: 'ios' })).status).toBe(200);
+			await register('viewer', {
+				token: token('a'),
+				platform: 'ios',
+				minSeverity: 'critical',
+				resolved: true
+			});
+			expect((await call('viewer', 'GET', '/api/v1/push')).body.device).toEqual({
+				minSeverity: 'critical',
+				resolved: true
+			});
+			// Somebody else signs in on the same phone.
+			await register('admin', { token: token('a'), platform: 'ios' });
+			expect((await call('viewer', 'GET', '/api/v1/push')).body.device).toBeNull();
+			expect(await rows(token('a'))).toHaveLength(1);
+			// Apple hands out a new token.
+			await register('admin', { token: token('b'), platform: 'ios' });
+			expect(await rows(token('a'))).toHaveLength(0);
+			await call('admin', 'DELETE', '/api/v1/push');
+			expect(await rows(token('b'))).toHaveLength(0);
+		});
+
+		test('without a key the test notification says so', async () => {
+			expect((await call('admin', 'GET', '/api/v1/push')).body.available).toBe(false);
+			const res = await call('admin', 'POST', '/api/v1/push/test');
+			expect(res.status).toBe(409);
+			expect(res.body.code).toBe('push.unavailable');
+		});
+
+		test('signing out ends the notifications', async () => {
+			const { body } = await signIn('admin');
+			await register(body.token, { token: token('c'), platform: 'ios' });
+			expect(await rows(token('c'))).toHaveLength(1);
+			await call(body.token, 'POST', '/api/v1/logout');
+			expect(await rows(token('c'))).toHaveLength(0);
+		});
+
+		test('alerts reach the right devices; dead tokens and the wrong Apple server are handled', async () => {
+			const { pushSender, pushTopic } = await import('../../../src/lib/server/core/push');
+			await register('admin', { token: token('d'), platform: 'ios' });
+			await register('root', { token: token('e'), platform: 'ios' });
+			await register('viewer', { token: token('f'), platform: 'ios', minSeverity: 'critical' });
+			const sent: { token: string; sandbox: boolean; topic: string }[] = [];
+			const sender = pushSender(
+				ctx.db,
+				{
+					async send(m) {
+						if (m.token === token('d') && !m.sandbox)
+							return { ok: false, status: 400, reason: 'BadDeviceToken' };
+						sent.push({ token: m.token, sandbox: m.sandbox, topic: m.topic });
+						return { ok: true };
+					}
+				},
+				pushTopic({}),
+				() => {}
+			);
+			const note = (schoolId: string) => ({
+				title: 't',
+				body: 'b',
+				severity: 'warning' as const,
+				resolved: false,
+				schoolId,
+				alertIds: [],
+				sound: true
+			});
+			await sender.send([note(a)]);
+			const mine = () => sent.filter((s) => [token('d'), token('e'), token('f')].includes(s.token));
+			expect(mine().sort((x, y) => x.token.localeCompare(y.token))).toEqual([
+				{ token: token('d'), sandbox: true, topic: 'tr.edu.tebesir.mobile' },
+				{ token: token('e'), sandbox: false, topic: 'tr.edu.tebesir.mobile' }
+			]);
+			expect((await rows(token('d')))[0].sandbox).toBe(true);
+			// Another school: only the superadmin.
+			sent.length = 0;
+			await sender.send([note(b)]);
+			expect(mine().map((s) => s.token)).toEqual([token('e')]);
+			// The app was deleted from the phone.
+			const [root] = await rows(token('e'));
+			const gone = pushSender(
+				ctx.db,
+				{ send: async () => ({ ok: false, status: 410, reason: 'Unregistered' }) },
+				pushTopic({}),
+				() => {}
+			);
+			expect(await gone.sendTo(root.sessionId, note(a))).toBe('Unregistered');
+			expect(await rows(token('e'))).toHaveLength(0);
+			expect(await gone.sendTo(root.sessionId, note(a))).toBe('missing');
+		});
 	});
 
 	// Last: the board is gone afterwards.

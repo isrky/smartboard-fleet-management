@@ -38,6 +38,11 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+    # Push notifications. Xcode turns this into "production" when it exports for the store.
+    entitlements:
+      path: Tebesir/Tebesir.entitlements
+      properties:
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tr.edu.tebesir.mobile

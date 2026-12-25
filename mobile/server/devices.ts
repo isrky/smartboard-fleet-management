@@ -357,7 +357,8 @@ async function commandResult({ scope, p }: Ctx) {
 // ---------------------------------------------------------------------------
 // Remote desktop and terminal
 
-async function openTunnel(
+/** Checks, records and audits a new session; returns the gateway path that opens it. */
+export async function createTunnel(
 	{ scope, ip, p }: Ctx,
 	kind: 'vnc' | 'pty',
 	options: { viewOnly: boolean; scale?: string; depth?: 16; cols?: number; rows?: number }
@@ -390,11 +391,20 @@ async function openTunnel(
 		{ type: 'device', id: d.id },
 		kind === 'vnc' ? { sessionId, viewOnly } : { sessionId }
 	);
+	return { sessionId, path: `/tunnel?kind=${kind}&ticket=${encodeURIComponent(ticket)}` };
+}
+
+async function openTunnel(
+	c: Ctx,
+	kind: 'vnc' | 'pty',
+	options: Parameters<typeof createTunnel>[2]
+) {
+	const { sessionId, path } = await createTunnel(c, kind, options);
 	return {
 		sessionId,
-		viewOnly,
-		url: `${env.devTunnel ?? env.gateway}/tunnel?kind=${kind}&ticket=${encodeURIComponent(ticket)}`,
-		webUrl: `${env.webOrigin}/devices/${d.id}?tab=${kind === 'vnc' ? 'remote' : 'terminal'}`
+		viewOnly: options.viewOnly,
+		url: `${env.devTunnel ?? env.gateway}${path}`,
+		webUrl: `${env.webOrigin}/devices/${c.p.id}?tab=${kind === 'vnc' ? 'remote' : 'terminal'}`
 	};
 }
 
